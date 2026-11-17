@@ -3,7 +3,7 @@
  * Delivers short/mid/long-term memory with forgetting-curve decay.
  * See AGENTS.md for development rules and NOTES.md for ZenTao/Obsidian links.
  */
-import type { Context } from @deepseek-ai/cordis
+import type { Context } from '@deepseek-ai/cordis'
 
 export interface MemoryConfig {
   enabled?: boolean
@@ -27,9 +27,7 @@ export default function apply(ctx: Context, config: MemoryConfig = {}) {
   //   session/event (sync)              -> enqueue completed turns (async extract)
   //   ctx.tools.register(defineTool())  -> memory_add/search/forget/pin/correct/explain
 
-  ctx.on(dispose, () => {
-    // TODO: remove listeners/tools on unmount (fail-open, no leaks)
-  })
-
+  // Listeners registered via ctx.on() are disposed automatically with the
+  // plugin fiber, so no explicit unmount hook is needed here.
   return { options }
 }
