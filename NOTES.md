@@ -2,7 +2,21 @@
 
 > 本文件只放索引，不复制全文。全文在 Obsidian，执行状态在禅道。
 
-## Obsidian 笔记（vault: /workspace/obsidian/vault，容器 /vault）
+## Obsidian 笔记（通过 REST API 访问，非本地挂载）
+> 旧记录写 vault 在 `/workspace/obsidian/vault`（容器 `/vault`），该路径本机不存在；实际用 Obsidian Local REST API 访问。
+> API key **不入 git**：从环境变量 `OBSIDIAN_KEY` 读取（key 由维护者提供）。
+
+访问方式（bash）：
+```bash
+export OBSIDIAN_KEY='<由维护者提供>'          # 仅在当前 shell 设置，勿写入文件
+# 列目录：GET /vault/<path>/
+curl -sS --noproxy '*' -H "Authorization: Bearer $OBSIDIAN_KEY" http://obsidian:27123/vault/dsh/
+# 读笔记：GET /vault/<file>（中文文件名需 URL 编码，可用 curl --get --data-urlencode 或百分号编码）
+curl -sS --noproxy '*' -H "Authorization: Bearer $OBSIDIAN_KEY" \
+  'http://obsidian:27123/vault/dsh/DSH-04-%E8%AE%B0%E5%BF%86%E5%8A%9F%E8%83%BD-%E5%AE%8C%E6%95%B4%E6%96%B9%E6%A1%88.md'
+```
+
+笔记索引：
 - `dsh/DSH-00-产品笔记索引.md` — 产品笔记入口
 - `dsh/DSH-01-环境与架构事实.md` — 运行时环境/启动链/跨机交付流程（第 3 章）
 - `dsh/DSH-04-记忆功能-完整方案.md` — **完整设计**（7 章：调研/模型/总体设计/遗忘曲线/记忆知识定义/工程化V1/数据流）
