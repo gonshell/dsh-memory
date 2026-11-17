@@ -1,0 +1,9 @@
+# Example: append to ~/.dsh/profiles/web/cordis.patch.yml
+# Loads the dsh-memory plugin installed via `dsh plugin --profile web add <tgz>`.
+- id: dsh-memory
+  name: dsh-memory
+  config:
+    enabled: true
+    topK: 4
+    injectBudgetChars: 4000
+    forgetThreshold: 0.2

@@ -1,0 +1,28 @@
+{
+  "name": "dsh-memory",
+  "version": "0.0.1",
+  "description": "Long-term memory plugin for DeepSeek Harness (short/mid/long-term + forgetting curve)",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/types/index.d.ts",
+  "exports": { ".": { "types": "./dist/types/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist", "README.md", "AGENTS.md", "cordis.example.yml"],
+  "license": "MIT",
+  "scripts": {
+    "build": "tsdown src/index.ts --format esm --out-dir dist --dts",
+    "dev": "pnpm build --watch",
+    "pack": "pnpm build && pnpm pack"
+  },
+  "engines": { "node": ">=24.9.0" },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0",
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-system-prompt": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-session": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-llm": "0.2.2-rc.1"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.3",
+    "tsdown": "latest"
+  }
+}
