@@ -10,6 +10,8 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { resolveConfig, type MemoryConfig } from './config.ts'
 import { defaultDbPath, openStore, type MemoryKind, type ScopeType } from './store.ts'
 import { MemoryService } from './service.ts'
+import { registerCapture } from './capture.ts'
+import { extractCandidates } from './extract.ts'
 
 /**
  * Plugin metadata. Cordis loader `unwrapExports` returns `exports.default ?? exports`;
@@ -168,6 +170,33 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
     },
   }))
 
+  // T1/T3/T4: capture completed turns -> rule extract -> score -> store.
+  // The listener only enqueues (sync); extraction runs off the sync path.
+  let captureDispose: (() => boolean) | undefined
+  if (options.capture) {
+    captureDispose = registerCapture(
+      ctx,
+      (turn) => {
+        for (const c of extractCandidates(turn, options.valueThreshold)) {
+          mem.store.add({
+            text: c.text,
+            kind: c.kind,
+            scope_type: 'user',
+            value_score: c.valueScore,
+            source_session: turn.sessionId,
+          })
+        }
+      },
+      () => { /* fail-open: never let capture errors reach the Agent */ },
+    )
+  }
+
   // Listeners registered via ctx.on() are disposed automatically with the fiber.
   return { enabled: true, service: mem, options }
 }
+
+// Re-export pure helpers for testing (no default export; loader still sees
+// apply/name/inject on the namespace, so inject metadata stays intact).
+export { sanitizeText, blocksToText } from './capture.ts'
+export { extractCandidates, scoreValue } from './extract.ts'
+

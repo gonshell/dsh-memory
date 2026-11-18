@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
-import { apply, name, inject } from '../dist/index.mjs'
+import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue } from '../dist/index.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
 rmSync(DB, { force: true })
@@ -14,7 +14,11 @@ assert.equal(name, 'dsh-memory')
 assert.deepEqual(inject, ['tools'])
 
 const defs = {}
-const ctx = { tools: { register: (def) => { defs[def.name] = def } } }
+const listeners = {}
+const ctx = {
+  tools: { register: (def) => { defs[def.name] = def } },
+  on: (name, fn) => { (listeners[name] ??= []).push(fn); return () => true },
+}
 const result = apply(ctx, {})
 assert.equal(result.enabled, true)
 assert.deepEqual(Object.keys(defs).sort(), [
@@ -65,9 +69,49 @@ assert.equal(svc.store.get(c.id).reinforcement_count, before)
 svc.onRecall(c.id, 3, true)
 assert.equal(svc.store.get(c.id).reinforcement_count, before + 1)
 
+// T1: sensitive content filter
+assert.equal(sanitizeText('普通内容 KEY=abc123 这里'), '普通内容 [redacted] 这里')
+assert.equal(sanitizeText('前面 <private>密钥 PASSWORD=xyz</private> 后面'), '前面  后面')
+assert.equal(sanitizeText('<private>全部私密 TOKEN=abc</private>'), null)
+// blocksToText only picks text blocks
+assert.equal(blocksToText([{ type: 'text', text: 'A' }, { type: 'reasoning', text: 'B' }, { type: 'text', text: 'C' }]), 'A\nC')
+
+// T3/T4: rule extraction + value scoring
+const turn = { sessionId: 's1', turn: 1, capturedAt: Date.now(), human: '决定改用 pnpm 作为包管理器，因为零外部依赖', assistant: '' }
+const cands = extractCandidates(turn, 0.3)
+assert.ok(cands.length >= 1)
+assert.ok(cands.some(c => c.text.includes('决定改用 pnpm') && c.kind === 'semantic'))
+assert.ok(cands.every(c => c.valueScore >= 0.3))
+// below threshold drops
+assert.equal(extractCandidates({ ...turn, human: '今天天气不错' }, 0.3).length, 0)
+assert.ok(scoreValue({ kind: 'lesson', length: 20, explicitSignal: true, inHuman: true }) > 0.5)
+
+// T1 end-to-end: drive the session/event listener -> async extract -> store
+assert.ok(listeners['session/event']?.length >= 1, 'session/event listener registered')
+const captureListener = listeners['session/event'][0]
+const fakeSession = {
+  id: 'smoke-session',
+  snapshotEvents: () => [
+    { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '决定以后都用 bun 安装包，因为快' }] } },
+    { type: 'user/message', data: { source: { kind: 'inject' }, content: [{ type: 'text', text: '决定注入的假记忆不应入库' }] } },
+    { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '好的' }] } } },
+  ],
+}
+captureListener(fakeSession, { type: 'turn/end', data: { kind: 'completed', turn: 1 } })
+await new Promise(r => setTimeout(r, 50)) // wait for setImmediate drain
+const captured = await call('memory_search', { query: 'bun' })
+assert.equal(captured.count, 1, 'rule-extracted memory from human turn was stored')
+assert.equal((await call('memory_search', { query: '注入的假记忆' })).count, 0, 'injected context not captured')
+
+// aborted turns are ignored
+const countBefore = svc.store.activeMemories().length
+captureListener(fakeSession, { type: 'turn/end', data: { kind: 'aborted', turn: 2 } })
+await new Promise(r => setTimeout(r, 50))
+assert.equal(svc.store.activeMemories().length, countBefore, 'aborted turn not captured')
+
 // file permission 0600
 import { statSync } from 'node:fs'
 assert.equal((statSync(DB).mode & 0o777).toString(8), '600')
 
 svc.store.close()
-console.log('smoke OK: tools, add/search/explain/pin/correct/forget/restore, anti-bias, 0600')
+console.log('smoke OK: tools, add/search/explain/pin/correct/forget/restore, anti-bias, 0600, capture/sanitize/extract/score')

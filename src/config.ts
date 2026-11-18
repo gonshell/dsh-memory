@@ -10,6 +10,8 @@ export interface MemoryConfig {
   promoteAfter?: number
   midHalfLifeDays?: number
   decaySweep?: boolean
+  capture?: boolean
+  valueThreshold?: number
 }
 
 export interface MemoryOptions {
@@ -20,6 +22,8 @@ export interface MemoryOptions {
   promoteAfter: number
   midHalfLifeDays: number
   decaySweep: boolean
+  capture: boolean
+  valueThreshold: number
 }
 
 export const DEFAULT_OPTIONS: MemoryOptions = {
@@ -30,6 +34,8 @@ export const DEFAULT_OPTIONS: MemoryOptions = {
   promoteAfter: 3,
   midHalfLifeDays: 3,
   decaySweep: true,
+  capture: true,
+  valueThreshold: 0.3,
 }
 
 export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {
@@ -41,5 +47,7 @@ export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {
     promoteAfter: config.promoteAfter ?? DEFAULT_OPTIONS.promoteAfter,
     midHalfLifeDays: config.midHalfLifeDays ?? DEFAULT_OPTIONS.midHalfLifeDays,
     decaySweep: config.decaySweep ?? DEFAULT_OPTIONS.decaySweep,
+    capture: config.capture ?? DEFAULT_OPTIONS.capture,
+    valueThreshold: config.valueThreshold ?? DEFAULT_OPTIONS.valueThreshold,
   }
 }
