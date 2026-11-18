@@ -1,20 +1,26 @@
 {
   "name": "dsh-memory",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Long-term memory plugin for DeepSeek Harness (short/mid/long-term + forgetting curve)",
   "type": "module",
-  "main": "dist/index.js",
-  "types": "dist/types/index.d.ts",
+  "main": "dist/index.mjs",
+  "types": "dist/index.d.mts",
   "exports": {
     ".": {
-      "types": "./dist/types/index.d.ts",
-      "default": "./dist/index.js"
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    }
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
     }
   },
   "files": [
     "dist",
     "README.md",
     "AGENTS.md",
+    "cordis.patch.yml",
     "cordis.example.yml"
   ],
   "license": "MIT",

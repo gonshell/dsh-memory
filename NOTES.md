@@ -39,3 +39,9 @@ curl -sS --noproxy '*' -H "Authorization: Bearer $OBSIDIAN_KEY" \
 ## 决策记录
 - 2026-11-17：选情况 A 独立插件包（S8 已修正 spec）；不建 epic/requirement；
   #11 降 P2 暂缓（依赖第二个大需求「知识库设计」）；跨机交付用 tgz。
+
+## 可视化设计（2026-11-18 新增，禅道需求 #14 / 任务 #17~#20）
+- 设计全文：Obsidian vault `dsh/DSH-04-记忆功能-完整方案.md` **第 8 章**（需求描述分析 / 产品设计 / 功能设计 / 技术实现方案）。
+- 产品形态：dsh web 侧边栏注册「记忆」入口（ctx.slots.inject），三个 Tab：条目列表 / 来源追溯 / 命中统计；不另起服务、不新开页面。
+- 实现要点：一个插件两半——Node 半 src/rpc.ts 注册 ctx.remote.memory 只读查询（listMemories/getMemory/getHitHistory/getStats，走已有 API Gateway）；浏览器半 client/ 声明 dsh.client.platform=web + inject；按 #17→#18→#19→#20 顺序实现，每步打包到当前机验证（SMOKE.md）。
+- 待细化：Typert descriptor 注册写法、会话跳转能力、命中率埋点口径（不阻塞开工）。
