@@ -11,7 +11,12 @@ import { resolveConfig, type MemoryConfig } from './config.ts'
 import { defaultDbPath, openStore, type MemoryKind, type ScopeType } from './store.ts'
 import { MemoryService } from './service.ts'
 
-/** Named exports preserve Cordis loader injection metadata. */
+/**
+ * Plugin metadata. Cordis loader `unwrapExports` returns `exports.default ?? exports`;
+ * using ONLY named exports (no default) makes it return the module namespace so
+ * `name`, `inject`, and `apply` are all preserved. A default export would shadow
+ * the namespace and drop `inject`, causing "cannot get property without inject".
+ */
 export const name = 'dsh-memory'
 export const inject = ['tools']
 
@@ -20,7 +25,7 @@ const SCOPES: ScopeType[] = ['user', 'project', 'cwd', 'repo']
 
 const textBlock = (text: string) => [{ type: 'text' as const, text }]
 
-export default function apply(ctx: Context, config: MemoryConfig = {}) {
+export function apply(ctx: Context, config: MemoryConfig = {}) {
   const options = resolveConfig(config)
   if (!options.enabled) return { enabled: false }
 
