@@ -1,9 +1,11 @@
 # dsh-memory bundle patch — loaded when this package is installed as a dsh bundle.
 # Bundle manifest lives in package.json: dsh.bundle.patch = ./cordis.patch.yml
-- id: dsh-memory
-  name: dsh-memory
-  config:
-    enabled: true
-    topK: 4
-    injectBudgetChars: 4000
-    forgetThreshold: 0.2
+# Use `insert` because this plugin row does not exist in the base profile.
+- insert:
+    - id: dsh-memory
+      name: dsh-memory
+      config:
+        enabled: true
+        topK: 4
+        injectBudgetChars: 4000
+        forgetThreshold: 0.2
