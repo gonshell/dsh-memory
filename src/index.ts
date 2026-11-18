@@ -12,6 +12,7 @@ import { defaultDbPath, openStore, type MemoryKind, type ScopeType } from './sto
 import { MemoryService } from './service.ts'
 import { registerCapture } from './capture.ts'
 import { extractCandidates } from './extract.ts'
+import { registerFirstTurnInjection } from './inject.ts'
 
 /**
  * Plugin metadata. Cordis loader `unwrapExports` returns `exports.default ?? exports`;
@@ -191,6 +192,23 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
     )
   }
 
+  // T11: first-turn recall injection (untrusted-wrapped, budgeted).
+  if (options.inject) {
+    registerFirstTurnInjection(ctx, mem, options, () => { /* fail-open */ })
+  }
+
+  // T10: daily decay sweep, registered as a Cordis effect so the timer is
+  // cleared automatically when the plugin fiber unloads (fail-open wrapped).
+  if (options.decaySweep) {
+    ctx.effect(() => {
+      const timer = setInterval(() => {
+        try { mem.decaySweep() } catch { /* fail-open */ }
+      }, options.decaySweepIntervalMs)
+      timer.unref?.()
+      return () => clearInterval(timer)
+    }, 'dsh-memory/decaySweep')
+  }
+
   // Listeners registered via ctx.on() are disposed automatically with the fiber.
   return { enabled: true, service: mem, options }
 }
@@ -199,4 +217,7 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
 // apply/name/inject on the namespace, so inject metadata stays intact).
 export { sanitizeText, blocksToText } from './capture.ts'
 export { extractCandidates, scoreValue } from './extract.ts'
+export { decideTier, initialTier } from './tier.ts'
+export { firstTurnQuery } from './inject.ts'
+export { wrapUntrusted } from './service.ts'
 

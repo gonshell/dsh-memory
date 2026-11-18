@@ -4,6 +4,7 @@
  */
 import { MemoryStore, type MemoryRow, type MemoryKind, type ScopeType } from './store.ts'
 import { retrievability, daysSince, reinforceStability, updateDifficulty } from './decay.ts'
+import { decideTier } from './tier.ts'
 import type { MemoryOptions } from './config.ts'
 
 export interface ScoredMemory {
@@ -36,6 +37,10 @@ export function wrapUntrusted(items: ScoredMemory[], budgetChars: number): strin
 }
 
 export class MemoryService {
+  /** Throttle key: `${sessionId}:${memoryId}` -> last reinforcement time (T9). */
+  private readonly lastReinforced = new Map<string, number>()
+  private static readonly REINFORCE_WINDOW_MS = 60_000
+
   constructor(readonly store: MemoryStore, readonly options: MemoryOptions) {}
 
   /**
@@ -59,10 +64,17 @@ export class MemoryService {
   }
 
   /** Record that a recalled memory was actually used in the answer; reinforce it. */
-  onRecall(id: number, grade = 3, usedInAnswer = true, now = Date.now()): void {
+  onRecall(id: number, grade = 3, usedInAnswer = true, now = Date.now(), sessionId = ''): void {
     const row = this.store.get(id)
     if (!row || row.state !== 'active') return
     if (!usedInAnswer) return // anti-bias: only reinforce when actually used
+    // T9 throttle: same memory in same session within the window is not re-reinforced.
+    if (sessionId) {
+      const key = `${sessionId}:${id}`
+      const last = this.lastReinforced.get(key)
+      if (last !== undefined && now - last < MemoryService.REINFORCE_WINDOW_MS) return
+      this.lastReinforced.set(key, now)
+    }
     const r = retrievability(daysSince(row.last_review_at, now), row.stability)
     if (grade >= 2) {
       const s = reinforceStability(row.stability, row.difficulty, r, grade)
@@ -71,6 +83,19 @@ export class MemoryService {
         `UPDATE memories SET stability = ?, difficulty = ?, last_review_at = ?,
          reinforcement_count = reinforcement_count + 1, updated_at = ? WHERE id = ?`
       ).run(s, d, now, now, id)
+      // T7: record hit session and apply tier promotion.
+      if (sessionId) this.store.recordHitSession(id, sessionId)
+      const updated = this.store.get(id)!
+      const hitCount = (updated.hit_sessions ?? '').split(',').filter(Boolean).length
+      const tier = decideTier({
+        kind: updated.kind,
+        tier: updated.tier,
+        stability: s,
+        reinforcementCount: updated.reinforcement_count,
+        hitSessions: hitCount,
+        pinned: updated.tier === 'ltm' && updated.kind === 'preference',
+      })
+      if (tier !== updated.tier) this.store.setTier(id, tier, now)
     } else {
       const s = Math.max(0.1, row.stability * 0.5)
       this.store.db.prepare(

@@ -33,6 +33,7 @@ export interface MemoryRow {
   valid_from: number
   valid_to: number | null
   state: MemoryState
+  hit_sessions: string
   created_at: number
   updated_at: number
 }
@@ -69,6 +70,7 @@ CREATE TABLE IF NOT EXISTS memories (
   valid_from INTEGER NOT NULL,
   valid_to INTEGER,
   state TEXT NOT NULL DEFAULT 'active',
+  hit_sessions TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -103,6 +105,11 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
   db.exec('PRAGMA journal_mode = WAL;')
   db.exec('PRAGMA busy_timeout = 5000;')
   db.exec(SCHEMA)
+  // Migration: older DBs lack hit_sessions (T7 cross-session promotion).
+  const cols = db.prepare('PRAGMA table_info(memories)').all() as { name: string }[]
+  if (!cols.some((c) => c.name === 'hit_sessions')) {
+    db.exec("ALTER TABLE memories ADD COLUMN hit_sessions TEXT NOT NULL DEFAULT ''")
+  }
   return new MemoryStore(db)
 }
 
@@ -120,7 +127,7 @@ export class MemoryStore {
     `).run(
       m.text,
       m.kind ?? 'semantic',
-      m.tier ?? 'mtm',
+      m.tier ?? ((m.kind ?? 'semantic') === 'preference' ? 'ltm' : 'mtm'),
       m.scope_type ?? 'user',
       m.scope_key ?? '',
       m.source_session ?? null,
@@ -156,6 +163,21 @@ export class MemoryStore {
       "UPDATE memories SET state = 'active', valid_to = NULL, updated_at = ? WHERE id = ? AND state = 'tombstone'"
     ).run(now, id)
     return info.changes > 0
+  }
+
+  /** Record that a memory was hit in a session; returns the updated row. */
+  recordHitSession(id: number, sessionId: string): void {
+    const row = this.get(id)
+    if (!row) return
+    const sessions = new Set((row.hit_sessions ?? '').split(',').filter(Boolean))
+    sessions.add(sessionId)
+    this.db.prepare('UPDATE memories SET hit_sessions = ?, updated_at = ? WHERE id = ?')
+      .run([...sessions].join(','), Date.now(), id)
+  }
+
+  /** Set the tier of a memory (used by promotion rules). */
+  setTier(id: number, tier: MemoryTier, now = Date.now()): void {
+    this.db.prepare('UPDATE memories SET tier = ?, updated_at = ? WHERE id = ?').run(tier, now, id)
   }
 
   /** Pin a memory to long-term tier. */

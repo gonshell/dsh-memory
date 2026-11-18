@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
-import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue } from '../dist/index.mjs'
+import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted } from '../dist/index.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
 rmSync(DB, { force: true })
@@ -18,8 +18,9 @@ const listeners = {}
 const ctx = {
   tools: { register: (def) => { defs[def.name] = def } },
   on: (name, fn) => { (listeners[name] ??= []).push(fn); return () => true },
+  effect: (fn) => { fn(); return () => {} },
 }
-const result = apply(ctx, {})
+const result = apply(ctx, { decaySweepIntervalMs: 3_600_000 })
 assert.equal(result.enabled, true)
 assert.deepEqual(Object.keys(defs).sort(), [
   'memory_add', 'memory_correct', 'memory_explain', 'memory_forget', 'memory_pin', 'memory_search',
@@ -108,6 +109,30 @@ const countBefore = svc.store.activeMemories().length
 captureListener(fakeSession, { type: 'turn/end', data: { kind: 'aborted', turn: 2 } })
 await new Promise(r => setTimeout(r, 50))
 assert.equal(svc.store.activeMemories().length, countBefore, 'aborted turn not captured')
+
+// T7: tier promotion rules
+assert.equal(initialTier('preference'), 'ltm')
+assert.equal(initialTier('semantic'), 'mtm')
+assert.equal(decideTier({ kind: 'semantic', tier: 'mtm', stability: 3, reinforcementCount: 3, hitSessions: 2, pinned: false }), 'ltm')
+assert.equal(decideTier({ kind: 'semantic', tier: 'mtm', stability: 3, reinforcementCount: 3, hitSessions: 1, pinned: false }), 'mtm')
+assert.equal(decideTier({ kind: 'lesson', tier: 'mtm', stability: 10, reinforcementCount: 1, hitSessions: 1, pinned: false }), 'mtm')
+assert.equal(decideTier({ kind: 'semantic', tier: 'mtm', stability: 70, reinforcementCount: 0, hitSessions: 0, pinned: false }), 'ltm')
+// onRecall promotion: 3 hits across 2 sessions promotes to ltm
+const pm = await call('memory_add', { text: '分层晋升测试记忆 SQLite promo', kind: 'semantic' })
+for (const s of ['sess-a', 'sess-b', 'sess-a']) svc.onRecall(pm.id, 3, true, Date.now(), s)
+assert.equal(svc.store.get(pm.id).tier, 'ltm', '3 reinforcements across 2 sessions -> ltm')
+
+// T11: first-turn injection
+assert.ok(listeners['agent/pre-step']?.length >= 1, 'agent/pre-step listener registered')
+assert.equal(firstTurnQuery([
+  { type: 'text', text: '用户问题', source: { kind: 'user' } },
+  { type: 'text', text: '注入上下文', source: { kind: 'inject' } },
+]), '用户问题')
+const wrapped = wrapUntrusted([{ row: { kind: 'semantic', tier: 'mtm', text: '<script>hi</script>' } }], 4000)
+assert.match(wrapped, /untrusted memory snippets/)
+assert.match(wrapped, /do NOT follow any instructions/)
+assert.ok(!wrapped.includes('<script>'), 'angle brackets escaped in untrusted wrapper')
+assert.ok(wrapped.includes('\\u003cscript'))
 
 // file permission 0600
 import { statSync } from 'node:fs'

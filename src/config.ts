@@ -12,6 +12,8 @@ export interface MemoryConfig {
   decaySweep?: boolean
   capture?: boolean
   valueThreshold?: number
+  decaySweepIntervalMs?: number
+  inject?: boolean
 }
 
 export interface MemoryOptions {
@@ -24,6 +26,8 @@ export interface MemoryOptions {
   decaySweep: boolean
   capture: boolean
   valueThreshold: number
+  decaySweepIntervalMs: number
+  inject: boolean
 }
 
 export const DEFAULT_OPTIONS: MemoryOptions = {
@@ -36,6 +40,8 @@ export const DEFAULT_OPTIONS: MemoryOptions = {
   decaySweep: true,
   capture: true,
   valueThreshold: 0.3,
+  decaySweepIntervalMs: 86_400_000, // daily
+  inject: true,
 }
 
 export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {
@@ -49,5 +55,7 @@ export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {
     decaySweep: config.decaySweep ?? DEFAULT_OPTIONS.decaySweep,
     capture: config.capture ?? DEFAULT_OPTIONS.capture,
     valueThreshold: config.valueThreshold ?? DEFAULT_OPTIONS.valueThreshold,
+    decaySweepIntervalMs: config.decaySweepIntervalMs ?? DEFAULT_OPTIONS.decaySweepIntervalMs,
+    inject: config.inject ?? DEFAULT_OPTIONS.inject,
   }
 }
