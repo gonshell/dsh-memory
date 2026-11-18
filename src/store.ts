@@ -194,14 +194,23 @@ export class MemoryStore {
     return info.changes > 0
   }
 
-  /** FTS5 keyword search over active memories. */
+  /**
+   * FTS5 keyword search over active memories.
+   * The raw query is tokenized and each token is quoted as an FTS5 phrase, then
+   * joined with OR. Passing the raw string to MATCH breaks on punctuation such
+   * as the dots in a version number ("v0.0.5" -> syntax error near "."), which
+   * silently yielded empty results. OR gives loose recall; the service layer
+   * re-ranks by querySim so relevance is still respected.
+   */
   searchByText(query: string, limit = 50): MemoryRow[] {
+    const expr = buildFtsExpression(query)
+    if (!expr) return []
     const rows = this.db.prepare(`
       SELECT m.* FROM memories_fts f
       JOIN memories m ON m.id = f.rowid
       WHERE memories_fts MATCH ? AND m.state = 'active' AND m.valid_to IS NULL
       ORDER BY bm25(memories_fts) LIMIT ?
-    `).all(query, limit) as unknown as MemoryRow[]
+    `).all(expr, limit) as unknown as MemoryRow[]
     return rows
   }
 
@@ -220,4 +229,15 @@ export class MemoryStore {
   close(): void {
     this.db.close()
   }
+}
+
+/**
+ * Turn a raw user query into a safe FTS5 MATCH expression: tokenize into
+ * letters/numbers/digits, quote each token as a phrase, join with OR.
+ * Returns undefined when the query has no searchable tokens.
+ */
+function buildFtsExpression(query: string): string | undefined {
+  const tokens = (query.match(/[\p{L}\p{N}_]+/gu) ?? []).filter(Boolean)
+  if (!tokens.length) return undefined
+  return tokens.map((t) => `"${t.replace(/"/g, '""')}"`).join(' OR ')
 }

@@ -37,6 +37,11 @@ assert.equal(s.results[0].id, a.id)
 const e = await call('memory_explain', { id: a.id, query: 'SQLite' })
 assert.match(e.breakdown, /"total"/)
 
+// search with punctuation in query (version number) must not break FTS5 syntax (bug #2)
+const v = await call('memory_add', { text: '验证 v0.0.5 修复成功', kind: 'semantic' })
+assert.equal((await call('memory_search', { query: 'v0.0.5' })).count, 1)
+assert.equal((await call('memory_search', { query: '验证 v0.0.5 修复成功' })).count, 1)
+
 // pin
 assert.equal((await call('memory_pin', { id: a.id })).ok, true)
 assert.equal(svc.store.get(a.id).tier, 'ltm')
