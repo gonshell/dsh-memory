@@ -1,0 +1,223 @@
+/**
+ * Memory store backed by node:sqlite (T5 + T6).
+ * - $DSH_HOME/memory/memory.db, created 0600, owner-only
+ * - memories table + FTS5 virtual table + reviews log
+ * - bi-temporal (valid_from / valid_to), lifecycle states, soft delete
+ * Design source: DSH-04 §5.2 / §6.3, zenTao story #7.
+ */
+import { DatabaseSync, type StatementSync } from 'node:sqlite'
+import { chmodSync, mkdirSync, existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { homedir } from 'node:os'
+
+export type MemoryKind = 'episodic' | 'semantic' | 'procedural' | 'preference' | 'lesson' | 'summary'
+export type MemoryTier = 'stm' | 'mtm' | 'ltm'
+export type ScopeType = 'user' | 'project' | 'cwd' | 'repo'
+export type MemoryState = 'active' | 'archived' | 'tombstone'
+
+export interface MemoryRow {
+  id: number
+  text: string
+  kind: MemoryKind
+  tier: MemoryTier
+  scope_type: ScopeType
+  scope_key: string
+  source_session: string | null
+  source_event_seq: number | null
+  stability: number
+  difficulty: number
+  last_review_at: number
+  reinforcement_count: number
+  lapse_count: number
+  value_score: number
+  valid_from: number
+  valid_to: number | null
+  state: MemoryState
+  created_at: number
+  updated_at: number
+}
+
+export interface NewMemory {
+  text: string
+  kind?: MemoryKind
+  tier?: MemoryTier
+  scope_type?: ScopeType
+  scope_key?: string
+  source_session?: string | null
+  source_event_seq?: number | null
+  stability?: number
+  difficulty?: number
+  value_score?: number
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS memories (
+  id INTEGER PRIMARY KEY,
+  text TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  tier TEXT NOT NULL,
+  scope_type TEXT NOT NULL,
+  scope_key TEXT NOT NULL,
+  source_session TEXT,
+  source_event_seq INTEGER,
+  stability REAL NOT NULL,
+  difficulty REAL NOT NULL DEFAULT 5,
+  last_review_at INTEGER NOT NULL,
+  reinforcement_count INTEGER DEFAULT 1,
+  lapse_count INTEGER DEFAULT 0,
+  value_score REAL NOT NULL,
+  valid_from INTEGER NOT NULL,
+  valid_to INTEGER,
+  state TEXT NOT NULL DEFAULT 'active',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text, content=memories);
+CREATE TABLE IF NOT EXISTS reviews (
+  id INTEGER PRIMARY KEY,
+  memory_id INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  grade INTEGER,
+  used_in_answer INTEGER DEFAULT 0,
+  score_snapshot TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_memories_state ON memories(state);
+CREATE INDEX IF NOT EXISTS idx_memories_scope ON memories(scope_type, scope_key);
+`
+
+/** Resolve the database path: $DSH_HOME/memory/memory.db, default ~/.dsh. */
+export function defaultDbPath(): string {
+  const home = process.env.DSH_HOME || join(homedir(), '.dsh')
+  return join(home, 'memory', 'memory.db')
+}
+
+/**
+ * Open (or create) the memory database with owner-only permissions.
+ * Fail-open: callers may catch and continue without memory.
+ */
+export function openStore(path: string = defaultDbPath()): MemoryStore {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  const db = new DatabaseSync(path)
+  // Restrict file permissions even if the file already existed with wider perms.
+  if (existsSync(path)) chmodSync(path, 0o600)
+  db.exec('PRAGMA journal_mode = WAL;')
+  db.exec('PRAGMA busy_timeout = 5000;')
+  db.exec(SCHEMA)
+  return new MemoryStore(db)
+}
+
+export class MemoryStore {
+  constructor(readonly db: DatabaseSync) {}
+
+  /** Insert a memory and index it for full-text search. Returns the new id. */
+  add(m: NewMemory, now = Date.now()): number {
+    const info = this.db.prepare(`
+      INSERT INTO memories
+        (text, kind, tier, scope_type, scope_key, source_session, source_event_seq,
+         stability, difficulty, last_review_at, reinforcement_count, lapse_count,
+         value_score, valid_from, valid_to, state, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, NULL, 'active', ?, ?)
+    `).run(
+      m.text,
+      m.kind ?? 'semantic',
+      m.tier ?? 'mtm',
+      m.scope_type ?? 'user',
+      m.scope_key ?? '',
+      m.source_session ?? null,
+      m.source_event_seq ?? null,
+      m.stability ?? 3,
+      m.difficulty ?? 5,
+      now,
+      m.value_score ?? 0.5,
+      now,  // valid_from
+      now,  // created_at
+      now,  // updated_at
+    )
+    const id = Number(info.lastInsertRowid)
+    this.db.prepare('INSERT INTO memories_fts(rowid, text) VALUES (?, ?)').run(id, m.text)
+    return id
+  }
+
+  get(id: number): MemoryRow | undefined {
+    return this.db.prepare('SELECT * FROM memories WHERE id = ?').get(id) as MemoryRow | undefined
+  }
+
+  /** Soft delete: mark tombstone and close bi-temporal validity. */
+  forget(id: number, now = Date.now()): boolean {
+    const info = this.db.prepare(
+      "UPDATE memories SET state = 'tombstone', valid_to = ?, updated_at = ? WHERE id = ? AND state != 'tombstone'"
+    ).run(now, now, id)
+    return info.changes > 0
+  }
+
+  /** Restore a tombstoned memory (soft-delete recovery). */
+  restore(id: number, now = Date.now()): boolean {
+    const info = this.db.prepare(
+      "UPDATE memories SET state = 'active', valid_to = NULL, updated_at = ? WHERE id = ? AND state = 'tombstone'"
+    ).run(now, id)
+    return info.changes > 0
+  }
+
+  /** Pin a memory to long-term tier. */
+  pin(id: number, now = Date.now()): boolean {
+    const info = this.db.prepare(
+      "UPDATE memories SET tier = 'ltm', updated_at = ? WHERE id = ? AND state = 'active'"
+    ).run(now, id)
+    return info.changes > 0
+  }
+
+  /** Correct a memory: close the old row and insert a replacement (bi-temporal). */
+  correct(id: number, text: string, now = Date.now()): number | undefined {
+    const old = this.get(id)
+    if (!old || old.state === 'tombstone') return undefined
+    this.db.prepare('UPDATE memories SET valid_to = ?, state = ?, updated_at = ? WHERE id = ?')
+      .run(now, 'archived', now, id)
+    return this.add({
+      text,
+      kind: old.kind,
+      tier: old.tier,
+      scope_type: old.scope_type,
+      scope_key: old.scope_key,
+      source_session: old.source_session,
+      source_event_seq: old.source_event_seq,
+      stability: old.stability,
+      difficulty: old.difficulty,
+      value_score: old.value_score,
+    }, now)
+  }
+
+  /** Archive a memory (soft delete, recoverable). */
+  archive(id: number, now = Date.now()): boolean {
+    const info = this.db.prepare(
+      "UPDATE memories SET state = 'archived', updated_at = ? WHERE id = ? AND state = 'active'"
+    ).run(now, id)
+    return info.changes > 0
+  }
+
+  /** FTS5 keyword search over active memories. */
+  searchByText(query: string, limit = 50): MemoryRow[] {
+    const rows = this.db.prepare(`
+      SELECT m.* FROM memories_fts f
+      JOIN memories m ON m.id = f.rowid
+      WHERE memories_fts MATCH ? AND m.state = 'active' AND m.valid_to IS NULL
+      ORDER BY bm25(memories_fts) LIMIT ?
+    `).all(query, limit) as unknown as MemoryRow[]
+    return rows
+  }
+
+  /** All active memories (used by decay sweep). */
+  activeMemories(): MemoryRow[] {
+    return this.db.prepare("SELECT * FROM memories WHERE state = 'active' AND valid_to IS NULL").all() as unknown as MemoryRow[]
+  }
+
+  /** Append a review/hit log entry. */
+  logReview(memoryId: number, at: number, grade: number | null, usedInAnswer: boolean, scoreSnapshot?: string): void {
+    this.db.prepare(
+      'INSERT INTO reviews (memory_id, at, grade, used_in_answer, score_snapshot) VALUES (?, ?, ?, ?, ?)'
+    ).run(memoryId, at, grade, usedInAnswer ? 1 : 0, scoreSnapshot ?? null)
+  }
+
+  close(): void {
+    this.db.close()
+  }
+}

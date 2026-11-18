@@ -1,0 +1,45 @@
+/**
+ * Configuration for dsh-memory (T14).
+ * Defaults mirror DSH-04 §5.4 and zenTao story #12.
+ */
+export interface MemoryConfig {
+  enabled?: boolean
+  topK?: number
+  injectBudgetChars?: number
+  forgetThreshold?: number
+  promoteAfter?: number
+  midHalfLifeDays?: number
+  decaySweep?: boolean
+}
+
+export interface MemoryOptions {
+  enabled: boolean
+  topK: number
+  injectBudgetChars: number
+  forgetThreshold: number
+  promoteAfter: number
+  midHalfLifeDays: number
+  decaySweep: boolean
+}
+
+export const DEFAULT_OPTIONS: MemoryOptions = {
+  enabled: true,
+  topK: 4,
+  injectBudgetChars: 4000,
+  forgetThreshold: 0.2,
+  promoteAfter: 3,
+  midHalfLifeDays: 3,
+  decaySweep: true,
+}
+
+export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {
+  return {
+    enabled: config.enabled ?? DEFAULT_OPTIONS.enabled,
+    topK: config.topK ?? DEFAULT_OPTIONS.topK,
+    injectBudgetChars: config.injectBudgetChars ?? DEFAULT_OPTIONS.injectBudgetChars,
+    forgetThreshold: config.forgetThreshold ?? DEFAULT_OPTIONS.forgetThreshold,
+    promoteAfter: config.promoteAfter ?? DEFAULT_OPTIONS.promoteAfter,
+    midHalfLifeDays: config.midHalfLifeDays ?? DEFAULT_OPTIONS.midHalfLifeDays,
+    decaySweep: config.decaySweep ?? DEFAULT_OPTIONS.decaySweep,
+  }
+}
