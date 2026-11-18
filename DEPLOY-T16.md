@@ -1,6 +1,6 @@
 # T16 部署与验证手册（在 dsh-harness-proxy 容器执行）
 
-> 目标：把 `dsh-memory-0.0.2.tgz` 装入 dsh web profile，验证 add/remove、dump-config、HMR、fail-open、0600。
+> 目标：把 `dsh-memory-0.0.3.tgz` 装入 dsh web profile，验证 add/remove、dump-config、HMR、fail-open、0600。
 > 背景：本机因沙箱 + pnpm 卡死（僵尸进程）无法完成装机，改在 dsh-harness-proxy 容器验证。
 > 本手册的命令全部在该容器内执行；路径按该容器实际环境调整（下方标 `⚠️ 确认` 的地方先确认）。
 
@@ -24,15 +24,15 @@ node -v
 
 从本机传到 proxy（在本机执行；`<proxy>` 换成容器地址）：
 ```bash
-scp /root/dev/dsh-memory/dsh-memory-0.0.2.tgz <proxy>:/tmp/
+scp /root/dev/dsh-memory/dsh-memory-0.0.3.tgz <proxy>:/tmp/
 ```
 
 在 proxy 校验：
 ```bash
-sha256sum /tmp/dsh-memory-0.0.2.tgz
-# 期望：00d920a6ae524b253a1c61f6ec144579fdd3f926ff39d0f8733b899070c503b3
-tar tzf /tmp/dsh-memory-0.0.2.tgz
-# 期望 6 个文件：package.json, AGENTS.md, README.md,
+sha256sum /tmp/dsh-memory-0.0.3.tgz
+# 期望：0180a7ddc60ca4d5f3b462d45b58fd8e59c15dc9c6124b057ae64a54d46f5687
+tar tzf /tmp/dsh-memory-0.0.3.tgz
+# 期望 7 个文件：package.json, AGENTS.md, README.md, cordis.patch.yml,
 #   dist/index.mjs, dist/index.d.mts, cordis.example.yml
 ```
 
@@ -48,7 +48,7 @@ cp -a ~/.dsh/profiles/web/pnpm-lock.yaml   /tmp/pnpm-lock.yaml.bak-T16
 ## 3. 安装插件
 
 ```bash
-dsh plugin --profile web add /tmp/dsh-memory-0.0.2.tgz
+dsh plugin --profile web add /tmp/dsh-memory-0.0.3.tgz
 ```
 
 > 若卡住 > 2 分钟：本机曾出现 pnpm add 卡死（僵尸进程）。在 proxy 上先试：
@@ -92,7 +92,7 @@ dsh --profile web --dump-config-schema 2>/dev/null | grep -i memory | head
 更简单的 fail-open 单测（不依赖 dsh 运行，在本机已做过）：
 ```bash
 # 在 proxy 上若有 node + tgz 解包：
-cd /tmp && mkdir -p mem-unpack && tar xzf dsh-memory-0.0.2.tgz -C mem-unpack
+cd /tmp && mkdir -p mem-unpack && tar xzf dsh-memory-0.0.3.tgz -C mem-unpack
 node --input-type=module -e "
 const {default:apply} = await import('/tmp/mem-unpack/package/dist/index.mjs');
 const defs={}; const ctx={tools:{register:d=>defs[d.name]=d}};
@@ -149,6 +149,6 @@ zentao bug create --product-id 1 --title '<现象>' --opened-build trunk \
 ```
 
 ## 附：文件位置速查
-- tgz：`/tmp/dsh-memory-0.0.2.tgz`（sha256 见 §1）
+- tgz：`/tmp/dsh-memory-0.0.3.tgz`（sha256 见 §1）
 - 备份：`/tmp/cordis.patch.yml.bak-T16` 等
-- 插件源码（本机）：`/root/dev/dsh-memory/`，commit `23d9ed9`（v0.0.2）
+- 插件源码（本机）：`/root/dev/dsh-memory/`，commit `bfbcf1b`（v0.0.3）
