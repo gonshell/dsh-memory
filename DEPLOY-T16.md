@@ -73,12 +73,13 @@ dsh --profile web --dump-config | grep -i -A4 memory
 ```
 期望：dump 输出里有 dsh-memory 插件行、配置项。
 
-### 4.3 工具注册可见（如 dsh 提供工具列表命令）
-```bash
-dsh --profile web --dump-config-schema 2>/dev/null | grep -i memory | head
-```
-期望：`memory_add`、`memory_search`、`memory_forget`、`memory_pin`、`memory_correct`、`memory_explain` 至少在 schema 中可查。
-> ⚠️ dump-config-schema 会 import 插件顶层代码并劫持 stdout 到 stderr（DSH-01 已核实），本插件顶层无副作用，安全。
+### 4.3 工具注册可见
+**注意**：`dsh --dump-config-schema` dump 的是**配置 schema**（官方注释："without applying its plugins"），
+而 `memory_*` 是运行时通过 `ctx.tools.register` 注册的**工具**，不出现在 config schema 里。
+因此用 dump-config-schema grep 工具名得到空输出是**正常的**，不是失败。
+工具注册的正确验证方式：
+- 启动一个 dsh web 新会话，让 Agent 执行 `memory_add` / `memory_search`（见 §5 运行时冒烟）；
+- 或用 §4.5 的 node 单测直接验证插件 apply 注册了 6 个工具。
 
 ### 4.4 HMR 生效（如 proxy 跑着 dsh web）
 - 若已有 web 进程在跑：改 plugin 配置后观察是否热重载，日志无报错。
