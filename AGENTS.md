@@ -22,3 +22,43 @@
 ## 命名与提交
 - 包名 dsh-memory；任务用禅道 ID 引用（如 T15=task #15）。
 - 不要在本目录提交 deepseek-harness 仓库内容。
+- commit 消息必须带禅道 ID，格式：`<type>: <摘要> (T<id>)` 或 `refs #<id>`，便于从 git 回溯到禅道。
+
+## 禅道驱动的开发闭环（执行态的唯一事实源 = 禅道）
+
+**总原则**：禅道是"任务做没做、做到哪、有没有 bug"的唯一事实源；Obsidian 是"设计与知识"的唯一事实源；git 是"代码变更历史"的事实源。三者分工，**禁止把执行状态抄进 md 文档**（DSH-00 明确：流程状态不进 vault；仓库内 docs 同理）。
+
+### 闭环的七个环节（每个任务都要走完）
+1. **读需求/分析任务**：`zentao --format json story get <id>` 读 spec/验收；`zentao --format json task list 4` 看任务与依赖；`task get <id>` 看描述。先理解再做，不凭记忆。
+2. **拉取任务（start）**：`zentao task start <id> --task-id <id> --real-started 'YYYY-MM-DD HH:MM:SS' --assigned-to admin`。状态 wait→in_progress，记下真实开始时间。
+3. **开发 + git 提交**：写代码 → `tsc --noEmit` → `build` → commit（带禅道 ID）。一个任务至少一次 commit。
+4. **报进度/完成（finish）**：`zentao task finish <id> --task-id <id> --current-consumed <h> --real-started '...' --finished-date '...'`。未完成但需交接用 `task update` 改 consumed/left/status。
+5. **测试**：`test/smoke.mjs` + 打包装机（T16 验收清单）。发现缺陷 → 提 bug。
+6. **提/修 BUG（bug 闭环）**：
+   - 提：`zentao bug create --product-id 1 --title '...' --opened-build trunk --execution 4 --steps '...' --severity 3 --story <id>`（标题写清复现条件，steps 写命令与期望/实际）。
+   - 修：定位 → 代码修复 + commit（消息带 bug ID）→ `zentao bug resolve <id> --resolution fixed --comment 'commit <sha>'`。
+   - 验证通过 → `zentao bug close <id>`；回归失败 → `bug activate <id>` 重新打开。
+7. **docs 收尾**：只更新"长期不变"的内容（见下节"文档更新规则"）。
+
+### 文档更新规则（更新到哪里）
+| 信息类型 | 写到哪里 | 不写到哪里 |
+|---|---|---|
+| 架构/算法/设计决策 | Obsidian `dsh/DSH-0*.md`（通过 REST API PUT） | 不写仓库 docs 的"状态"字段 |
+| 需求/任务/bug 的执行状态与工时 | **禅道**（唯一） | 不写进任何 md（含 WORKPLAN.md、NOTES.md） |
+| 代码变更历史 | git commit | 不复制进 md |
+| 构建/安装/配置命令 | 仓库 `README.md`、`SMOKE.md` | 不放设计全文 |
+| 资料访问入口（API 地址、索引） | 仓库 `NOTES.md`（只放索引，key 用 `$OBSIDIAN_KEY`） | 不放凭据、不放全文 |
+| 开发规范与闭环流程 | 本文件 `AGENTS.md` | 不放具体状态数据 |
+
+**规则**：WORKPLAN.md 这类"一次性规划"允许展示当时的禅道快照供人阅读，但**不作为持续同步对象**；状态变化以禅道为准，规划文档可标注"快照时间"或删除。
+
+### 当前状态基线（2026-11-18）
+- 代码已完成阶段 0 闭环（T5/T2/T6/T8/T12/T13/T14），见 commit `23d9ed9`（v0.0.2）；
+- 禅道侧这些任务状态需在下一轮同步为已完成并记工时（本规范落地后执行）；
+- T16 装机验证、T1/T3/T4/T7/T9/T10/T11（阶段 1）尚未开始。
+
+### 禅道 CLI 速查
+- 读：`zentao --format json story get <id>` / `task get <id>` / `bug get <id>`
+- 列表：`zentao --format json task list 4` / `story list --scope executions --scope-id 4` / `bug list --scope product --scope-id 1`
+- 流转：`task start|update|finish|close` / `bug create|confirm|resolve|close|activate`
+- 全部支持 `--data @file` 传 JSON；写操作前先确认字段必填项（`zentao <cmd> --help`）。
