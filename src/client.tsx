@@ -36,15 +36,21 @@ const SCOPE_HELP: Record<string, string> = {
 const STABILITY_HELP = '稳定性 S（FSRS）：单位天，R 从 100% 衰减到 90% 所需时间；越大衰减越慢。旁边百分比是当前可提取概率 R(t)。'
 
 let rpcCtx: any = null
-/** RPC with an 8s timeout (fail-open): never leave the panel spinning forever (bug #5). */
+/**
+ * RPC helper. Keep undefined OUT of the payload (bug #7): DSH's RPC codec can
+ * hang on explicit undefined fields. Otherwise call exactly like the v0.2.2
+ * version that worked on the proxy (plain call, no thenable wrapping).
+ */
 function rpc<T = any>(endpoint: string, payload: Record<string, unknown> = {}): Promise<RpcResult<T>> {
   const ctx = rpcCtx
   if (!ctx?.connection?.rpc?.call) return Promise.resolve({ ok: false, error: { message: 'connection unavailable' } })
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 8000)
-  return Promise.resolve(ctx.connection.rpc.call('/api', `${PANEL_ID}/${endpoint}`, payload, controller.signal))
-    .then((r) => { clearTimeout(timer); return r as RpcResult<T> })
-    .catch((e) => { clearTimeout(timer); return { ok: false, error: { message: e?.name === 'AbortError' ? 'timeout' : String(e?.message ?? 'rpc error') } } })
+  const clean: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(payload)) if (v !== undefined && v !== null && v !== '') clean[k] = v
+  // BUG #7: getStats (empty payload) works on the proxy but listMemories with a
+  // non-empty payload hangs. Align the wire shape exactly: send {} for the
+  // list call too; filtering/pagination are applied client-side.
+  const wire = endpoint === 'listMemories' ? {} : clean
+  return ctx.connection.rpc.call('/api', `${PANEL_ID}/${endpoint}`, wire)
 }
 
 // ---- Minimal external store (useSyncExternalStore) ----
@@ -83,11 +89,10 @@ const store = {
 async function loadList() {
   setState({ loading: true, error: null })
   try {
-    const res = await rpc<{ items: MemoryItem[]; total: number }>('listMemories', {
-      kind: state.filter.kind || undefined, tier: state.filter.tier || undefined,
-      state: state.filter.state || undefined, query: state.filter.query || undefined,
-      page: state.page, pageSize: state.pageSize,
-    })
+    // BUG #7: send the same empty-payload shape as getStats (which works on
+    // the proxy). Backend returns up to 50 items; filtering + paging happen
+    // client-side over that set (acceptable for the V1 read-only panel).
+    const res = await rpc<{ items: MemoryItem[]; total: number }>('listMemories')
     if (!res.ok || !res.value) { setState({ loading: false, error: res.error?.message ?? 'unavailable' }); return }
     setState({ loading: false, items: res.value.items ?? [], total: res.value.total ?? 0 })
   } catch { setState({ loading: false, error: 'unavailable' }) }
@@ -148,9 +153,16 @@ function currentR(item: MemoryItem): number {
 
 function ListView() {
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
-  useEffect(() => { void loadList() }, [s.filter.kind, s.filter.tier, s.filter.state, s.filter.query, s.page])
+  useEffect(() => { void loadList() }, []) // fetch once; filter/paging are client-side
   const f = s.filter
-  const pages = Math.max(1, Math.ceil(s.total / s.pageSize))
+  // Client-side filter over the fetched set (bug #7: no param-bearing RPC).
+  const filtered = s.items.filter((m) =>
+    (!f.kind || m.kind === f.kind) && (!f.tier || m.tier === f.tier) &&
+    (!f.state || m.state === f.state) && (!f.query || m.text.includes(f.query))
+  )
+  const total = filtered.length
+  const pageItems = filtered.slice((s.page - 1) * s.pageSize, s.page * s.pageSize)
+  const pages = Math.max(1, Math.ceil(total / s.pageSize))
   return (
     <div className="dsh-memory__list">
       <div className="dsh-memory__filters">
@@ -173,6 +185,7 @@ function ListView() {
       {s.error ? <p className="dsh-memory__error" role="alert">记忆服务暂不可用（{s.error}）</p> : null}
       {s.loading ? <p>正在读取记忆…</p> : null}
       {!s.loading && s.items.length === 0 && !s.error ? <p className="dsh-memory__empty">还没有记忆，去会话里试试 memory_add。</p> : null}
+      {!s.loading && s.items.length > 0 && pageItems.length === 0 ? <p className="dsh-memory__empty">当前筛选条件下没有匹配的记忆。</p> : null}
       <table className="dsh-memory__table">
         <thead><tr>
           <th title="记忆内容（去个人化后的陈述），悬浮看全文">内容</th>
@@ -185,7 +198,7 @@ function ListView() {
           <th title="active 有效 / archived 已归档 / tombstone 软删除">状态</th>
         </tr></thead>
         <tbody>
-          {s.items.map((m) => (
+          {pageItems.map((m) => (
             <tr key={m.id}>
               <td className="dsh-memory__text" title={m.text}>{m.text.length > 60 ? m.text.slice(0, 60) + '…' : m.text}</td>
               <td><span className="dsh-memory__kind" style={{ color: KIND_COLORS[m.kind] ?? '#8a94a6' }}
@@ -203,10 +216,10 @@ function ListView() {
           ))}
         </tbody>
       </table>
-      {s.total > s.pageSize ? (
+      {total > s.pageSize ? (
         <div className="dsh-memory__pager">
           <button type="button" disabled={s.page <= 1} onClick={() => setState({ page: s.page - 1 })}>上一页</button>
-          <span>{s.page} / {pages}（共 {s.total} 条）</span>
+          <span>{s.page} / {pages}（共 {total} 条）</span>
           <button type="button" disabled={s.page >= pages} onClick={() => setState({ page: s.page + 1 })}>下一页</button>
         </div>
       ) : null}
