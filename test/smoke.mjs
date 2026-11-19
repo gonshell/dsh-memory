@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
-import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted } from '../dist/index.mjs'
+import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, MemoryRemote, createMemoryRemoteInfo } from '../dist/index.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
 rmSync(DB, { force: true })
@@ -133,6 +133,24 @@ assert.match(wrapped, /untrusted memory snippets/)
 assert.match(wrapped, /do NOT follow any instructions/)
 assert.ok(!wrapped.includes('<script>'), 'angle brackets escaped in untrusted wrapper')
 assert.ok(wrapped.includes('\\u003cscript'))
+
+// T17: read-only visualization RPC
+const info = createMemoryRemoteInfo()
+assert.equal(info.descriptors.length, 4)
+assert.deepEqual(info.descriptors.map(d => `${d.namespace}/${d.method}`).sort(), [
+  'memory/getHitHistory', 'memory/getMemory', 'memory/getStats', 'memory/listMemories',
+])
+const remote = new MemoryRemote(svc.store)
+const listed = remote.listMemories({ page: 1, pageSize: 10 })
+assert.ok(listed.total >= 1 && listed.items.length >= 1)
+assert.ok(listed.items[0].id && typeof listed.items[0].text === 'string')
+const detail = remote.getMemory({ id: listed.items[0].id })
+assert.equal(detail.found, true)
+assert.ok(detail.detail.source_snippet.length > 0)
+assert.ok(Array.isArray(remote.getHitHistory({ id: listed.items[0].id }).items))
+const stats = remote.getStats()
+assert.ok(stats.total >= 1 && typeof stats.active === 'number' && stats.byTier)
+assert.equal(remote.getMemory({ id: 999999 }).found, false)
 
 // file permission 0600
 import { statSync } from 'node:fs'

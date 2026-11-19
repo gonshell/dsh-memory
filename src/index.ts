@@ -13,6 +13,7 @@ import { MemoryService } from './service.ts'
 import { registerCapture } from './capture.ts'
 import { extractCandidates } from './extract.ts'
 import { registerFirstTurnInjection } from './inject.ts'
+import { registerMemoryRemote } from './rpc.ts'
 
 /**
  * Plugin metadata. Cordis loader `unwrapExports` returns `exports.default ?? exports`;
@@ -192,6 +193,9 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
     )
   }
 
+  // T17: read-only visualization RPC (ctx.remote.memory.*), fail-open.
+  try { registerMemoryRemote(ctx, mem.store) } catch { /* fail-open */ }
+
   // T11: first-turn recall injection (untrusted-wrapped, budgeted).
   if (options.inject) {
     registerFirstTurnInjection(ctx, mem, options, () => { /* fail-open */ })
@@ -220,4 +224,5 @@ export { extractCandidates, scoreValue } from './extract.ts'
 export { decideTier, initialTier } from './tier.ts'
 export { firstTurnQuery } from './inject.ts'
 export { wrapUntrusted } from './service.ts'
+export { MemoryRemote, createMemoryRemoteInfo } from './rpc.ts'
 

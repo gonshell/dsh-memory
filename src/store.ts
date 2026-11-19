@@ -248,6 +248,59 @@ export class MemoryStore {
     ).run(memoryId, at, grade, usedInAnswer ? 1 : 0, scoreSnapshot ?? null)
   }
 
+  // ---- Read-only queries for the visualization RPC (T17) ----
+
+  /** Paginated memory summaries, optionally filtered by kind/tier/state and text search. */
+  listMemories(filter: {
+    kind?: string; tier?: string; state?: string; query?: string; page?: number; pageSize?: number
+  } = {}): { items: MemoryRow[]; total: number; page: number; pageSize: number } {
+    const where: string[] = ['1=1']
+    const args: (string | number)[] = []
+    if (filter.kind) { where.push('kind = ?'); args.push(filter.kind) }
+    if (filter.tier) { where.push('tier = ?'); args.push(filter.tier) }
+    if (filter.state) { where.push('state = ?'); args.push(filter.state) }
+    if (filter.query) {
+      where.push('id IN (SELECT rowid FROM memories_fts WHERE memories_fts MATCH ?)')
+      const tokens = (filter.query.match(/[\p{L}\p{N}_]+/gu) ?? []).map(t => `"${t}"`).join(' OR ')
+      args.push(tokens || filter.query)
+    }
+    const clause = where.join(' AND ')
+    const total = (this.db.prepare(`SELECT COUNT(*) AS n FROM memories WHERE ${clause}`).get(...args) as { n: number }).n
+    const pageSize = Math.min(200, Math.max(1, filter.pageSize ?? 50))
+    const page = Math.max(1, filter.page ?? 1)
+    const items = this.db.prepare(
+      `SELECT * FROM memories WHERE ${clause} ORDER BY updated_at DESC LIMIT ? OFFSET ?`
+    ).all(...args, pageSize, (page - 1) * pageSize) as unknown as MemoryRow[]
+    return { items, total, page, pageSize }
+  }
+
+  /** Hit/review history for one memory. */
+  reviewsOf(memoryId: number): { id: number; memory_id: number; at: number; grade: number | null; used_in_answer: number; score_snapshot: string | null }[] {
+    return this.db.prepare('SELECT * FROM reviews WHERE memory_id = ? ORDER BY at ASC').all(memoryId) as never
+  }
+
+  /** Global hit statistics. */
+  stats(): {
+    total: number; active: number; archived: number; tombstone: number
+    totalReviews: number; usedInAnswer: number; byTier: Record<string, number>
+  } {
+    const total = (this.db.prepare('SELECT COUNT(*) AS n FROM memories').get() as { n: number }).n
+    const byState = this.db.prepare('SELECT state, COUNT(*) AS n FROM memories GROUP BY state').all() as { state: string; n: number }[]
+    const byTierRows = this.db.prepare('SELECT tier, COUNT(*) AS n FROM memories GROUP BY tier').all() as { tier: string; n: number }[]
+    const reviews = this.db.prepare('SELECT COUNT(*) AS n, SUM(used_in_answer) AS used FROM reviews').get() as { n: number; used: number | null }
+    const byTier: Record<string, number> = {}
+    for (const r of byTierRows) byTier[r.tier] = r.n
+    return {
+      total,
+      active: byState.find(s => s.state === 'active')?.n ?? 0,
+      archived: byState.find(s => s.state === 'archived')?.n ?? 0,
+      tombstone: byState.find(s => s.state === 'tombstone')?.n ?? 0,
+      totalReviews: reviews.n,
+      usedInAnswer: reviews.used ?? 0,
+      byTier,
+    }
+  }
+
   close(): void {
     this.db.close()
   }
