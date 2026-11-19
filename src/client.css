@@ -5,3 +5,28 @@
 .dsh-memory__subtitle { margin-left: auto; font-size: 12px; opacity: 0.65; }
 .dsh-memory__body { flex: 1; padding: 16px 14px; line-height: 1.6; font-size: 14px; }
 .dsh-memory__foot { padding: 8px 14px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); font-size: 11px; opacity: 0.55; }
+.dsh-memory__tabs { display: flex; gap: 4px; padding: 8px 14px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+.dsh-memory__tab { appearance: none; background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 8px 10px; cursor: pointer; color: inherit; font: inherit; font-size: 13px; opacity: 0.7; }
+.dsh-memory__tab[data-active="true"] { opacity: 1; border-bottom-color: #5b8def; font-weight: 600; }
+.dsh-memory__filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.dsh-memory__filters select, .dsh-memory__filters input, .dsh-memory__filters button { font: inherit; font-size: 12px; padding: 4px 6px; background: transparent; color: inherit; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 4px; }
+.dsh-memory__filters input { flex: 1; min-width: 100px; }
+.dsh-memory__filters button { cursor: pointer; }
+.dsh-memory__table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.dsh-memory__table th, .dsh-memory__table td { text-align: left; padding: 5px 6px; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); vertical-align: top; }
+.dsh-memory__table th { opacity: 0.6; font-weight: 600; white-space: nowrap; }
+.dsh-memory__text { max-width: 240px; }
+.dsh-memory__kind { font-weight: 600; }
+.dsh-memory__tier { display: inline-block; min-width: 16px; text-align: center; border-radius: 3px; background: color-mix(in srgb, currentColor 12%, transparent); }
+.dsh-memory__tier[data-tier="ltm"] { color: #16835d; }
+.dsh-memory__state[data-state="archived"], .dsh-memory__state[data-state="tombstone"] { opacity: 0.55; text-decoration: line-through; }
+.dsh-memory__link { appearance: none; background: transparent; border: 0; padding: 0; color: #5b8def; cursor: pointer; font: inherit; font-size: 12px; }
+.dsh-memory__link:hover { text-decoration: underline; }
+.dsh-memory__pager { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px; font-size: 12px; }
+.dsh-memory__pager button { cursor: pointer; font: inherit; font-size: 12px; padding: 3px 8px; background: transparent; color: inherit; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 4px; }
+.dsh-memory__error { color: #d9534f; }
+.dsh-memory__empty { opacity: 0.7; padding: 16px 0; }
+.dsh-memory__source dl { display: grid; grid-template-columns: 140px 1fr; gap: 6px 10px; font-size: 13px; }
+.dsh-memory__source dt { opacity: 0.6; }
+.dsh-memory__source dd { margin: 0; overflow-wrap: anywhere; }
+.dsh-memory__snippet { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; border-radius: 4px; background: color-mix(in srgb, currentColor 6%, transparent); font-size: 12px; }

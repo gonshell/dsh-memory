@@ -40,6 +40,13 @@ curl -sS --noproxy '*' -H "Authorization: Bearer $OBSIDIAN_KEY" \
 - 2026-11-17：选情况 A 独立插件包（S8 已修正 spec）；不建 epic/requirement；
   #11 降 P2 暂缓（依赖第二个大需求「知识库设计」）；跨机交付用 tgz。
 
+## 实现状态（2026-11-19 更新，反映真实代码，不再称"骨架"）
+- 版本：0.2.2（dist/ 已构建；tgz 0.0.1→0.2.2 共 9 版）；git 仓库已建立。
+- 模块（src/）：config.ts / store.ts / service.ts / capture.ts / extract.ts / inject.ts / decay.ts / tier.ts / rpc.ts / http.ts / client.tsx / client.css。
+- 已实现：memory_add / memory_search 工具、轮末捕获与抽取、SQLite FTS5、R(t) 衰减与 S/M/L 分层、首轮 untrusted 注入、命中埋点、可视化 client 半。
+- 验收核对（对照 DSH-04 §3.8.4）：preference 恒定 LTM / user scope 永远匹配 / 首轮一次性注入均通过；"偏好常驻不参与 top-k"原未达标，已修 inject.ts（备份 inject.ts.bak），tsc --noEmit 通过。
+- 其它文档：WORKPLAN.md（计划）、DEPLOY-T16.md（部署记录）——不以本文件为准。
+
 ## 可视化设计（2026-11-18 新增，禅道需求 #14 / 任务 #17~#20）
 - 设计全文：Obsidian vault `dsh/DSH-04-记忆功能-完整方案.md` **第 8 章**（需求描述分析 / 产品设计 / 功能设计 / 技术实现方案）。
 - 产品形态：dsh web 侧边栏注册「记忆」入口（ctx.slots.inject），三个 Tab：条目列表 / 来源追溯 / 命中统计；不另起服务、不新开页面。

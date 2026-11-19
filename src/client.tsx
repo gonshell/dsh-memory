@@ -1,26 +1,80 @@
 /**
- * dsh-memory browser half (T18 skeleton).
- * Registers a sidebar entry + main panel via Cordis slots, using the native
- * RPC channel (ctx.connection.rpc.call) — see Obsidian DSH-05/DSH-06.
- * React and react/jsx-runtime are provided by the host ModuleLoader.
+ * dsh-memory browser half (T19).
+ * Sidebar entry + main panel with three tabs (list / source / stats), using the
+ * native RPC channel (ctx.connection.rpc.call) — see Obsidian DSH-05/DSH-06.
+ * React and react/jsx-runtime are provided by the host ModuleLoader (external).
  */
-import React, { useEffect, useState } from 'react'
+import React, { useSyncExternalStore, useEffect, useState } from 'react'
 
 export const inject = ['connection']
 
 const PANEL_ID = 'dsh-memory'
 const LABEL = '记忆'
 
-/** RPC helper: native /api channel, dsh-memory/<endpoint>. */
-function rpc(endpoint: string, payload: Record<string, unknown> = {}): Promise<{ ok: boolean; value?: any; error?: { message: string } }> {
-  // ctx is captured at apply() and installed here by setRpcCtx.
+type RpcResult<T = any> = { ok: boolean; value?: T; error?: { message: string } }
+interface MemoryItem {
+  id: number; text: string; kind: string; tier: string; scope_type: string; scope_key: string
+  source_session: string | null; source_event_seq: number | null; stability: number
+  value_score: number; state: string; reinforcement_count: number; created_at: number
+}
+
+let rpcCtx: any = null
+function rpc<T = any>(endpoint: string, payload: Record<string, unknown> = {}): Promise<RpcResult<T>> {
   const ctx = rpcCtx
   if (!ctx?.connection?.rpc?.call) return Promise.resolve({ ok: false, error: { message: 'connection unavailable' } })
   const controller = new AbortController()
   return ctx.connection.rpc.call('/api', `${PANEL_ID}/${endpoint}`, payload, controller.signal)
 }
 
-let rpcCtx: any = null
+// ---- Minimal external store (useSyncExternalStore) ----
+type Tab = 'list' | 'source' | 'stats'
+interface StoreState {
+  tab: Tab
+  items: MemoryItem[]
+  total: number
+  page: number
+  pageSize: number
+  filter: { kind: string; tier: string; state: string; query: string }
+  selected: number | null
+  detail: any | null
+  loading: boolean
+  error: string | null
+}
+const initialState: StoreState = {
+  tab: 'list', items: [], total: 0, page: 1, pageSize: 50,
+  filter: { kind: '', tier: '', state: '', query: '' },
+  selected: null, detail: null, loading: false, error: null,
+}
+let state: StoreState = initialState
+const listeners = new Set<() => void>()
+const emit = () => listeners.forEach((l) => l())
+const setState = (patch: Partial<StoreState>) => { state = { ...state, ...patch }; emit() }
+const store = {
+  subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } },
+  getSnapshot: () => state,
+}
+
+async function loadList() {
+  setState({ loading: true, error: null })
+  try {
+    const res = await rpc<{ items: MemoryItem[]; total: number }>('listMemories', {
+      kind: state.filter.kind || undefined, tier: state.filter.tier || undefined,
+      state: state.filter.state || undefined, query: state.filter.query || undefined,
+      page: state.page, pageSize: state.pageSize,
+    })
+    if (!res.ok || !res.value) { setState({ loading: false, error: res.error?.message ?? 'unavailable' }); return }
+    setState({ loading: false, items: res.value.items ?? [], total: res.value.total ?? 0 })
+  } catch { setState({ loading: false, error: 'unavailable' }) }
+}
+
+async function loadDetail(id: number) {
+  setState({ selected: id, detail: null, loading: true, error: null })
+  try {
+    const res = await rpc('getMemory', { id })
+    if (!res.ok || !res.value || !(res.value as any).found) { setState({ loading: false, error: 'not found' }); return }
+    setState({ loading: false, detail: (res.value as any).detail })
+  } catch { setState({ loading: false, error: 'unavailable' }) }
+}
 
 function MemoryIcon() {
   return (
@@ -31,23 +85,100 @@ function MemoryIcon() {
   )
 }
 
+const KIND_COLORS: Record<string, string> = {
+  preference: '#7c5cff', lesson: '#e8a33d', semantic: '#3c9d7a',
+  episodic: '#5b8def', procedural: '#c05fc0', summary: '#8a94a6',
+}
+const TIER_LABEL: Record<string, string> = { stm: 'S', mtm: 'M', ltm: 'L' }
+
+function ListView() {
+  const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+  useEffect(() => { void loadList() }, [s.filter.kind, s.filter.tier, s.filter.state, s.filter.query, s.page])
+  const f = s.filter
+  const pages = Math.max(1, Math.ceil(s.total / s.pageSize))
+  return (
+    <div className="dsh-memory__list">
+      <div className="dsh-memory__filters">
+        <select aria-label="类型筛选" value={f.kind} onChange={(e) => setState({ filter: { ...f, kind: e.target.value }, page: 1 })}>
+          <option value="">全部类型</option>
+          {['semantic', 'preference', 'lesson', 'episodic', 'procedural', 'summary'].map((k) => <option key={k} value={k}>{k}</option>)}
+        </select>
+        <select aria-label="层级筛选" value={f.tier} onChange={(e) => setState({ filter: { ...f, tier: e.target.value }, page: 1 })}>
+          <option value="">全部层级</option>
+          <option value="stm">S 短期</option><option value="mtm">M 中期</option><option value="ltm">L 长期</option>
+        </select>
+        <select aria-label="状态筛选" value={f.state} onChange={(e) => setState({ filter: { ...f, state: e.target.value }, page: 1 })}>
+          <option value="">全部状态</option>
+          <option value="active">active</option><option value="archived">archived</option><option value="tombstone">tombstone</option>
+        </select>
+        <input aria-label="搜索记忆" placeholder="搜索内容…" value={f.query}
+          onChange={(e) => setState({ filter: { ...f, query: e.target.value }, page: 1 })} />
+        <button type="button" onClick={() => void loadList()}>刷新</button>
+      </div>
+      {s.error ? <p className="dsh-memory__error" role="alert">记忆服务暂不可用（{s.error}）</p> : null}
+      {s.loading ? <p>正在读取记忆…</p> : null}
+      {!s.loading && s.items.length === 0 && !s.error ? <p className="dsh-memory__empty">还没有记忆，去会话里试试 memory_add。</p> : null}
+      <table className="dsh-memory__table">
+        <thead><tr><th>内容</th><th>类型</th><th>层级</th><th>作用域</th><th>来源</th><th>稳定性</th><th>价值</th><th>状态</th></tr></thead>
+        <tbody>
+          {s.items.map((m) => (
+            <tr key={m.id}>
+              <td className="dsh-memory__text" title={m.text}>{m.text.length > 60 ? m.text.slice(0, 60) + '…' : m.text}</td>
+              <td><span className="dsh-memory__kind" style={{ color: KIND_COLORS[m.kind] ?? '#8a94a6' }}>{m.kind}</span></td>
+              <td><span className="dsh-memory__tier" data-tier={m.tier}>{TIER_LABEL[m.tier] ?? m.tier}</span></td>
+              <td>{m.scope_type}{m.scope_key ? ':' + m.scope_key.slice(0, 18) : ''}</td>
+              <td><button type="button" className="dsh-memory__link" onClick={() => { void loadDetail(m.id); setState({ tab: 'source' }) }}>
+                {m.source_session ? m.source_session.slice(0, 10) + (m.source_event_seq != null ? '#' + m.source_event_seq : '') : '—'}
+              </button></td>
+              <td>{m.stability.toFixed(1)}d</td>
+              <td>{m.value_score.toFixed(2)}</td>
+              <td><span className="dsh-memory__state" data-state={m.state}>{m.state}</span></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {s.total > s.pageSize ? (
+        <div className="dsh-memory__pager">
+          <button type="button" disabled={s.page <= 1} onClick={() => setState({ page: s.page - 1 })}>上一页</button>
+          <span>{s.page} / {pages}（共 {s.total} 条）</span>
+          <button type="button" disabled={s.page >= pages} onClick={() => setState({ page: s.page + 1 })}>下一页</button>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function SourceView() {
+  const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+  if (s.selected == null) return <p className="dsh-memory__empty">从「条目列表」点击某条记忆的「来源」查看。</p>
+  if (s.loading) return <p>正在读取来源…</p>
+  if (s.error) return <p className="dsh-memory__error" role="alert">记忆服务暂不可用（{s.error}）</p>
+  if (!s.detail) return <p>未找到该记忆。</p>
+  const d = s.detail
+  const item = s.items.find((m) => m.id === s.selected)
+  return (
+    <div className="dsh-memory__source">
+      <h3>来源追溯 · #{s.selected}</h3>
+      <dl>
+        <dt>会话 ID</dt><dd><code>{item?.source_session ?? '—'}</code></dd>
+        <dt>事件序号</dt><dd>{item?.source_event_seq ?? '—'}</dd>
+        <dt>创建时间</dt><dd>{item ? new Date(item.created_at).toLocaleString() : '—'}</dd>
+        <dt>有效期 (valid_from)</dt><dd>{d.valid_from ? new Date(d.valid_from).toLocaleString() : '—'}</dd>
+        <dt>失效时间 (valid_to)</dt><dd>{d.valid_to ? new Date(d.valid_to).toLocaleString() : '仍有效'}</dd>
+        <dt>命中会话</dt><dd>{d.hit_sessions || '—'}</dd>
+      </dl>
+      <h4>原文片段（已脱敏）</h4>
+      <pre className="dsh-memory__snippet">{d.source_snippet ?? '—'}</pre>
+    </div>
+  )
+}
+
+function StatsView() {
+  return <p className="dsh-memory__empty">命中统计视图将在 T20 开放。</p>
+}
+
 function MemoryPanel() {
-  const [state, setState] = useState<{ loading: boolean; total: number | null; error: string | null }>({
-    loading: true, total: null, error: null,
-  })
-
-  useEffect(() => {
-    let alive = true
-    rpc('getStats')
-      .then((res) => {
-        if (!alive) return
-        if (res?.ok && res.value) setState({ loading: false, total: res.value.total ?? 0, error: null })
-        else setState({ loading: false, total: null, error: res?.error?.message ?? 'unavailable' })
-      })
-      .catch(() => alive && setState({ loading: false, total: null, error: 'unavailable' }))
-    return () => { alive = false }
-  }, [])
-
+  const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   return (
     <div className="dsh-memory__panel">
       <header className="dsh-memory__head">
@@ -55,11 +186,15 @@ function MemoryPanel() {
         <strong>记忆</strong>
         <span className="dsh-memory__subtitle">查看系统记住的内容</span>
       </header>
+      <nav className="dsh-memory__tabs" role="tablist" aria-label="记忆视图">
+        {([['list', '条目列表'], ['source', '来源追溯'], ['stats', '命中统计']] as [Tab, string][]).map(([tab, label]) => (
+          <button key={tab} type="button" role="tab" aria-selected={s.tab === tab}
+            className="dsh-memory__tab" data-active={s.tab === tab}
+            onClick={() => setState({ tab, error: null })}>{label}</button>
+        ))}
+      </nav>
       <div className="dsh-memory__body" role="status" aria-live="polite">
-        {state.loading ? '正在读取记忆…' :
-          state.error ? `记忆服务暂不可用（${state.error}）` :
-            state.total === 0 ? '还没有记忆，去会话里试试 memory_add。' :
-              `已记录 ${state.total} 条记忆。完整列表与统计视图将在后续任务开放。`}
+        {s.tab === 'list' ? <ListView /> : s.tab === 'source' ? <SourceView /> : <StatsView />}
       </div>
       <footer className="dsh-memory__foot">dsh-memory · 只读面板</footer>
     </div>
@@ -68,8 +203,6 @@ function MemoryPanel() {
 
 export function apply(ctx: any) {
   rpcCtx = ctx
-
-  // Inject the inlined stylesheet once, remove on unload (DSH-05 §4).
   if (typeof document !== 'undefined') {
     const css = (globalThis as any).__DSH_MEMORY_CSS__
     if (typeof css === 'string') {
@@ -80,24 +213,14 @@ export function apply(ctx: any) {
       if (typeof ctx.effect === 'function') ctx.effect(() => () => style.remove(), 'dsh-memory: stylesheet')
     }
   }
-
   const mount = (ui: any) => {
     ui.slots.inject('sidebar.panellist', () => ui.slots.register({
-      name: 'sidebar.panellist',
-      id: PANEL_ID,
-      label: LABEL,
-      order: 25,
-      inject: () => ({}),
+      name: 'sidebar.panellist', id: PANEL_ID, label: LABEL, order: 25, inject: () => ({}),
     }, MemoryIcon))
     ui.slots.inject('main', () => ui.slots.register({
-      name: 'main',
-      id: PANEL_ID,
-      key: PANEL_ID,
-      order: 60,
-      inject: () => ({}),
+      name: 'main', id: PANEL_ID, key: PANEL_ID, order: 60, inject: () => ({}),
     }, MemoryPanel))
   }
-  // slots may be injected lazily by the host (rc.1 compatibility branch).
   if (typeof ctx.inject === 'function') ctx.inject(['slots'], mount)
   else mount(ctx)
 }

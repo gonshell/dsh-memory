@@ -66,15 +66,29 @@ export function registerFirstTurnInjection(
       const scope = payload.agent.workingDirectory
         ? { type: 'cwd' as const, key: payload.agent.workingDirectory }
         : undefined
-      const scored = mem.recall(query, scope, options.topK)
-      if (!scored.length) return decision
-      // Metrics: log each injected memory with its relevance/retrievability at
-      // injection time (DSH-04 §2.3 hit-rate/precision/staleness).
+      // Preferences are always-on: user-scoped preferences (plus those scoped
+      // to the current cwd) are injected without competing for topK.
+      // Design: DSH-04 §3.2 / §8.2.4 — acceptance for story #6/#9.
+      const PREF_KIND = 'preference'
+      const prefRows = mem.store.activeMemories().filter((row) => {
+        if (row.kind !== PREF_KIND || row.state !== 'active') return false
+        if (row.scope_type === 'user') return true
+        if (scope && row.scope_type === scope.type && row.scope_key === scope.key) return true
+        return false
+      })
+      const prefIds = new Set(prefRows.map((r) => r.id))
+      const scored = mem.recall(query, scope, options.topK).filter((s) => !prefIds.has(s.row.id))
       const sid = String(payload.agent.session?.id ?? '')
-      for (const s of scored) {
-        mem.store.logInjection(s.row.id, sid, s.querySim, s.r)
-      }
-      const wrapped = wrapUntrusted(scored, options.injectBudgetChars)
+      // Log injections (DSH-04 §2.3 hit-rate/precision/staleness).
+      for (const s of scored) mem.store.logInjection(s.row.id, sid, s.querySim, s.r)
+      // Combine: preferences first (always-on), then to-k recall results.
+      const combined = [
+        ...prefRows.map((row) => ({ row, score: 1, r: 1, querySim: 1 })),
+        ...scored,
+      ]
+      if (!combined.length) return decision
+      for (const p of prefRows) mem.store.logInjection(p.id, sid, 1, 1)
+      const wrapped = wrapUntrusted(combined as typeof scored, options.injectBudgetChars)
       return {
         ...decision,
         messages: [...decision.messages, textSnapshot(wrapped)],
