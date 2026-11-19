@@ -52,7 +52,14 @@
 
 **规则**：WORKPLAN.md 这类"一次性规划"允许展示当时的禅道快照供人阅读，但**不作为持续同步对象**；状态变化以禅道为准，规划文档可标注"快照时间"或删除。
 
-### 当前状态基线（2026-11-19 22:25）
+### 当前状态基线（2026-11-19 23:03）
+- **全部 20 个禅道任务 done、7 个 bug 全部 closed/fixed**；story #6~#16 全部实现/提单，v0.3.2 已 proxy 真机验证（条目列表正常显示）。
+- 当前版本 **v0.3.2**：在 v0.3.0（全功能）基础上修复了 3 轮真机反馈——bug #5 来源追溯卡住（RPC 超时/独立 loading）、bug #6 曲线 t 起点、bug #7 条目列表 timeout；并交付 story #15（字段 tooltip+R 百分比）、#16（零值可解释空态）。
+- **关键真机经验（bug #7）**：原生 RPC `ctx.connection.rpc.call("/api", endpoint, payload)` 在 rc.1 上，**空 payload `{}` 可靠、非空 payload（含 undefined 字段）会挂起**；因此 listMemories 改为空 payload 调用，筛选/分页放前端。不要给 RPC 套 AbortController/.then 包装（可能干扰 DSH thenable）。getStats 空 payload 是首个真机打通的端点，可作为新端点的模板。
+- 隐私/只读/0600/fail-open 等开发规则不变；UI 视觉仍需人工确认（CLI 不能验证渲染）。
+- 详细执行状态永远以禅道为准（不要抄进 md）；设计以 Obsidian DSH-04/05/06 为准。
+
+### 历史状态基线（2026-11-19 22:25）
 - **全部 20 个禅道任务 done、工时已记**；story #6~#14 全部实现。
 - 当前版本 **v0.3.0**：阶段 0/1 全链路 + T17 Node 只读 RPC（Typert 备用通道）+ T20 前置命中埋点 + T18 浏览器半骨架（原生 RPC 路由 + esbuild client bundle + 侧边栏入口，proxy 已验证面板显示"已记录 N 条记忆"）+ T19 三 Tab 面板（条目列表/来源追溯）+ T20 命中统计（指标卡/时间线/R(t) SVG 曲线）。
 - 前端通信实证：原生 RPC（`ctx.connection.rpc.call("/api", "dsh-memory/<m>")`）在 rc.1 真机打通；CLI curl 直连 `/api` 会 unauthorized（cookie 认证，非 Bearer），UI 面板才是正确验证路径。
