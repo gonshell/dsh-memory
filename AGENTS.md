@@ -52,12 +52,15 @@
 
 **规则**：WORKPLAN.md 这类"一次性规划"允许展示当时的禅道快照供人阅读，但**不作为持续同步对象**；状态变化以禅道为准，规划文档可标注"快照时间"或删除。
 
-### 当前状态基线（2026-11-18 22:50）
+### 当前状态基线（2026-11-19 20:40）
 - **阶段 0 + 阶段 1 + T16 装机验证全部完成**：原 16 个任务（T1~T16）禅道均 done、工时已记；
-- 当前版本 **v0.1.0**（具名导出保留 inject；`dsh.bundle.patch` 用 `- insert:`；FTS5 查询转义；阶段 1 全链路：session/event 捕获入队→敏感过滤→规则抽取→价值评分→分层晋升→强化节流→decaySweep 定时→agent/pre-step 首轮 untrusted 注入）；
+- 当前代码 **v0.2.1**：阶段 0/1 全链路（具名导出保留 inject；bundle `- insert:`；FTS 转义；捕获→过滤→抽取→评分→分层→强化→decaySweep→首轮注入）+ T17 Node 只读 RPC（MemoryRemote 四方法、手写 Typert host spec 备用）+ T20 前置命中埋点（injections 表 + 命中率/精确率/污染率）；
 - 已修复并关闭 4 个 bug：#1 default export 遮蔽 inject、#2 FTS5 标点查询返回空、#3 重叠规则重复记忆、#4 tier 非单调降级；
-- **story #14 记忆可视化已纳入本迭代**：T17~T20 待开始（Node 只读 RPC + 浏览器侧边栏面板 + 条目列表 + 命中统计），设计见 DSH-04 第 8 章；
-- 详细执行状态永远以禅道为准（不要抄进 md）；设计以 Obsidian DSH-04 为准。
+- **story #14 记忆可视化方案已定稿**（产品/UIUE/技术三层见 Obsidian `dsh/DSH-06-记忆可视化实施方案-产品UIUE技术.md`）：
+  - **通信层决策：原生 RPC**（Node `ctx.connection.fetch.register` + 浏览器 `ctx.connection.rpc.call`），不走 Typert（generator 版本与 rc.1 不匹配）；T17 的 Typert host spec 保留为备用；依据 `DSH-05-侧边栏入口实现调研-dsh-ssh-workspaces.md`；
+  - **T17 已完成**；T18（Node 传输适配 + client bundle 骨架 + 侧边栏入口）、T19（列表+来源）、T20（统计+曲线）待做，任务描述已同步禅道；
+  - 前端 esbuild 经典脚本 + `window.__ModuleLoader__.load` 包装，React 宿主提供；UI 视觉只能人工验证，不谎报；
+- 详细执行状态永远以禅道为准（不要抄进 md）；设计以 Obsidian DSH-04/05/06 为准。
 
 ### 禅道 CLI 速查
 - 读：`zentao --format json story get <id>` / `task get <id>` / `bug get <id>`
