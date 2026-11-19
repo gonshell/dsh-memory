@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "Long-term memory plugin for DeepSeek Harness (short/mid/long-term + forgetting curve)",
   "type": "module",
   "main": "dist/index.mjs",
@@ -49,7 +49,7 @@
     "@deepseek-ai/dsh-system-prompt": "0.2.2-rc.1",
     "@deepseek-ai/dsh-tools": "0.2.2-rc.1",
     "@deepseek-ai/dsh-typert-protocol": "^0.2.2-rc.1",
-    "zod": "^4.6.7"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",

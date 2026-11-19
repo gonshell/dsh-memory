@@ -37,13 +37,15 @@ interface StoreState {
   filter: { kind: string; tier: string; state: string; query: string }
   selected: number | null
   detail: any | null
+  stats: any | null
+  hitHistory: any[]
   loading: boolean
   error: string | null
 }
 const initialState: StoreState = {
   tab: 'list', items: [], total: 0, page: 1, pageSize: 50,
   filter: { kind: '', tier: '', state: '', query: '' },
-  selected: null, detail: null, loading: false, error: null,
+  selected: null, detail: null, stats: null, hitHistory: [], loading: false, error: null,
 }
 let state: StoreState = initialState
 const listeners = new Set<() => void>()
@@ -74,6 +76,28 @@ async function loadDetail(id: number) {
     if (!res.ok || !res.value || !(res.value as any).found) { setState({ loading: false, error: 'not found' }); return }
     setState({ loading: false, detail: (res.value as any).detail })
   } catch { setState({ loading: false, error: 'unavailable' }) }
+}
+
+async function loadStats() {
+  setState({ loading: true, error: null })
+  try {
+    const res = await rpc('getStats')
+    if (!res.ok || !res.value) { setState({ loading: false, error: res.error?.message ?? 'unavailable' }); return }
+    setState({ loading: false, stats: res.value })
+  } catch { setState({ loading: false, error: 'unavailable' }) }
+}
+
+async function loadHitHistory(id: number) {
+  try {
+    const res = await rpc('getHitHistory', { id })
+    if (res.ok && res.value) setState({ hitHistory: (res.value as any).items ?? [] })
+  } catch { /* fail-open: keep previous history */ }
+}
+
+/** Retrievability R(t) = (1 + FACTOR * t / S)^(-DECAY), DECAY=0.5, FACTOR≈0.2346. */
+function retrievability(tDays: number, stability: number): number {
+  if (stability <= 0) return 0
+  return Math.pow(1 + 0.2346 * (Math.max(0, tDays) / stability), -0.5)
 }
 
 function MemoryIcon() {
@@ -173,8 +197,85 @@ function SourceView() {
   )
 }
 
+function MetricCard({ label, value, hint }: { label: string; value: string; hint: string }) {
+  return <div className="dsh-memory__metric" title={hint}>
+    <span className="dsh-memory__metric-label">{label}</span>
+    <strong className="dsh-memory__metric-value">{value}</strong>
+  </div>
+}
+
+function DecayCurve({ item, history }: { item: MemoryItem; history: any[] }) {
+  const S = item.stability || 1
+  const width = 480, height = 160, pad = 24
+  const maxT = Math.max(30, S * 3)
+  const points: string[] = []
+  for (let i = 0; i <= 60; i++) {
+    const t = (i / 60) * maxT
+    const r = retrievability(t, S)
+    const x = pad + (t / maxT) * (width - pad * 2)
+    const y = height - pad - r * (height - pad * 2)
+    points.push(`${x.toFixed(1)},${y.toFixed(1)}`)
+  }
+  const lastReview = item.created_at
+  const marks = history.map((h) => {
+    const t = Math.max(0, (h.at - lastReview) / 86_400_000)
+    const x = pad + (Math.min(t, maxT) / maxT) * (width - pad * 2)
+    const r = retrievability(t, S)
+    const y = height - pad - r * (height - pad * 2)
+    return <circle key={h.id} cx={x} cy={y} r="3" fill="#e8a33d" />
+  })
+  return (
+    <svg className="dsh-memory__curve" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="R(t) 衰减曲线">
+      <line x1={pad} y1={height - pad} x2={width - pad} y2={height - pad} stroke="currentColor" opacity="0.3" />
+      <line x1={pad} y1={pad} x2={pad} y2={height - pad} stroke="currentColor" opacity="0.3" />
+      <polyline points={points.join(' ')} fill="none" stroke="#5b8def" strokeWidth="2" />
+      {marks}
+      <text x={pad} y={height - 6} fontSize="10" opacity="0.6">0d</text>
+      <text x={width - pad - 28} y={height - 6} fontSize="10" opacity="0.6">{maxT.toFixed(0)}d</text>
+      <text x={2} y={pad + 8} fontSize="10" opacity="0.6">R=1</text>
+    </svg>
+  )
+}
+
 function StatsView() {
-  return <p className="dsh-memory__empty">命中统计视图将在 T20 开放。</p>
+  const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+  useEffect(() => { void loadStats() }, [])
+  const st = s.stats
+  const selectedItem = s.items.find((m) => m.id === s.selected)
+  const onSelect = (id: number) => { setState({ selected: id }); void loadHitHistory(id) }
+  return (
+    <div className="dsh-memory__stats">
+      {s.error ? <p className="dsh-memory__error" role="alert">记忆服务暂不可用（{s.error}）</p> : null}
+      <div className="dsh-memory__metrics">
+        <MetricCard label="注入数" value={String(st?.injected ?? 0)} hint="首轮注入的记忆条数（injections 表）" />
+        <MetricCard label="已用数" value={String(st?.used ?? 0)} hint="注入后被实际用于回答的条数" />
+        <MetricCard label="命中率" value={`${Math.round((st?.hitRate ?? 0) * 100)}%`} hint="used / injected；目标 ≥60%" />
+        <MetricCard label="精确率" value={`${Math.round((st?.precision ?? 0) * 100)}%`} hint="注入条目中 querySim≥0.15 的比例；目标 ≥90%" />
+        <MetricCard label="陈旧污染率" value={`${Math.round((st?.stalenessRate ?? 0) * 100)}%`} hint="注入条目中 R<0.2 或已失效的比例；目标 ≤10%" />
+      </div>
+      <h4>选择一条记忆看命中明细</h4>
+      <div className="dsh-memory__pick">
+        {s.items.length === 0 ? <span>请先在「条目列表」加载记忆。</span> :
+          s.items.slice(0, 20).map((m) => (
+            <button key={m.id} type="button" className="dsh-memory__link"
+              data-active={s.selected === m.id} onClick={() => onSelect(m.id)}>#{m.id}</button>
+          ))}
+      </div>
+      {s.selected != null && selectedItem ? (
+        <div className="dsh-memory__detail">
+          <p>强化次数：{selectedItem.reinforcement_count} · 稳定性：{selectedItem.stability.toFixed(1)}d · 价值：{selectedItem.value_score.toFixed(2)}</p>
+          {s.hitHistory.length === 0 ? <p className="dsh-memory__empty">暂无命中记录。</p> :
+            <ul className="dsh-memory__timeline">
+              {s.hitHistory.map((h) => <li key={h.id}>
+                {new Date(h.at).toLocaleString()} · grade {h.grade ?? '—'} · {h.used_in_answer ? '用于回答' : '仅召回'}
+              </li>)}
+            </ul>}
+          <DecayCurve item={selectedItem} history={s.hitHistory} />
+          <p className="dsh-memory__hint">曲线为当前 S 的 R(t) 衰减；橙点为命中事件，命中后 S 增长形成台阶。</p>
+        </div>
+      ) : null}
+    </div>
+  )
 }
 
 function MemoryPanel() {

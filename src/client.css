@@ -30,3 +30,14 @@
 .dsh-memory__source dt { opacity: 0.6; }
 .dsh-memory__source dd { margin: 0; overflow-wrap: anywhere; }
 .dsh-memory__snippet { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; border-radius: 4px; background: color-mix(in srgb, currentColor 6%, transparent); font-size: 12px; }
+.dsh-memory__metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; margin-bottom: 14px; }
+.dsh-memory__metric { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 5px; background: color-mix(in srgb, currentColor 6%, transparent); cursor: help; }
+.dsh-memory__metric-label { font-size: 11px; opacity: 0.65; }
+.dsh-memory__metric-value { font-size: 18px; }
+.dsh-memory__pick { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+.dsh-memory__link[data-active="true"] { font-weight: 700; text-decoration: underline; }
+.dsh-memory__detail { border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); padding-top: 10px; }
+.dsh-memory__timeline { list-style: none; margin: 8px 0; padding-left: 0; font-size: 12px; max-height: 120px; overflow-y: auto; }
+.dsh-memory__timeline li { padding: 3px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 8%, transparent); }
+.dsh-memory__curve { width: 100%; max-width: 520px; height: auto; margin: 8px 0; }
+.dsh-memory__hint { font-size: 11px; opacity: 0.6; }
