@@ -142,14 +142,28 @@ export function createMemoryRemoteInfo() {
 export function registerMemoryRemote(ctx: Context, store: MemoryStore): () => void {
   const remote = new MemoryRemote(store)
   const info = createMemoryRemoteInfo()
-  // Expose the generated info for the Gateway's source-mode discovery via a
-  // service field named `typertRemote` (binding contract).
-  Object.defineProperty(remote, 'typertRemote', {
-    value: { service: remote, serviceKey: 'memoryRemote', namespace: 'memory' },
-    enumerable: false,
-  })
   Object.defineProperty(remote, 'name', { value: 'memoryRemote', configurable: true })
-  // Keep the info reachable for clients/tests.
   ;(remote as unknown as { info: unknown }).info = info
-  return ctx.provide('memoryRemote', remote as never)
+
+  // 1) Provide the service so Gateway invocation can `ctx.get('memoryRemote')`.
+  const disposeService = ctx.provide('memoryRemote', remote as never)
+
+  // 2) Explicitly register descriptors with the Typert registry so the Gateway
+  // can discover `memory/*` endpoints. This is the generated-contribution path
+  // (source-mode discovery needs decorator metadata, which we avoid).
+  const typert = (ctx as unknown as {
+    typert?: { remotes?: { register(c: { package: string; descriptors: unknown }): () => void } }
+  }).typert
+  let disposeRegistry: (() => void) | undefined
+  try {
+    disposeRegistry = typert?.remotes?.register?.({
+      package: info.package,
+      descriptors: info.descriptors,
+    })
+  } catch { /* fail-open: registry may not be mounted in all profiles */ }
+
+  return () => {
+    disposeRegistry?.()
+    disposeService()
+  }
 }

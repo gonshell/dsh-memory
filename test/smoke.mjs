@@ -15,10 +15,13 @@ assert.deepEqual(inject, ['tools'])
 
 const defs = {}
 const listeners = {}
+const registeredContributions = []
 const ctx = {
   tools: { register: (def) => { defs[def.name] = def } },
   on: (name, fn) => { (listeners[name] ??= []).push(fn); return () => true },
   effect: (fn) => { fn(); return () => {} },
+  provide: (key, value) => { ctx._provided ??= {}; ctx._provided[key] = value; return () => {} },
+  typert: { remotes: { register: (c) => { registeredContributions.push(c); return () => {} } } },
 }
 const result = apply(ctx, { decaySweepIntervalMs: 3_600_000 })
 assert.equal(result.enabled, true)
@@ -136,6 +139,10 @@ assert.ok(wrapped.includes('\\u003cscript'))
 
 // T17: read-only visualization RPC
 const info = createMemoryRemoteInfo()
+assert.equal(registeredContributions.length, 1, 'remote contribution registered with typert registry')
+assert.equal(registeredContributions[0].package, 'dsh-memory')
+assert.equal(registeredContributions[0].descriptors.length, 4)
+assert.ok(ctx._provided.memoryRemote, 'memoryRemote service provided for invocation')
 assert.equal(info.descriptors.length, 4)
 assert.deepEqual(info.descriptors.map(d => `${d.namespace}/${d.method}`).sort(), [
   'memory/getHitHistory', 'memory/getMemory', 'memory/getStats', 'memory/listMemories',
