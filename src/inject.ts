@@ -68,6 +68,12 @@ export function registerFirstTurnInjection(
         : undefined
       const scored = mem.recall(query, scope, options.topK)
       if (!scored.length) return decision
+      // Metrics: log each injected memory with its relevance/retrievability at
+      // injection time (DSH-04 §2.3 hit-rate/precision/staleness).
+      const sid = String(payload.agent.session?.id ?? '')
+      for (const s of scored) {
+        mem.store.logInjection(s.row.id, sid, s.querySim, s.r)
+      }
       const wrapped = wrapUntrusted(scored, options.injectBudgetChars)
       return {
         ...decision,

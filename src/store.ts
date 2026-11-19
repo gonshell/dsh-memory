@@ -83,6 +83,17 @@ CREATE TABLE IF NOT EXISTS reviews (
   used_in_answer INTEGER DEFAULT 0,
   score_snapshot TEXT
 );
+-- Injection log for hit-rate / precision / staleness metrics (DSH-04 §2.3).
+CREATE TABLE IF NOT EXISTS injections (
+  id INTEGER PRIMARY KEY,
+  memory_id INTEGER NOT NULL,
+  session_id TEXT NOT NULL DEFAULT '',
+  at INTEGER NOT NULL,
+  query_sim REAL DEFAULT 0,
+  retrievability REAL DEFAULT 0,
+  used INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_injections_memory ON injections(memory_id);
 CREATE INDEX IF NOT EXISTS idx_memories_state ON memories(state);
 CREATE INDEX IF NOT EXISTS idx_memories_scope ON memories(scope_type, scope_key);
 `
@@ -298,6 +309,41 @@ export class MemoryStore {
       totalReviews: reviews.n,
       usedInAnswer: reviews.used ?? 0,
       byTier,
+    }
+  }
+
+  /** Log one injected memory (for hit-rate metrics). Returns the log id. */
+  logInjection(memoryId: number, sessionId: string, querySim: number, r: number, at = Date.now()): number {
+    const info = this.db.prepare(
+      'INSERT INTO injections (memory_id, session_id, at, query_sim, retrievability, used) VALUES (?, ?, ?, ?, ?, 0)'
+    ).run(memoryId, sessionId, at, querySim, r)
+    return Number(info.lastInsertRowid)
+  }
+
+  /** Mark pending injections of a memory as used (same session). Returns count changed. */
+  markInjectionUsed(memoryId: number, sessionId?: string): number {
+    const sql = sessionId
+      ? 'UPDATE injections SET used = 1 WHERE memory_id = ? AND session_id = ? AND used = 0'
+      : 'UPDATE injections SET used = 1 WHERE memory_id = ? AND used = 0'
+    return Number((sessionId ? this.db.prepare(sql).run(memoryId, sessionId) : this.db.prepare(sql).run(memoryId)).changes)
+  }
+
+  /** Hit-rate / precision / staleness metrics from the injection log (§2.3). */
+  injectionMetrics(): { injected: number; used: number; hitRate: number; precision: number; stalenessRate: number } {
+    const row = this.db.prepare(`
+      SELECT COUNT(*) AS injected,
+             SUM(CASE WHEN i.used = 1 THEN 1 ELSE 0 END) AS used,
+             SUM(CASE WHEN i.query_sim >= 0.15 THEN 1 ELSE 0 END) AS relevant,
+             SUM(CASE WHEN i.retrievability < 0.2 OR m.state != 'active' THEN 1 ELSE 0 END) AS stale
+      FROM injections i JOIN memories m ON m.id = i.memory_id
+    `).get() as { injected: number; used: number | null; relevant: number | null; stale: number | null }
+    const injected = row.injected || 0
+    return {
+      injected,
+      used: row.used ?? 0,
+      hitRate: injected ? Math.round(((row.used ?? 0) / injected) * 1000) / 1000 : 0,
+      precision: injected ? Math.round(((row.relevant ?? 0) / injected) * 1000) / 1000 : 0,
+      stalenessRate: injected ? Math.round(((row.stale ?? 0) / injected) * 1000) / 1000 : 0,
     }
   }
 

@@ -68,7 +68,7 @@ export class MemoryRemote {
   }
 
   getStats() {
-    return this.store.stats()
+    return { ...this.store.stats(), ...this.store.injectionMetrics() }
   }
 }
 
@@ -129,6 +129,7 @@ export function createMemoryRemoteInfo() {
         result: { mode: 'strict', typeSymbol: 'dsh-memory/types#MemoryStats', create: () => z.object({
           total: z.number(), active: z.number(), archived: z.number(), tombstone: z.number(),
           totalReviews: z.number(), usedInAnswer: z.number(), byTier: z.record(z.string(), z.number()),
+          injected: z.number(), used: z.number(), hitRate: z.number(), precision: z.number(), stalenessRate: z.number(),
         }) },
       },
     },

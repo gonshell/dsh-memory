@@ -68,6 +68,8 @@ export class MemoryService {
     const row = this.store.get(id)
     if (!row || row.state !== 'active') return
     if (!usedInAnswer) return // anti-bias: only reinforce when actually used
+    // Metrics: mark pending injections of this memory as used (§2.3 hit rate).
+    this.store.markInjectionUsed(id, sessionId || undefined)
     // T9 throttle: same memory in same session within the window is not re-reinforced.
     if (sessionId) {
       const key = `${sessionId}:${id}`

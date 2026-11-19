@@ -159,6 +159,20 @@ const stats = remote.getStats()
 assert.ok(stats.total >= 1 && typeof stats.active === 'number' && stats.byTier)
 assert.equal(remote.getMemory({ id: 999999 }).found, false)
 
+// Metrics: injection log -> used mark -> hit-rate (DSH-04 §2.3)
+const mid = listed.items[0].id
+const beforeMetrics = svc.store.injectionMetrics()
+svc.store.logInjection(mid, 'metric-session', 0.9, 0.8)
+svc.store.logInjection(mid, 'metric-session', 0.1, 0.05)
+const marked = svc.store.markInjectionUsed(mid, 'metric-session')
+assert.equal(marked, 2, 'both metric-session injections marked used')
+const metrics = svc.store.injectionMetrics()
+assert.equal(metrics.injected, beforeMetrics.injected + 2)
+assert.equal(metrics.used, beforeMetrics.used + 2)
+assert.ok(metrics.hitRate > 0 && metrics.hitRate <= 1)
+assert.ok(metrics.precision >= 0 && metrics.stalenessRate >= 0)
+assert.ok(typeof remote.getStats().hitRate === 'number', 'getStats exposes injection metrics')
+
 // file permission 0600
 import { statSync } from 'node:fs'
 assert.equal((statSync(DB).mode & 0o777).toString(8), '600')
