@@ -41,3 +41,5 @@
 .dsh-memory__timeline li { padding: 3px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 8%, transparent); }
 .dsh-memory__curve { width: 100%; max-width: 520px; height: auto; margin: 8px 0; }
 .dsh-memory__hint { font-size: 11px; opacity: 0.6; }
+.dsh-memory__r { font-size: 10px; opacity: 0.6; white-space: nowrap; }
+.dsh-memory__zero-hint { padding: 10px 12px; border-radius: 5px; background: color-mix(in srgb, #5b8def 8%, transparent); line-height: 1.5; }

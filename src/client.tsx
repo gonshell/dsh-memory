@@ -16,14 +16,35 @@ interface MemoryItem {
   id: number; text: string; kind: string; tier: string; scope_type: string; scope_key: string
   source_session: string | null; source_event_seq: number | null; stability: number
   value_score: number; state: string; reinforcement_count: number; created_at: number
+  last_review_at?: number; difficulty?: number; lapse_count?: number
 }
 
+const KIND_HELP: Record<string, string> = {
+  episodic: '情景记忆：某次具体经历/事件', semantic: '语义记忆：事实、决策、知识',
+  procedural: '程序性记忆：怎么做某事的流程', preference: '偏好：用户明示的喜好/约定（常驻不衰减）',
+  lesson: '教训：从经验中总结的注意事项', summary: '摘要：对一段内容的概括',
+}
+const TIER_HELP: Record<string, string> = {
+  stm: 'S 短期：当前会话工作记忆，会话结束即清',
+  mtm: 'M 中期：情景记忆，天~周，按遗忘曲线衰减；被反复命中可晋升 L',
+  ltm: 'L 长期：语义/经验记忆，月~永久；偏好类不衰减',
+}
+const SCOPE_HELP: Record<string, string> = {
+  user: 'user：全局用户级，所有项目可见', project: 'project：项目级',
+  cwd: 'cwd：特定工作目录级', repo: 'repo：特定仓库级',
+}
+const STABILITY_HELP = '稳定性 S（FSRS）：单位天，R 从 100% 衰减到 90% 所需时间；越大衰减越慢。旁边百分比是当前可提取概率 R(t)。'
+
 let rpcCtx: any = null
+/** RPC with an 8s timeout (fail-open): never leave the panel spinning forever (bug #5). */
 function rpc<T = any>(endpoint: string, payload: Record<string, unknown> = {}): Promise<RpcResult<T>> {
   const ctx = rpcCtx
   if (!ctx?.connection?.rpc?.call) return Promise.resolve({ ok: false, error: { message: 'connection unavailable' } })
   const controller = new AbortController()
-  return ctx.connection.rpc.call('/api', `${PANEL_ID}/${endpoint}`, payload, controller.signal)
+  const timer = setTimeout(() => controller.abort(), 8000)
+  return Promise.resolve(ctx.connection.rpc.call('/api', `${PANEL_ID}/${endpoint}`, payload, controller.signal))
+    .then((r) => { clearTimeout(timer); return r as RpcResult<T> })
+    .catch((e) => { clearTimeout(timer); return { ok: false, error: { message: e?.name === 'AbortError' ? 'timeout' : String(e?.message ?? 'rpc error') } } })
 }
 
 // ---- Minimal external store (useSyncExternalStore) ----
@@ -37,6 +58,8 @@ interface StoreState {
   filter: { kind: string; tier: string; state: string; query: string }
   selected: number | null
   detail: any | null
+  detailLoading: boolean   // independent of list/stats loading (bug #5)
+  detailError: string | null
   stats: any | null
   hitHistory: any[]
   loading: boolean
@@ -45,7 +68,8 @@ interface StoreState {
 const initialState: StoreState = {
   tab: 'list', items: [], total: 0, page: 1, pageSize: 50,
   filter: { kind: '', tier: '', state: '', query: '' },
-  selected: null, detail: null, stats: null, hitHistory: [], loading: false, error: null,
+  selected: null, detail: null, detailLoading: false, detailError: null,
+  stats: null, hitHistory: [], loading: false, error: null,
 }
 let state: StoreState = initialState
 const listeners = new Set<() => void>()
@@ -70,12 +94,13 @@ async function loadList() {
 }
 
 async function loadDetail(id: number) {
-  setState({ selected: id, detail: null, loading: true, error: null })
-  try {
-    const res = await rpc('getMemory', { id })
-    if (!res.ok || !res.value || !(res.value as any).found) { setState({ loading: false, error: 'not found' }); return }
-    setState({ loading: false, detail: (res.value as any).detail })
-  } catch { setState({ loading: false, error: 'unavailable' }) }
+  setState({ selected: id, detail: null, tab: 'source', detailLoading: true, detailError: null })
+  const res = await rpc('getMemory', { id })
+  if (!res.ok || !res.value || !(res.value as any).found) {
+    setState({ detailLoading: false, detailError: res?.error?.message ?? 'not found' })
+    return
+  }
+  setState({ detailLoading: false, detail: (res.value as any).detail })
 }
 
 async function loadStats() {
@@ -115,6 +140,12 @@ const KIND_COLORS: Record<string, string> = {
 }
 const TIER_LABEL: Record<string, string> = { stm: 'S', mtm: 'M', ltm: 'L' }
 
+/** Current retrievability R(t) for a memory, as a percentage (T22). */
+function currentR(item: MemoryItem): number {
+  const tDays = Math.max(0, (Date.now() - (item.last_review_at ?? item.created_at)) / 86_400_000)
+  return Math.round(retrievability(tDays, item.stability) * 100)
+}
+
 function ListView() {
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   useEffect(() => { void loadList() }, [s.filter.kind, s.filter.tier, s.filter.state, s.filter.query, s.page])
@@ -143,19 +174,30 @@ function ListView() {
       {s.loading ? <p>正在读取记忆…</p> : null}
       {!s.loading && s.items.length === 0 && !s.error ? <p className="dsh-memory__empty">还没有记忆，去会话里试试 memory_add。</p> : null}
       <table className="dsh-memory__table">
-        <thead><tr><th>内容</th><th>类型</th><th>层级</th><th>作用域</th><th>来源</th><th>稳定性</th><th>价值</th><th>状态</th></tr></thead>
+        <thead><tr>
+          <th title="记忆内容（去个人化后的陈述），悬浮看全文">内容</th>
+          <th title="记忆的认知分类，悬浮看含义">类型</th>
+          <th title="S 短期 / M 中期 / L 长期，悬浮看含义与晋升规则">层级</th>
+          <th title="记忆归属范围，悬浮看含义">作用域</th>
+          <th title="来源会话与事件序号，点击查看来源追溯">来源</th>
+          <th title={STABILITY_HELP}>稳定性</th>
+          <th title="价值分 0~1，越高越抗遗忘">价值</th>
+          <th title="active 有效 / archived 已归档 / tombstone 软删除">状态</th>
+        </tr></thead>
         <tbody>
           {s.items.map((m) => (
             <tr key={m.id}>
               <td className="dsh-memory__text" title={m.text}>{m.text.length > 60 ? m.text.slice(0, 60) + '…' : m.text}</td>
-              <td><span className="dsh-memory__kind" style={{ color: KIND_COLORS[m.kind] ?? '#8a94a6' }}>{m.kind}</span></td>
-              <td><span className="dsh-memory__tier" data-tier={m.tier}>{TIER_LABEL[m.tier] ?? m.tier}</span></td>
-              <td>{m.scope_type}{m.scope_key ? ':' + m.scope_key.slice(0, 18) : ''}</td>
-              <td><button type="button" className="dsh-memory__link" onClick={() => { void loadDetail(m.id); setState({ tab: 'source' }) }}>
+              <td><span className="dsh-memory__kind" style={{ color: KIND_COLORS[m.kind] ?? '#8a94a6' }}
+                title={KIND_HELP[m.kind] ?? m.kind}>{m.kind}</span></td>
+              <td><span className="dsh-memory__tier" data-tier={m.tier}
+                title={TIER_HELP[m.tier] ?? m.tier}>{TIER_LABEL[m.tier] ?? m.tier}</span></td>
+              <td title={SCOPE_HELP[m.scope_type] ?? m.scope_type}>{m.scope_type}{m.scope_key ? ':' + m.scope_key.slice(0, 18) : ''}</td>
+              <td><button type="button" className="dsh-memory__link" title="查看来源追溯" onClick={() => void loadDetail(m.id)}>
                 {m.source_session ? m.source_session.slice(0, 10) + (m.source_event_seq != null ? '#' + m.source_event_seq : '') : '—'}
               </button></td>
-              <td>{m.stability.toFixed(1)}d</td>
-              <td>{m.value_score.toFixed(2)}</td>
+              <td title={STABILITY_HELP}>{m.stability.toFixed(1)}d <span className="dsh-memory__r">R {currentR(m)}%</span></td>
+              <td title="价值分 0~1，越高越不易被遗忘">{m.value_score.toFixed(2)}</td>
               <td><span className="dsh-memory__state" data-state={m.state}>{m.state}</span></td>
             </tr>
           ))}
@@ -175,8 +217,8 @@ function ListView() {
 function SourceView() {
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   if (s.selected == null) return <p className="dsh-memory__empty">从「条目列表」点击某条记忆的「来源」查看。</p>
-  if (s.loading) return <p>正在读取来源…</p>
-  if (s.error) return <p className="dsh-memory__error" role="alert">记忆服务暂不可用（{s.error}）</p>
+  if (s.detailLoading) return <p>正在读取来源…</p>
+  if (s.detailError) return <p className="dsh-memory__error" role="alert">读取来源失败：{s.detailError}</p>
   if (!s.detail) return <p>未找到该记忆。</p>
   const d = s.detail
   const item = s.items.find((m) => m.id === s.selected)
@@ -204,7 +246,7 @@ function MetricCard({ label, value, hint }: { label: string; value: string; hint
   </div>
 }
 
-function DecayCurve({ item, history }: { item: MemoryItem; history: any[] }) {
+function DecayCurve({ item, history, lastReviewAt }: { item: MemoryItem; history: any[]; lastReviewAt?: number }) {
   const S = item.stability || 1
   const width = 480, height = 160, pad = 24
   const maxT = Math.max(30, S * 3)
@@ -216,7 +258,9 @@ function DecayCurve({ item, history }: { item: MemoryItem; history: any[] }) {
     const y = height - pad - r * (height - pad * 2)
     points.push(`${x.toFixed(1)},${y.toFixed(1)}`)
   }
-  const lastReview = item.created_at
+  // bug #6: t=0 must be last_review_at (R is measured from the last review),
+  // not created_at. Fall back to created_at only when the detail is unavailable.
+  const lastReview = lastReviewAt ?? item.created_at
   const marks = history.map((h) => {
     const t = Math.max(0, (h.at - lastReview) / 86_400_000)
     const x = pad + (Math.min(t, maxT) / maxT) * (width - pad * 2)
@@ -246,6 +290,13 @@ function StatsView() {
   return (
     <div className="dsh-memory__stats">
       {s.error ? <p className="dsh-memory__error" role="alert">记忆服务暂不可用（{s.error}）</p> : null}
+      {st && st.injected === 0 ? (
+        <p className="dsh-memory__empty dsh-memory__zero-hint">
+          尚未发生首轮记忆注入，因此命中统计为空（所有数字为 0 是正确的）。
+          命中率等指标基于「注入 → 实际用于回答」的闭环，将在带记忆的新会话首轮注入后产生。
+          你当前记忆多由显式 memory_add 写入，尚未经过首轮召回注入。
+        </p>
+      ) : null}
       <div className="dsh-memory__metrics">
         <MetricCard label="注入数" value={String(st?.injected ?? 0)} hint="首轮注入的记忆条数（injections 表）" />
         <MetricCard label="已用数" value={String(st?.used ?? 0)} hint="注入后被实际用于回答的条数" />
@@ -270,7 +321,7 @@ function StatsView() {
                 {new Date(h.at).toLocaleString()} · grade {h.grade ?? '—'} · {h.used_in_answer ? '用于回答' : '仅召回'}
               </li>)}
             </ul>}
-          <DecayCurve item={selectedItem} history={s.hitHistory} />
+          <DecayCurve item={selectedItem} history={s.hitHistory} lastReviewAt={s.detail?.last_review_at} />
           <p className="dsh-memory__hint">曲线为当前 S 的 R(t) 衰减；橙点为命中事件，命中后 S 增长形成台阶。</p>
         </div>
       ) : null}

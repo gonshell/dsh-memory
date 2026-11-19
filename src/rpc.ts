@@ -31,7 +31,9 @@ function summarize(row: MemoryRow) {
     scope_type: row.scope_type, scope_key: row.scope_key,
     source_session: row.source_session, source_event_seq: row.source_event_seq,
     stability: row.stability, value_score: row.value_score, state: row.state,
-    reinforcement_count: row.reinforcement_count, created_at: row.created_at,
+    reinforcement_count: row.reinforcement_count, lapse_count: row.lapse_count,
+    difficulty: row.difficulty, created_at: row.created_at, last_review_at: row.last_review_at,
+    valid_from: row.valid_from, valid_to: row.valid_to,
   }
 }
 
