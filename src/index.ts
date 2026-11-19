@@ -13,7 +13,8 @@ import { MemoryService } from './service.ts'
 import { registerCapture } from './capture.ts'
 import { extractCandidates } from './extract.ts'
 import { registerFirstTurnInjection } from './inject.ts'
-import { registerMemoryRemote } from './rpc.ts'
+import { registerMemoryRemote, MemoryRemote } from './rpc.ts'
+import { registerHttpRoutes } from './http.ts'
 
 /**
  * Plugin metadata. Cordis loader `unwrapExports` returns `exports.default ?? exports`;
@@ -22,7 +23,7 @@ import { registerMemoryRemote } from './rpc.ts'
  * the namespace and drop `inject`, causing "cannot get property without inject".
  */
 export const name = 'dsh-memory'
-export const inject = ['tools']
+export const inject = ['tools', 'connection']
 
 const KINDS: MemoryKind[] = ['episodic', 'semantic', 'procedural', 'preference', 'lesson', 'summary']
 const SCOPES: ScopeType[] = ['user', 'project', 'cwd', 'repo']
@@ -196,6 +197,14 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
   // T17: read-only visualization RPC (ctx.remote.memory.*), fail-open.
   try { registerMemoryRemote(ctx, mem.store) } catch { /* fail-open */ }
 
+  // T18: native RPC transport for the browser panel (ctx.connection.fetch),
+  // reusing the same MemoryRemote business methods. Fail-open.
+  try {
+    const httpRemote = new MemoryRemote(mem.store)
+    const disposeHttp = registerHttpRoutes(ctx, httpRemote)
+    ctx.effect(() => () => disposeHttp(), 'dsh-memory/http-routes')
+  } catch { /* fail-open */ }
+
   // T11: first-turn recall injection (untrusted-wrapped, budgeted).
   if (options.inject) {
     registerFirstTurnInjection(ctx, mem, options, () => { /* fail-open */ })
@@ -225,4 +234,5 @@ export { decideTier, initialTier } from './tier.ts'
 export { firstTurnQuery } from './inject.ts'
 export { wrapUntrusted } from './service.ts'
 export { MemoryRemote, createMemoryRemoteInfo } from './rpc.ts'
+export { registerHttpRoutes, managementFetch, HTTP_ENDPOINTS } from './http.ts'
 

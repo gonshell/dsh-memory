@@ -11,17 +11,19 @@ const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
 rmSync(DB, { force: true })
 
 assert.equal(name, 'dsh-memory')
-assert.deepEqual(inject, ['tools'])
+assert.deepEqual(inject, ['tools', 'connection'])
 
 const defs = {}
 const listeners = {}
 const registeredContributions = []
+const registeredRoutes = []
 const ctx = {
   tools: { register: (def) => { defs[def.name] = def } },
   on: (name, fn) => { (listeners[name] ??= []).push(fn); return () => true },
   effect: (fn) => { fn(); return () => {} },
   provide: (key, value) => { ctx._provided ??= {}; ctx._provided[key] = value; return () => {} },
   typert: { remotes: { register: (c) => { registeredContributions.push(c); return () => {} } } },
+  connection: { fetch: { register: (route) => { registeredRoutes.push(route); return () => {} } } },
 }
 const result = apply(ctx, { decaySweepIntervalMs: 3_600_000 })
 assert.equal(result.enabled, true)
@@ -172,6 +174,32 @@ assert.equal(metrics.used, beforeMetrics.used + 2)
 assert.ok(metrics.hitRate > 0 && metrics.hitRate <= 1)
 assert.ok(metrics.precision >= 0 && metrics.stalenessRate >= 0)
 assert.ok(typeof remote.getStats().hitRate === 'number', 'getStats exposes injection metrics')
+
+// T18: native RPC routes (ctx.connection.fetch.register)
+assert.equal(registeredRoutes.length, 4, 'four /api/dsh-memory routes registered')
+assert.deepEqual(registeredRoutes.map(r => r.path).sort(), [
+  '/api/dsh-memory/getHitHistory', '/api/dsh-memory/getMemory',
+  '/api/dsh-memory/getStats', '/api/dsh-memory/listMemories',
+])
+assert.ok(registeredRoutes.every(r => r.methods.includes('POST') && r.requestBody === 'buffered'))
+// Exercise one route handler with a real Request (RPC envelope).
+const statsRoute = registeredRoutes.find(r => r.path.endsWith('/getStats'))
+const rpcReq = new Request('http://localhost/api/dsh-memory/getStats', {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ type: 'client-request', rpcId: 'r1', method: 'dsh-memory/getStats', payload: {} }),
+})
+const rpcRes = await statsRoute.fetch(rpcReq)
+assert.equal(rpcRes.status, 200)
+const rpcBody = await rpcRes.json()
+assert.equal(rpcBody.type, 'server-response')
+assert.equal(rpcBody.rpcId, 'r1')
+assert.equal(rpcBody.result.ok, true)
+assert.ok(typeof rpcBody.result.value.total === 'number')
+// Bad envelope -> 400
+const badReq = new Request('http://localhost/api/dsh-memory/getStats', {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+})
+assert.equal((await statsRoute.fetch(badReq)).status, 400)
 
 // file permission 0600
 import { statSync } from 'node:fs'
