@@ -52,7 +52,12 @@
 
 **规则**：WORKPLAN.md 这类"一次性规划"允许展示当时的禅道快照供人阅读，但**不作为持续同步对象**；状态变化以禅道为准，规划文档可标注"快照时间"或删除。
 
-### 当前状态基线（2026-11-21 09:40）
+### 当前状态基线（2026-11-21 10:50）
+- **代码审查 21 项缺陷修复完成**：依据 `CODE-REVIEW-2026-11-21.md`，v0.4.2 修复 P0（#31/#8 捕获根因=`data.reason.kind`、#10 onRecall 接线=注入→回答引用检测→强化/统计/趋势）、严重（#13 指标口径、#16 转义、#17 凭据、#11 按轮切片、#12 去重合并、#14/#15 审计回滚）、P2 收尾（#18/#19/#20/#23/#24/#25/#26/#27/#28/#29）。双 tsc/build/smoke 全过；禅道 bug #8/#10~#20/#23~#31 共 21 个已 close（#9 保留 active，待真机日志确认钩子可达性）。
+- 关键机制：注入时 `noteInjection(sessionId,id,text)` 记录待确认 id；轮末 `confirmUsedInAnswer(sessionId,assistantText)` 检测引用，命中才 `onRecall`（守住"仅用于回答才强化"）；近重复在 capture 写入前 `findDuplicate/mergeDuplicate` 合并；审计记录完整行快照，add 回滚 tombstone、correct 回滚联动新行。
+- **待 proxy 真机验证 v0.4.2**：重点确认自动捕获产生带 source_session 的记忆、命中率/趋势有数据、首轮注入（bug#9）。UI 视觉仍需人工确认。
+
+### 历史状态基线（2026-11-21 09:40）
 - **story #17 审查后补齐**：深度代码审查发现 T24~T27 虽标 done 但与验收标准有缺口，新建 **T28 已补齐并 done**；当前版本 **v0.4.1**。
 - T28 补齐内容：详情抽屉增加命中历史/R(t)曲线/编辑(rewrite)/审计历史与回滚；ConfirmDialog 结构化 diff + 新增入口 + rollback 操作；乐观锁冲突提示(actionError 渲染)；TestBar"最近会话挑一句"；InsightsView 命中趋势；新增 getHitTrend/getRecentSnippets/rollback 三个端点（共 11 路由）。所有写操作审计保存完整行快照，可按审计记录回滚。
 - 教训：**标记任务 done 前必须逐条对照任务 desc/验收标准审查代码**，不能只看"功能大致有了"；本次 T24~T27 的 done 是过早的。
