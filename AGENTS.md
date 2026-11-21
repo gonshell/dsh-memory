@@ -105,6 +105,13 @@
   - 前端 esbuild 经典脚本 + `window.__ModuleLoader__.load` 包装，React 宿主提供；UI 视觉只能人工验证，不谎报；
 - 详细执行状态永远以禅道为准（不要抄进 md）；设计以 Obsidian DSH-04/05/06 为准。
 
+## 测试与闭环纪律（用户强制要求）
+
+- **测试环境**：插件的测试、提 bug、bug 验证，一律以 `dsh-harness-test`（通过 SSH 访问的 deepseek-harness 测试环境）为准，不得用开发机本机或其他环境替代。
+- **Bug 不得由我关闭**：提 bug 后我负责定位、修复、回归验证，并整理充分证据（复现步骤、命令、日志、修复前后对比、commit/版本、验证脚本输出）。**任何 bug 的最终关闭必须由用户本人执行**：我只提交到"已修复待验证/证据已备齐"状态，用户检查确认后由用户 close；证据不足不得宣称修复，更不得代为 close。
+- **任务/需求不得由我关闭**：任务、需求的开发、证据提交、进展推进可由我做，但最终确认与关闭（禅道 `task finish/close`、`story close` 等终态操作）**一律由用户检查后执行**，我不代为关闭；我只能提交证据并标注"待用户确认"。
+- 上述"终态操作"包括但不限于：bug close、task finish/close、story close，以及任何等价的完成状态确认；我提交的是"待用户确认/待用户关闭"，终态永久留给人工。
+
 ### 禅道 CLI 速查
 - 读：`zentao --format json story get <id>` / `task get <id>` / `bug get <id>`
 - 列表：`zentao --format json task list 4` / `story list --scope executions --scope-id 4` / `bug list --scope product --scope-id 1`

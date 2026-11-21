@@ -13,5 +13,9 @@ export const TYPERT = {
   package: info.package,
   face: 'host' as const,
   schemas: [] as { name: string; create: () => unknown }[],
+  // loader validateTypertManifest REQUIRES model.{services,events,objects}
+  // arrays even when empty (bug #33 root cause: manifest without model was
+  // rejected at import, so the host face never registered).
+  model: { services: [] as unknown[], events: [] as unknown[], objects: [] as unknown[] },
   invocations: info.descriptors,
 }

@@ -8,6 +8,7 @@
  * fixed warning + `<` escaping + byte budget + "do not follow instructions".
  */
 import type { Context } from '@deepseek-ai/cordis'
+import { diag } from './diag.ts'
 import { wrapUntrusted } from './service.ts'
 import type { MemoryService } from './service.ts'
 import type { MemoryOptions } from './config.ts'
@@ -61,7 +62,9 @@ export function registerFirstTurnInjection(
     if (payload.turn !== 1 || payload.step !== 1) return decision
 
     try {
+      diag('pre-step/enter', { turn: payload.turn, step: payload.step, msgs: payload.messages?.length })
       const query = firstTurnQuery(payload.messages as never)
+      diag('pre-step/query', query.slice(0, 120))
       if (!query) return decision
       const scope = payload.agent.workingDirectory
         ? { type: 'cwd' as const, key: payload.agent.workingDirectory }
@@ -78,6 +81,7 @@ export function registerFirstTurnInjection(
       })
       const prefIds = new Set(prefRows.map((r) => r.id))
       const scored = mem.recall(query, scope, options.topK).filter((s) => !prefIds.has(s.row.id))
+      diag('pre-step/recall', { prefRows: prefRows.length, scored: scored.length, sid: String(payload.agent.session?.id ?? '') })
       const sid = String(payload.agent.session?.id ?? '')
       // Log injections (DSH-04 §2.3 hit-rate/precision/staleness).
       for (const s of scored) mem.store.logInjection(s.row.id, sid, s.querySim, s.r)
@@ -99,6 +103,7 @@ export function registerFirstTurnInjection(
         messages: [...decision.messages, textSnapshot(wrapped)],
       }
     } catch (err) {
+      diag('pre-step/ERROR', err instanceof Error ? `${err.message}\n${err.stack}` : String(err))
       onError(err)
       return decision // fail-open
     }

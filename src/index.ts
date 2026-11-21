@@ -15,6 +15,7 @@ import { extractCandidates } from './extract.ts'
 import { registerFirstTurnInjection } from './inject.ts'
 import { registerMemoryRemote, MemoryRemote } from './rpc.ts'
 import { registerHttpRoutes } from './http.ts'
+import { diag } from './diag.ts'
 
 /**
  * Plugin metadata. Cordis loader `unwrapExports` returns `exports.default ?? exports`;
@@ -31,7 +32,9 @@ const SCOPES: ScopeType[] = ['user', 'project', 'cwd', 'repo']
 const textBlock = (text: string) => [{ type: 'text' as const, text }]
 
 export function apply(ctx: Context, config: MemoryConfig = {}) {
+  diag('apply/enter', { version: '0.5.1', capture: config.enabled ?? true })
   const options = resolveConfig(config)
+  diag('apply/config', options)
   if (!options.enabled) return { enabled: false }
 
   // Fail-open: if storage cannot init, register no tools and continue silently.
@@ -39,7 +42,9 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
   try {
     const dbPath = process.env.DSH_MEMORY_DB || defaultDbPath()
     service = new MemoryService(openStore(dbPath), options)
-  } catch {
+    diag('apply/store-open', dbPath)
+  } catch (err) {
+    diag('apply/store-ERROR', err instanceof Error ? err.message : String(err))
     return { enabled: true, degraded: true }
   }
   const mem = service
@@ -203,7 +208,8 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
   }
 
   // T17: read-only visualization RPC (ctx.remote.memory.*), fail-open.
-  try { registerMemoryRemote(ctx, mem.store, mem) } catch { /* fail-open */ }
+  diag('apply/remote-before')
+  try { registerMemoryRemote(ctx, mem.store, mem); diag('apply/remote-after') } catch (err) { diag('apply/remote-ERROR', err instanceof Error ? err.message : String(err)) }
 
   // T18: native RPC transport for the browser panel (ctx.connection.fetch),
   // reusing the same MemoryRemote business methods. Fail-open.

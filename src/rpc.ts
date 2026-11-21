@@ -9,6 +9,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-info'
 import type { MemoryStore, MemoryRow } from './store.ts'
+import { diag } from './diag.ts'
 import { summarize, createMemoryRemoteInfo } from './typert-spec.ts'
 
 export class MemoryRemote {
@@ -240,6 +241,7 @@ Object.defineProperty(MemoryRemote.prototype, REMOTE_METHOD_DESCRIPTOR, {
  * supports provide; callers may ignore it (Cordis unloads services with fiber).
  */
 export function registerMemoryRemote(ctx: Context, store: MemoryStore, service?: import('./service.ts').MemoryService): () => void {
+  diag('remote/register-start')
   const remote = new MemoryRemote(store, service)
   const info = createMemoryRemoteInfo()
   Object.defineProperty(remote, 'name', { value: 'memoryRemote', configurable: true })
@@ -254,9 +256,29 @@ export function registerMemoryRemote(ctx: Context, store: MemoryStore, service?:
 
   // 1) Provide the service so Gateway invocation can `ctx.get('memoryRemote')`.
   const disposeService = ctx.provide('memoryRemote', remote as never)
+  diag('remote/provided', { binding: !!remote.typertRemote, marker: 6 })
 
   // Descriptors are registered in the HOST realm by dsh-typert-loader via the
   // `./typert` artifact (typert-host.ts) — plugin-scope registration is not
   // visible to the gateway's registry (registry realm isolation).
+  // BUG #33/#9 field diagnosis: verify the host-face registration is visible
+  // to the gateway's registry (local.get), 2s after registration (loader is
+  // asynchronous). Results land in diag.log for SSH collection.
+  setTimeout(() => {
+    try {
+      const t = ctx.typert
+      const seen = {
+        localGet: !!t?.local?.get?.('dsh-memory/getMemory'),
+        localListCount: t?.local?.list?.().length ?? -1,
+        claimsSelfTest: (() => {
+          try { return t ? undefined : 'no-typert' } catch (e) { return String(e) }
+        })(),
+      }
+      diag('remote/registry-check', seen)
+    } catch (e) {
+      diag('remote/registry-check-ERROR', e instanceof Error ? e.message : String(e))
+    }
+  }, 2000)
+
   return disposeService
 }
