@@ -1,0 +1,113 @@
+# CHANGELOG — dsh-memory 版本历史与事故根因
+
+> 本文件记录版本变更、事故根因分析、关键真机发现。执行状态（任务/bug 工时）在禅道；设计决策在 Obsidian。
+
+---
+
+## v0.5.8 (2026-11-21) — 当前版本
+
+### 修复
+- **bug #33**：带参 RPC 端点真机全挂。三层根因逐层修复：
+  1. `./typert` host-face manifest 缺少必填的 `model` 字段 → loader 校验拒绝 → 补 `model:{services:[],events:[],objects:[]}`
+  2. 插件 inject 未声明 `typert` → cordis proxy 拒绝访问（"cannot get property without inject"）→ inject 加 `'typert'`
+  3. plain object provide 被 cordis 代理包装 → gateway `readBinding` 的 `value.service !== original` 校验失败 → `MemoryRemote extends TypertRemoteService`（cordis Service 保证 receiver 一致性）
+- **无参端点** `{args:{}}` 与带参端点 `{args:{input:{...}}}` 的 payload 形状区分（gateway remoteRequest 强校验恰好一个 args 键）
+- **listMemories** 统一 `{args:{input:{...}}}` 包装
+
+### 真机验证（dsh-harness-test v0.5.8）
+- getStats/getDiagnostics/listMemories/mutateMemory/getMemory/previewRecall 全部 200 + 数据正确
+- previewRecall 中文"包管理器"召回 4 条 + 三因子分解 + 命中词高亮
+
+---
+
+## v0.5.6 (2026-11-21)
+
+### 变更
+- **全部端点统一走 Typert Gateway 分发**，删除 Fetch 精确路由（v0.4.x 时代空 payload Fetch 可靠但带参 Fetch 挂起——bugs #5/#7/#32）
+- 删除 `managementFetch` envelope 手写代码（gateway 官方分发替代）
+- 移除插件侧 Fetch 路由注册（`registerHttpRoutes` 保留为 no-op 兼容）
+
+---
+
+## v0.5.1~v0.5.5 (2026-11-21)
+
+### 修复（代码审查 21 项缺陷）
+- **bug #31/#8**：自动捕获根因——`turn/end` 事件判 `data.kind` 而真实 rc.1 为 `data.reason.kind`（兼容两种形状）
+- **bug #10**：`onRecall` 全仓无调用点——注入时 `noteInjection(sessionId,id,text)`，轮末 `confirmUsedInAnswer(sessionId,assistantText)` 检测回答引用，命中才 `onRecall`（守住"仅用于回答才强化"）
+- **bug #13**：`markInjectionUsed` 无 sessionId 时只标记最近一条注入行（跨会话放大修复）
+- **bug #16**：wrapUntrusted 先转义反斜杠再转 `<`
+- **bug #17**：凭据过滤扩展 sk-/ghp_/AKIA/PWD= 等模式
+- **bug #11**：capture 按 seq 游标切片（resume 不重抽历史消息）
+- **bug #12**：capture 写入前 `findDuplicate/mergeDuplicate` 近重复合并
+- **bug #14/#15**：审计记录完整行快照；add 回滚 tombstone；correct 回滚联动新行
+- **bug #18~#30**：候选窗口扩大、pin/ltm 豁免衰减、配置透传、列表默认 500 条、冲突刷新、切 Tab 自动刷新、archive 写 valid_to、sweep 用 last_review_at
+
+---
+
+## v0.4.4 事故 (2026-11-21) — bug #32
+
+### 根因
+插件注册 `rpc.intercept('/api', ...)`，但 `/api` interceptor 已被 `dsh-api-gateway` 占用（index.js:790）。`registerInterceptor` 在 effect body 内抛 "already has an interceptor" → cordis effect body 抛错使插件 fiber FAILED → 宿主启动组合失败 → **整个 web 不可用（502）**。
+
+### 教训
+**插件永远不要注册 /api 的 rpc.interceptor**（gateway 独占）；effect body 抛错会拖垮 fiber，外层 try/catch 救不了。
+
+---
+
+## v0.4.3 (2026-11-21) — bug #9 双根因修复
+
+### 根因 1：scope filter
+`agent/pre-step` 是 scope-filtered 事件，root 注册的监听器被 `Context.filter` 拒绝 → 监听器加 `global: true`。
+
+### 根因 2：FTS5 中文分词
+FTS5 unicode61 不分词 CJK，整句=单 token，中文查询永远 0 候选 → 索引侧 CJK 按字预分词（`ftsIndexText`），`openStore` 时重建存量索引。
+
+### 新增
+集成测试 `test/integration-prestep.mjs`（真实 cordis Context + scoped dispatch receiver）。
+
+---
+
+## v0.4.0~v0.4.2 (2026-11-18~21) — 可视化面板
+
+- v0.4.0：story #17 面板融合（LibraryView/DetailDrawer/命中测试/mutateMemory/InsightsView）+ 4 新 RPC 端点
+- v0.4.1：T28 审查补齐（编辑/审计回滚/冲突提示/命中趋势）
+- v0.4.2：代码审查 21 项缺陷修复（P0 捕获+强化+安全+审计+指标口径）
+
+---
+
+## v0.3.x (2026-11-19) — 真机反馈修复
+
+- v0.3.2：bug #7 真机 timeout（listMemories 空 payload 修复）；#5 来源追溯卡住；#6 R(t) t 起点
+- v0.3.1：#15 字段 tooltip + R 百分比；#16 零值可解释空态
+
+---
+
+## v0.2.x (2026-11-18~19) — 浏览器半 + 可视化
+
+- v0.2.2：T18 浏览器半骨架（原生 RPC 路由 + esbuild client bundle + 侧边栏入口）
+- v0.2.3：T19 三 Tab 面板 + 条目列表 + 来源追溯
+- v0.2.0~0.2.1：T17 Node 只读 RPC + T20 前置命中埋点
+
+---
+
+## v0.1.0 (2026-11-18) — 阶段 1 完成
+
+自动捕获→敏感过滤→规则抽取→价值评分→分层晋升→强化节流→decaySweep 定时→agent/pre-step 首轮 untrusted 注入。
+
+---
+
+## v0.0.x~v0.3.0 前期 (2026-11-17~18) — 阶段 0 + T16 装机
+
+- v0.0.1~0.0.3：T15 骨架 + T16 装机验证
+- v0.1.0~0.3.0：阶段 0 存储+工具、阶段 1 全链路、bug #1~#4 修复
+
+---
+
+## 关键真机铁律（持续累积，详见 Obsidian DSH-07）
+
+1. **Fetch 精确路由**：空 payload `{}` 可靠；非空 payload（含 undefined）真机挂起
+2. **Gateway 带参分发**：payload 必须 `{args:{input:{...}}}`；无参端点 `{args:{}}`
+3. **agent/pre-step**：scope-filtered 事件，root 监听器必须 `global:true`
+4. **FTS5 unicode61**：不分词 CJK，索引/查询两端按字预分词
+5. **`dsh plugin remove→add`**：会丢失 bundle patch 注入，add 后手动检查 cordis.patch.yml
+6. **agent/pre-step 触发链**：确认 pre-step listener 收到事件（diag 埋点）→ recall 候选数 > 0 → logInjection 落库
