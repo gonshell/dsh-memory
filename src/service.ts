@@ -28,7 +28,9 @@ export function wrapUntrusted(items: ScoredMemory[], budgetChars: number): strin
   const footer = '\n</memory-snippets>'
   let body = ''
   for (const item of items) {
-    const escaped = item.row.text.replace(/</g, '\\u003c')
+    // BUG #16: escape backslashes FIRST so a literal "\u003c" in memory text
+    // cannot be reconstructed into a real "<" after unescaping by the reader.
+    const escaped = item.row.text.replace(/\\/g, '\\\\').replace(/</g, '\\u003c')
     const line = `- [${item.row.kind}/${item.row.tier}] ${escaped}\n`
     if (body.length + line.length + header.length + footer.length > budgetChars) break
     body += line
@@ -40,8 +42,42 @@ export class MemoryService {
   /** Throttle key: `${sessionId}:${memoryId}` -> last reinforcement time (T9). */
   private readonly lastReinforced = new Map<string, number>()
   private static readonly REINFORCE_WINDOW_MS = 60_000
+  /**
+   * BUG #10: memories injected into a session, waiting to be confirmed as
+   * "used in answer" at the next turn end. sessionId -> [{ id, marker }].
+   */
+  private readonly pendingInjected = new Map<string, { id: number; marker: string }[]>()
 
   constructor(readonly store: MemoryStore, readonly options: MemoryOptions) {}
+
+  /** Record an injection so later turns can check whether it was actually used. */
+  noteInjection(sessionId: string, id: number, text: string): void {
+    if (!sessionId) return
+    const list = this.pendingInjected.get(sessionId) ?? []
+    // A distinctive marker: a token from the memory text (CJK or word), min 2 chars.
+    const tokens = (text.match(/[\p{L}\p{N}_]+/gu) ?? []).filter((t) => t.length >= 2)
+    const marker = tokens.sort((a, b) => b.length - a.length)[0] ?? text.slice(0, 6)
+    if (!list.some((x) => x.id === id)) list.push({ id, marker })
+    this.pendingInjected.set(sessionId, list)
+  }
+
+  /**
+   * Confirm which injected memories were actually referenced in the assistant
+   * output of a turn. Only referenced ones get reinforced (anti-bias rule 6).
+   * Returns the ids that were reinforced.
+   */
+  confirmUsedInAnswer(sessionId: string, assistantText: string, now = Date.now()): number[] {
+    const list = this.pendingInjected.get(sessionId) ?? []
+    this.pendingInjected.delete(sessionId) // consume once; avoid repeated reinforcement
+    const used: number[] = []
+    for (const entry of list) {
+      if (assistantText.includes(entry.marker)) {
+        this.onRecall(entry.id, 3, true, now, sessionId)
+        used.push(entry.id)
+      }
+    }
+    return used
+  }
 
   /**
    * Recall top-k memories by FTS keyword match, scoped, decayed by R.
@@ -96,6 +132,8 @@ export class MemoryService {
         reinforcementCount: updated.reinforcement_count,
         hitSessions: hitCount,
         pinned: updated.tier === 'ltm' && updated.kind === 'preference',
+        promoteAfter: this.options.promoteAfter,
+        midHalfLifeDays: this.options.midHalfLifeDays,
       })
       if (tier !== updated.tier) this.store.setTier(id, tier, now)
     } else {
@@ -111,8 +149,11 @@ export class MemoryService {
   decaySweep(now = Date.now()): number {
     let archived = 0
     for (const row of this.store.activeMemories()) {
-      const ageDays = daysSince(row.created_at, now)
-      const r = retrievability(daysSince(row.last_review_at, now), row.stability)
+      // BUG #19: pinned / long-term / preference memories must NOT decay.
+      if (row.tier === 'ltm' || row.kind === 'preference') continue
+      // BUG #28: "long unused" is measured from the last review, not creation.
+      const ageDays = daysSince(row.last_review_at, now)
+      const r = retrievability(ageDays, row.stability)
       if (r < this.options.forgetThreshold && row.value_score < 0.3 && ageDays > 30) {
         if (this.store.archive(row.id, now)) archived++
       }

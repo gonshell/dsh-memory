@@ -81,13 +81,18 @@ export function registerFirstTurnInjection(
       const sid = String(payload.agent.session?.id ?? '')
       // Log injections (DSH-04 §2.3 hit-rate/precision/staleness).
       for (const s of scored) mem.store.logInjection(s.row.id, sid, s.querySim, s.r)
+      // BUG #10: remember injected ids so turn-end can confirm actual usage.
+      for (const s of scored) mem.noteInjection(sid, s.row.id, s.row.text)
       // Combine: preferences first (always-on), then to-k recall results.
       const combined = [
         ...prefRows.map((row) => ({ row, score: 1, r: 1, querySim: 1 })),
         ...scored,
       ]
       if (!combined.length) return decision
-      for (const p of prefRows) mem.store.logInjection(p.id, sid, 1, 1)
+      for (const p of prefRows) {
+        mem.store.logInjection(p.id, sid, 1, 1)
+        mem.noteInjection(sid, p.id, p.text)
+      }
       const wrapped = wrapUntrusted(combined as typeof scored, options.injectBudgetChars)
       return {
         ...decision,

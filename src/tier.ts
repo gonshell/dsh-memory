@@ -17,6 +17,9 @@ export interface TierInput {
   reinforcementCount: number
   hitSessions: number
   pinned: boolean
+  /** BUG #20: configurable thresholds (defaults match the constants). */
+  promoteAfter?: number
+  midHalfLifeDays?: number
 }
 
 /**
@@ -30,7 +33,7 @@ export function decideTier(input: TierInput): MemoryTier {
   if (input.pinned) return 'ltm'
   if (input.kind === 'preference') return 'ltm'
   if (
-    input.reinforcementCount >= PROMOTE_REINFORCEMENTS &&
+    input.reinforcementCount >= (input.promoteAfter ?? PROMOTE_REINFORCEMENTS) &&
     input.hitSessions >= PROMOTE_SESSIONS
   ) return 'ltm'
 
@@ -39,7 +42,7 @@ export function decideTier(input: TierInput): MemoryTier {
   const rank: Record<MemoryTier, number> = { stm: 0, mtm: 1, ltm: 2 }
   let result: MemoryTier = input.tier
   if (input.stability >= LTM_THRESHOLD_DAYS) result = 'ltm'
-  else if (input.stability >= MTM_THRESHOLD_DAYS && result === 'stm') result = 'mtm'
+  else if (input.stability >= (input.midHalfLifeDays ?? MTM_THRESHOLD_DAYS) && result === 'stm') result = 'mtm'
   return rank[result] > rank[input.tier] ? result : input.tier
 }
 

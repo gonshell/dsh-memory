@@ -241,9 +241,11 @@ export class MemoryStore {
 
   /** Archive a memory (soft delete, recoverable). */
   archive(id: number, now = Date.now()): boolean {
+    // BUG #27: archiving closes the bi-temporal validity (valid_to = now),
+    // consistent with task #6 "失效写 valid_to 不删行".
     const info = this.db.prepare(
-      "UPDATE memories SET state = 'archived', updated_at = ? WHERE id = ? AND state = 'active'"
-    ).run(now, id)
+      "UPDATE memories SET state = 'archived', valid_to = COALESCE(valid_to, ?), updated_at = ? WHERE id = ? AND state = 'active'"
+    ).run(now, now, id)
     return info.changes > 0
   }
 
@@ -265,6 +267,29 @@ export class MemoryStore {
       ORDER BY bm25(memories_fts) LIMIT ?
     `).all(expr, limit) as unknown as MemoryRow[]
     return rows
+  }
+
+  /**
+   * BUG #12: find an existing active memory that is textually near-identical
+   * (normalized exact / substring overlap). Used to merge instead of adding a
+   * duplicate on cross-turn/cross-session writes.
+   */
+  findDuplicate(text: string): MemoryRow | undefined {
+    const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase()
+    const key = norm(text)
+    if (!key) return undefined
+    for (const row of this.activeMemories()) {
+      const nk = norm(row.text)
+      if (nk === key || nk.includes(key) || key.includes(nk)) return row
+    }
+    return undefined
+  }
+
+  /** Reinforce a near-duplicate instead of inserting a new memory (BUG #12 merge). */
+  mergeDuplicate(id: number, now = Date.now()): void {
+    this.db.prepare(
+      'UPDATE memories SET reinforcement_count = reinforcement_count + 1, value_score = MIN(1, value_score + 0.05), updated_at = ? WHERE id = ?'
+    ).run(now, id)
   }
 
   /** All active memories (used by decay sweep). */
@@ -297,7 +322,10 @@ export class MemoryStore {
     }
     const clause = where.join(' AND ')
     const total = (this.db.prepare(`SELECT COUNT(*) AS n FROM memories WHERE ${clause}`).get(...args) as { n: number }).n
-    const pageSize = Math.min(200, Math.max(1, filter.pageSize ?? 50))
+    // BUG #24: the UI calls listMemories with an empty payload (bug #7 lesson:
+    // non-empty payloads hang on rc.1), so return a generous default window to
+    // include archived/tombstone rows instead of only the newest 50.
+    const pageSize = Math.min(500, Math.max(1, filter.pageSize ?? 500))
     const page = Math.max(1, filter.page ?? 1)
     const items = this.db.prepare(
       `SELECT * FROM memories WHERE ${clause} ORDER BY updated_at DESC LIMIT ? OFFSET ?`
@@ -342,10 +370,19 @@ export class MemoryStore {
 
   /** Mark pending injections of a memory as used (same session). Returns count changed. */
   markInjectionUsed(memoryId: number, sessionId?: string): number {
-    const sql = sessionId
-      ? 'UPDATE injections SET used = 1 WHERE memory_id = ? AND session_id = ? AND used = 0'
-      : 'UPDATE injections SET used = 1 WHERE memory_id = ? AND used = 0'
-    return Number((sessionId ? this.db.prepare(sql).run(memoryId, sessionId) : this.db.prepare(sql).run(memoryId)).changes)
+    // BUG #13: with a session, mark only that session's pending injections;
+    // WITHOUT a session, mark only the single most recent pending injection —
+    // never all historical rows (that inflated hit-rate across sessions).
+    if (sessionId) {
+      return Number(this.db.prepare(
+        'UPDATE injections SET used = 1 WHERE memory_id = ? AND session_id = ? AND used = 0'
+      ).run(memoryId, sessionId).changes)
+    }
+    return Number(this.db.prepare(`
+      UPDATE injections SET used = 1 WHERE id = (
+        SELECT id FROM injections WHERE memory_id = ? AND used = 0 ORDER BY at DESC LIMIT 1
+      )
+    `).run(memoryId).changes)
   }
 
   /** Hit-rate / precision / staleness metrics from the injection log (§2.3). */

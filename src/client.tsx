@@ -113,7 +113,15 @@ async function doMutate(op: string, id?: number, text?: string, auditId?: number
         kind: op === 'add' ? 'semantic' : undefined,
         expected_updated_at: item?.updated_at ?? undefined,
       })
-  if (!res.ok) { setState({ actionError: res.error?.message ?? 'action failed', confirm: null }); return }
+  const result = res.value as any
+  if (!res.ok || (result && result.ok === false)) {
+    // BUG #25: on conflict refresh list + detail so the user can retry with
+    // fresh updated_at instead of closing/reopening the panel.
+    setState({ actionError: result?.error?.message ?? res.error?.message ?? 'action failed', confirm: null })
+    await loadList()
+    if (id != null) await loadDetail(id)
+    return
+  }
   const keepId = op === 'rewrite' || op === 'pin' || op === 'archive' || op === 'restore' || op === 'rollback' ? id : undefined
   setState({ actionError: null, confirm: null, detail: null, selected: keepId })
   await loadList()
@@ -285,7 +293,7 @@ function TestBar() {
   const p = s.preview
   return <div className="dsh-memory__test">
     {s.recentSnippets.length > 0 ? <div className="dsh-memory__recent">
-      <span className="dsh-memory__hint">最近会话挑一句：</span>
+      <span className="dsh-memory__hint">最近记录的一句（来自记忆库；非会话原文）：</span>
       {s.recentSnippets.map((r: any) => <button key={r.id} type="button" className="dsh-memory__link"
         title={r.source_session ?? ''} onClick={() => setState({ previewQuery: r.text })}>
         {r.text.length > 24 ? r.text.slice(0, 24) + '…' : r.text}
@@ -436,9 +444,9 @@ function MemoryPanel() {
     </header>
     <nav className="dsh-memory__tabs" role="tablist" aria-label="一级视图">
       <button type="button" role="tab" aria-selected={s.view === 'library'} data-active={s.view === 'library'}
-        className="dsh-memory__tab" onClick={() => setState({ view: 'library', error: null })}>记忆库</button>
+        className="dsh-memory__tab" onClick={() => { setState({ view: 'library', error: null }); void loadList() }}>记忆库</button>
       <button type="button" role="tab" aria-selected={s.view === 'insights'} data-active={s.view === 'insights'}
-        className="dsh-memory__tab" onClick={() => setState({ view: 'insights', error: null })}>全局洞察</button>
+        className="dsh-memory__tab" onClick={() => { setState({ view: 'insights', error: null }); void loadInsights() }}>全局洞察</button>
     </nav>
     <div className="dsh-memory__body" role="status" aria-live="polite">
       {s.view === 'library' ? <LibraryView /> : <InsightsView />}

@@ -181,6 +181,9 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
       ctx,
       (turn) => {
         for (const c of extractCandidates(turn, options.valueThreshold)) {
+          // BUG #12: semantic-equivalent merge instead of duplicate insert.
+          const dup = mem.store.findDuplicate(c.text)
+          if (dup) { mem.store.mergeDuplicate(dup.id); continue }
           mem.store.add({
             text: c.text,
             kind: c.kind,
@@ -191,6 +194,11 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
         }
       },
       () => { /* fail-open: never let capture errors reach the Agent */ },
+      // BUG #10: turn-end usage confirmation -> reinforce only memories that
+      // were actually referenced in the assistant answer (anti-bias rule 6).
+      (sessionId, assistantText) => {
+        try { mem.confirmUsedInAnswer(sessionId, assistantText) } catch { /* fail-open */ }
+      },
     )
   }
 

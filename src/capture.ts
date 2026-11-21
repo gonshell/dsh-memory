@@ -21,15 +21,22 @@ export interface CapturedTurn {
 }
 
 export type ExtractFn = (turn: CapturedTurn) => void | Promise<void>
+/** BUG #10: called at turn end with the session id and assistant text, so the
+ * service can confirm which injected memories were actually used in the answer. */
+export type TurnEndFn = (sessionId: string, assistantText: string) => void
 
-/** Patterns that must never enter memory. */
-const SECRET_RE = /(?:KEY|PASSWORD|SECRET|TOKEN)\s*[:=]\s*\S+/i
+/** Patterns that must never enter memory (BUG #17: expanded credential formats). */
+const SECRET_RE = /(?:KEY|PASSWORD|SECRET|TOKEN|PWD|PASSWD)\s*[:=]\s*\S+/gi
+// Common API-key / token prefixes (OpenAI sk-, GitHub ghp_/gho_/ghu_/ghs_/ghr_,
+// AWS AKIA..., Slack xox..., generic Bearer tokens).
+const CREDENTIAL_RE = /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|Bearer\s+[A-Za-z0-9._~+/=-]{16,})/g
 const PRIVATE_RE = /<private>[\s\S]*?<\/private>/gi
 
 /** Strip sensitive content from a text block. Returns null if nothing safe remains. */
 export function sanitizeText(input: string): string | null {
   let text = input.replace(PRIVATE_RE, '')
   text = text.replace(SECRET_RE, '[redacted]')
+  text = text.replace(CREDENTIAL_RE, '[redacted]')
   text = text.trim()
   return text.length ? text : null
 }
@@ -55,6 +62,7 @@ interface MessageLike {
 
 interface SessionEventLike {
   type: string
+  seq?: number
   data?: {
     kind?: string
     turn?: number
@@ -77,9 +85,13 @@ export function registerCapture(
   ctx: Context,
   extract: ExtractFn,
   onError: (err: unknown) => void = () => {},
+  onTurnEnd?: TurnEndFn,
 ): () => boolean {
   const queue: CapturedTurn[] = []
   let draining = false
+  // BUG #11: per-session cursor — only read events newer than the last turn end,
+  // so resume/long sessions never re-capture historical user messages.
+  const lastSeq = new Map<string, number>()
 
   const drain = () => {
     if (draining) return
@@ -90,6 +102,8 @@ export function registerCapture(
       draining = false
       if (!turn) return
       try {
+        // BUG #10: confirm which injected memories were actually used, then extract.
+        if (onTurnEnd) onTurnEnd(turn.sessionId, turn.assistant)
         void Promise.resolve(extract(turn)).catch(onError)
       } catch (err) {
         onError(err)
@@ -101,13 +115,22 @@ export function registerCapture(
   return ctx.on('session/event', ((session: SessionLike, event: SessionEventLike) => {
     if (event.type !== 'turn/end') return
     const data = event.data
-    if (!data || (data as { kind?: string }).kind !== 'completed') return
+    if (!data) return
+    // BUG #31/#8: rc.1 puts the reason under data.reason.kind, not data.kind.
+    // Accept both shapes (real + legacy) so capture works on rc.1 and tests.
+    const reason = (data as { reason?: { kind?: string }; kind?: string }).reason ?? data
+    if (reason?.kind !== 'completed') return
 
+    const sid = String(session.id ?? '')
+    const cursor = lastSeq.get(sid) ?? 0
     let human = ''
     let assistant = ''
     try {
       const events = session.snapshotEvents?.() ?? []
-      for (const e of events) {
+      // Keep only events after the cursor; fall back to all events when the
+      // runtime does not expose seq (legacy/test), still filtered by turn below.
+      const fresh = events.filter((e) => e.seq == null || e.seq > cursor)
+      for (const e of fresh) {
         if (e.type === 'user/message') {
           // Only genuine human prompts (source kind 'user'); ignore injected context.
           if (e.data?.source?.kind !== 'user') continue
@@ -118,6 +141,12 @@ export function registerCapture(
           if (text) assistant += (assistant ? '\n' : '') + text
         }
       }
+      // Advance cursor to this turn's end seq (or max observed seq).
+      if (event.seq != null) lastSeq.set(sid, event.seq)
+      else {
+        const maxSeq = fresh.reduce((m, e) => Math.max(m, e.seq ?? 0), 0)
+        if (maxSeq > cursor) lastSeq.set(sid, maxSeq)
+      }
     } catch (err) {
       onError(err)
       return
@@ -125,7 +154,7 @@ export function registerCapture(
     if (!human && !assistant) return
 
     queue.push({
-      sessionId: String(session.id ?? ''),
+      sessionId: sid,
       turn: Number(data.turn ?? 0),
       human,
       assistant,

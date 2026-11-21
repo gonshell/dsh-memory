@@ -100,14 +100,33 @@ export class MemoryRemote {
   rollback(input: { auditId: number; expected_updated_at?: number }) {
     // Find the audit entry across all memories (id is globally unique).
     const audit = this.store.allAudits(1000).find((a) => a.id === Number(input.auditId))
-    if (!audit || !audit.before) return { ok: false as const, error: { message: 'audit entry has no snapshot' } }
-    let snap: Record<string, unknown>
-    try { snap = JSON.parse(audit.before) } catch { return { ok: false as const, error: { message: 'invalid audit snapshot' } } }
+    if (!audit) return { ok: false as const, error: { message: 'audit entry not found' } }
     const current = this.store.get(audit.memory_id)
     if (!current) return { ok: false as const, error: { message: 'memory not found' } }
     if (input.expected_updated_at != null && current.updated_at !== Number(input.expected_updated_at)) {
       return { ok: false as const, error: { message: 'conflict: memory changed since load (optimistic lock)' } }
     }
+
+    // BUG #15: rolling back a `correct` must also invalidate the replacement
+    // row created by that correct (else both old+new stay active in FTS).
+    if (audit.op === 'correct' && audit.after) {
+      try {
+        const after = JSON.parse(audit.after) as { id?: number }
+        if (after.id && after.id !== audit.memory_id) this.store.forget(after.id, Date.now())
+      } catch { /* fail-open on malformed audit */ }
+    }
+
+    // BUG #14: rolling back an `add` (no "before" state) means the row should
+    // never have existed -> tombstone it.
+    if (audit.op === 'add' || !audit.before) {
+      const ok = this.store.forget(audit.memory_id, Date.now())
+      if (!ok) return { ok: false as const, error: { message: 'rollback add failed' } }
+      this.store.logAudit(audit.memory_id, 'rollback', 'manual', current, this.store.get(audit.memory_id), Date.now())
+      return { ok: true as const, id: audit.memory_id }
+    }
+
+    let snap: Record<string, unknown>
+    try { snap = JSON.parse(audit.before) } catch { return { ok: false as const, error: { message: 'invalid audit snapshot' } } }
     const ok = this.store.restoreSnapshot(audit.memory_id, snap as never)
     if (!ok) return { ok: false as const, error: { message: 'rollback failed' } }
     this.store.logAudit(audit.memory_id, 'rollback', 'manual', current, this.store.get(audit.memory_id), Date.now())
@@ -122,8 +141,10 @@ export class MemoryRemote {
   previewRecall(input: { query: string; topK?: number } = { query: '' }) {
     const query = String(input.query ?? '')
     const topK = Math.max(1, Math.min(50, Number(input.topK ?? 4)))
+    // BUG #18: widen the recall/candidate window (was 50/20, hiding relevant
+    // memories in larger stores). Service recall caps at the given topK.
     const all = this.service
-      ? this.service.recall(query, undefined, 50)
+      ? this.service.recall(query, undefined, 200)
       : []
     const now = Date.now()
     const tokens = (query.match(/[\p{L}\p{N}_]+/gu) ?? []).filter(Boolean)
@@ -142,7 +163,7 @@ export class MemoryRemote {
     return {
       query, topK,
       results: top,
-      candidates: results.filter((r) => !r.inTopK).slice(0, 20),
+      candidates: results.filter((r) => !r.inTopK).slice(0, 100),
       // What the compositional scoring would inject (topK), for candidate-vs-actual comparison.
       wouldInject: top.map((r) => r.id),
     }
