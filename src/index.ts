@@ -249,5 +249,5 @@ export { firstTurnQuery } from './inject.ts'
 export { wrapUntrusted } from './service.ts'
 export { MemoryRemote } from './rpc.ts'
 export { createMemoryRemoteInfo } from './typert-spec.ts'
-export { registerHttpRoutes, managementFetch, HTTP_ENDPOINTS } from './http.ts'
+export { registerHttpRoutes, HTTP_ENDPOINTS } from './http.ts'
 

@@ -27,7 +27,7 @@ let rpcCtx: any = null
  *   （gateway remoteRequest 强校验恰好一个 args 键）；非空 payload 打到
  *   精确 Fetch 路由在真机会挂起（bugs #5/#7/#32）。
  */
-const GATEWAY_ENDPOINTS = new Set(['getMemory', 'getHitHistory', 'getAudit', 'previewRecall', 'mutateMemory', 'rollback'])
+const GATEWAY_ENDPOINTS = new Set(['listMemories', 'getMemory', 'getHitHistory', 'getStats', 'previewRecall', 'mutateMemory', 'getDiagnostics', 'getAudit', 'getHitTrend', 'getRecentSnippets', 'rollback'])
 function rpc<T = any>(endpoint: string, payload: Record<string, unknown> = {}): Promise<RpcResult<T>> {
   const ctx = rpcCtx
   if (!ctx?.connection?.rpc?.call) return Promise.resolve({ ok: false, error: { message: 'connection unavailable' } })
