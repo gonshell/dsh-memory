@@ -36,7 +36,7 @@ function rpc<T = any>(endpoint: string, payload: Record<string, unknown> = {}): 
   // all endpoints have an `input` parameter (or accept {} input) — wrap uniformly
   // endpoints with no declared parameters require exactly {args:{}}; the rest
   // take {args:{input:{...}}} (descriptor parameters[0].wire = "input")
-  const NO_ARG_ENDPOINTS = new Set(['getStats', 'getDiagnostics', 'getHitTrend', 'getRecentSnippets'])
+  const NO_ARG_ENDPOINTS = new Set(['getStats', 'getDiagnostics', 'getHitTrend', 'getRecentSnippets', 'getVersion'])
   const wire = NO_ARG_ENDPOINTS.has(endpoint) ? { args: {} } : { args: { input: clean } }
   return ctx.connection.rpc.call('/api', `${PANEL_ID}/${endpoint}`, wire)
 }
@@ -50,7 +50,7 @@ interface StoreState {
   stats: any | null; diagnostics: any | null
   preview: any | null; previewQuery: string; previewLoading: boolean; previewError: string | null
   actionError: string | null; confirm: { op: string; id?: number; text?: string; auditId?: number } | null
-  hitHistory: any[]; audit: any[]; editText: string
+  hitHistory: any[]; audit: any[]; editText: string; version: string | null
   trend: any[]; recentSnippets: any[]
   loading: boolean; error: string | null
 }
@@ -60,7 +60,7 @@ const initialState: StoreState = {
   filter: { kind: '', tier: '', state: '', query: '' }, page: 1, pageSize,
   selected: null, detail: null, detailLoading: false, detailError: null,
   stats: null, diagnostics: null, preview: null, previewQuery: '', previewLoading: false, previewError: null,
-  actionError: null, confirm: null, hitHistory: [], audit: [], editText: '',
+  actionError: null, confirm: null, hitHistory: [], audit: [], editText: '', version: null,
   trend: [], recentSnippets: [], loading: false, error: null,
 }
 let state = initialState
@@ -454,6 +454,12 @@ function InsightsView() {
 
 function MemoryPanel() {
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+  // T31: load plugin version once; fail-open to 版本未知.
+  useEffect(() => {
+    rpc<{ version: string }>('getVersion').then((r) => {
+      if (r.ok && r.value) setState({ version: r.value.version })
+    }).catch(() => {})
+  }, [])
   return <div className="dsh-memory__panel">
     <header className="dsh-memory__head">
       <span className="dsh-memory__head-icon"><MemoryIcon /></span>
@@ -469,7 +475,7 @@ function MemoryPanel() {
     <div className="dsh-memory__body" role="status" aria-live="polite">
       {s.view === 'library' ? <LibraryView /> : <InsightsView />}
     </div>
-    <footer className="dsh-memory__foot">dsh-memory · 记忆面板</footer>
+    <footer className="dsh-memory__foot"><span>dsh-memory · 记忆面板</span><span className="dsh-memory__version">{s.version ?? '版本未知'}</span></footer>
   </div>
 }
 

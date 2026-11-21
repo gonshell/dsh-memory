@@ -164,6 +164,11 @@ export function createMemoryRemoteInfo() {
           items: z.array(z.object({ id: z.number(), text: z.string(), source_session: z.string().nullable() })),
         }) },
       },
+      'dsh-memory/getVersion': {
+        service: 'memoryRemote', description: 'Plugin version (read-only).',
+        implementation: 'getVersion', invocation: { kind: 'direct' }, parameters: [],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#Version', create: () => z.object({ version: z.string() }) },
+      },
       'dsh-memory/rollback': {
         service: 'memoryRemote', description: 'Roll back one memory to the state before an audit entry.',
         implementation: 'rollback', invocation: { kind: 'direct' },

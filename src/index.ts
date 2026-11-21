@@ -31,8 +31,16 @@ const SCOPES: ScopeType[] = ['user', 'project', 'cwd', 'repo']
 
 const textBlock = (text: string) => [{ type: 'text' as const, text }]
 
+import { createRequire } from 'node:module'
+
+const require = createRequire(import.meta.url)
+/** T30: single source of truth for the plugin version (no more hardcoded drift). */
+const PLUGIN_VERSION: string = (() => {
+  try { return (require('../package.json') as { version: string }).version } catch { return 'unknown' }
+})()
+
 export function apply(ctx: Context, config: MemoryConfig = {}) {
-  diag('apply/enter', { version: '0.5.1', capture: config.enabled ?? true })
+  diag('apply/enter', { version: PLUGIN_VERSION, capture: config.enabled ?? true })
   const options = resolveConfig(config)
   diag('apply/config', options)
   if (!options.enabled) return { enabled: false }

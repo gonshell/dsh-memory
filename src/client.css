@@ -4,7 +4,8 @@
 .dsh-memory__head-icon { display: inline-flex; color: #5b8def; }
 .dsh-memory__subtitle { margin-left: auto; font-size: 12px; opacity: 0.65; }
 .dsh-memory__body { flex: 1; padding: 16px 14px; line-height: 1.6; font-size: 14px; }
-.dsh-memory__foot { padding: 8px 14px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); font-size: 11px; opacity: 0.55; }
+.dsh-memory__foot { padding: 8px 14px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); font-size: 11px; opacity: 0.55; display: flex; justify-content: space-between; align-items: center; }
+.dsh-memory__version { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-align: right; }
 .dsh-memory__tabs { display: flex; gap: 4px; padding: 8px 14px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
 .dsh-memory__tab { appearance: none; background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 8px 10px; cursor: pointer; color: inherit; font: inherit; font-size: 13px; opacity: 0.7; }
 .dsh-memory__tab[data-active="true"] { opacity: 1; border-bottom-color: #5b8def; font-weight: 600; }
