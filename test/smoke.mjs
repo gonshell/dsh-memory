@@ -175,11 +175,12 @@ assert.ok(metrics.hitRate > 0 && metrics.hitRate <= 1)
 assert.ok(metrics.precision >= 0 && metrics.stalenessRate >= 0)
 assert.ok(typeof remote.getStats().hitRate === 'number', 'getStats exposes injection metrics')
 
-// T18: native RPC routes (ctx.connection.fetch.register)
-assert.equal(registeredRoutes.length, 4, 'four /api/dsh-memory routes registered')
+// T18/story#17: native RPC routes (ctx.connection.fetch.register)
+assert.equal(registeredRoutes.length, 8, 'eight /api/dsh-memory routes registered')
 assert.deepEqual(registeredRoutes.map(r => r.path).sort(), [
-  '/api/dsh-memory/getHitHistory', '/api/dsh-memory/getMemory',
-  '/api/dsh-memory/getStats', '/api/dsh-memory/listMemories',
+  '/api/dsh-memory/getAudit', '/api/dsh-memory/getDiagnostics', '/api/dsh-memory/getHitHistory',
+  '/api/dsh-memory/getMemory', '/api/dsh-memory/getStats', '/api/dsh-memory/listMemories',
+  '/api/dsh-memory/mutateMemory', '/api/dsh-memory/previewRecall',
 ])
 assert.ok(registeredRoutes.every(r => r.methods.includes('POST') && r.requestBody === 'buffered'))
 // Exercise one route handler with a real Request (RPC envelope).
@@ -200,6 +201,32 @@ const badReq = new Request('http://localhost/api/dsh-memory/getStats', {
   method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
 })
 assert.equal((await statsRoute.fetch(badReq)).status, 400)
+
+// story #17: previewRecall is side-effect free; mutateMemory writes with audit; diagnostics.
+const svcRemote = new MemoryRemote(svc.store, svc)
+const prev = svcRemote.previewRecall({ query: 'SQLite', topK: 4 })
+assert.ok(Array.isArray(prev.results) && Array.isArray(prev.candidates))
+assert.ok(prev.results.every(r => r.inTopK === true))
+assert.ok(prev.results.every(r => typeof r.score === 'number' && typeof r.querySim === 'number'))
+const beforeInjections = svc.store.injectionMetrics().injected
+const beforeReinf = svc.store.activeMemories().map(m => m.reinforcement_count)
+svcRemote.previewRecall({ query: 'SQLite' })
+assert.equal(svc.store.injectionMetrics().injected, beforeInjections, 'previewRecall must not log injections')
+assert.deepEqual(svc.store.activeMemories().map(m => m.reinforcement_count), beforeReinf, 'previewRecall must not reinforce')
+const dg = svcRemote.getDiagnostics()
+assert.ok(Array.isArray(dg.neverHit) && Array.isArray(dg.longUnused) && Array.isArray(dg.lowValue))
+const added = svcRemote.mutateMemory({ op: 'add', text: '管理测试：手动新增 SQLite 记忆' })
+assert.equal(added.ok, true)
+assert.equal(svc.store.get(added.id).origin, 'manual')
+const rewritten = svcRemote.mutateMemory({ op: 'rewrite', id: added.id, text: '管理测试：人工修订内容' })
+assert.equal(rewritten.ok, true)
+assert.equal(svc.store.get(added.id).origin, 'human_edited')
+assert.ok(svcRemote.getAudit({ id: added.id }).items.some(a => a.op === 'rewrite'))
+const conflict = svcRemote.mutateMemory({ op: 'forget', id: added.id, expected_updated_at: 1 })
+assert.equal(conflict.ok, false, 'optimistic lock rejects stale version')
+assert.equal(svcRemote.mutateMemory({ op: 'forget', id: added.id }).ok, true)
+assert.equal(svc.store.get(added.id).state, 'tombstone')
+assert.equal(svcRemote.mutateMemory({ op: 'restore', id: added.id }).ok, true)
 
 // file permission 0600
 import { statSync } from 'node:fs'

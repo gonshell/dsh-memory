@@ -195,12 +195,12 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
   }
 
   // T17: read-only visualization RPC (ctx.remote.memory.*), fail-open.
-  try { registerMemoryRemote(ctx, mem.store) } catch { /* fail-open */ }
+  try { registerMemoryRemote(ctx, mem.store, mem) } catch { /* fail-open */ }
 
   // T18: native RPC transport for the browser panel (ctx.connection.fetch),
   // reusing the same MemoryRemote business methods. Fail-open.
   try {
-    const httpRemote = new MemoryRemote(mem.store)
+    const httpRemote = new MemoryRemote(mem.store, mem)
     const disposeHttp = registerHttpRoutes(ctx, httpRemote)
     ctx.effect(() => () => disposeHttp(), 'dsh-memory/http-routes')
   } catch { /* fail-open */ }

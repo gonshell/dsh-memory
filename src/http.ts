@@ -12,7 +12,10 @@ import type { MemoryRemote } from './rpc.ts'
 
 const RPC_CHANNEL = '/api'
 const PREFIX = 'dsh-memory'
-const ENDPOINTS = ['listMemories', 'getMemory', 'getHitHistory', 'getStats'] as const
+const ENDPOINTS = [
+  'listMemories', 'getMemory', 'getHitHistory', 'getStats',
+  'previewRecall', 'mutateMemory', 'getDiagnostics', 'getAudit',
+] as const
 
 type Endpoint = (typeof ENDPOINTS)[number]
 
@@ -76,6 +79,10 @@ export function registerHttpRoutes(ctx: Context, remote: MemoryRemote): () => vo
         case 'getMemory': value = remote.getMemory(input as never); break
         case 'getHitHistory': value = remote.getHitHistory(input as never); break
         case 'getStats': value = remote.getStats(); break
+        case 'previewRecall': value = remote.previewRecall(input as never); break
+        case 'mutateMemory': value = remote.mutateMemory(input as never); break
+        case 'getDiagnostics': value = remote.getDiagnostics(); break
+        case 'getAudit': value = remote.getAudit(input as never); break
       }
       return { ok: true, value }
     } catch (err) {

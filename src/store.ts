@@ -14,6 +14,8 @@ export type MemoryKind = 'episodic' | 'semantic' | 'procedural' | 'preference' |
 export type MemoryTier = 'stm' | 'mtm' | 'ltm'
 export type ScopeType = 'user' | 'project' | 'cwd' | 'repo'
 export type MemoryState = 'active' | 'archived' | 'tombstone'
+/** origin (T26/story #17): auto-extracted vs user-created vs user-edited. */
+export type MemoryOrigin = 'auto' | 'manual' | 'human_edited'
 
 export interface MemoryRow {
   id: number
@@ -34,6 +36,7 @@ export interface MemoryRow {
   valid_to: number | null
   state: MemoryState
   hit_sessions: string
+  origin: MemoryOrigin
   created_at: number
   updated_at: number
 }
@@ -49,6 +52,7 @@ export interface NewMemory {
   stability?: number
   difficulty?: number
   value_score?: number
+  origin?: MemoryOrigin
 }
 
 const SCHEMA = `
@@ -71,6 +75,7 @@ CREATE TABLE IF NOT EXISTS memories (
   valid_to INTEGER,
   state TEXT NOT NULL DEFAULT 'active',
   hit_sessions TEXT NOT NULL DEFAULT '',
+  origin TEXT NOT NULL DEFAULT 'auto',
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -93,6 +98,17 @@ CREATE TABLE IF NOT EXISTS injections (
   retrievability REAL DEFAULT 0,
   used INTEGER DEFAULT 0
 );
+-- T26: write-operation audit + version history (story #17).
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY,
+  memory_id INTEGER NOT NULL,
+  op TEXT NOT NULL,
+  origin TEXT NOT NULL DEFAULT 'manual',
+  before TEXT,
+  after TEXT,
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_memory ON audit_log(memory_id);
 CREATE INDEX IF NOT EXISTS idx_injections_memory ON injections(memory_id);
 CREATE INDEX IF NOT EXISTS idx_memories_state ON memories(state);
 CREATE INDEX IF NOT EXISTS idx_memories_scope ON memories(scope_type, scope_key);
@@ -121,6 +137,9 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
   if (!cols.some((c) => c.name === 'hit_sessions')) {
     db.exec("ALTER TABLE memories ADD COLUMN hit_sessions TEXT NOT NULL DEFAULT ''")
   }
+  if (!cols.some((c) => c.name === 'origin')) {
+    db.exec("ALTER TABLE memories ADD COLUMN origin TEXT NOT NULL DEFAULT 'auto'")
+  }
   return new MemoryStore(db)
 }
 
@@ -133,8 +152,8 @@ export class MemoryStore {
       INSERT INTO memories
         (text, kind, tier, scope_type, scope_key, source_session, source_event_seq,
          stability, difficulty, last_review_at, reinforcement_count, lapse_count,
-         value_score, valid_from, valid_to, state, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, NULL, 'active', ?, ?)
+         value_score, valid_from, valid_to, state, origin, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, NULL, 'active', ?, ?, ?)
     `).run(
       m.text,
       m.kind ?? 'semantic',
@@ -148,6 +167,7 @@ export class MemoryStore {
       now,
       m.value_score ?? 0.5,
       now,  // valid_from
+      m.origin ?? 'auto',  // origin (T26)
       now,  // created_at
       now,  // updated_at
     )
@@ -345,6 +365,50 @@ export class MemoryStore {
       precision: injected ? Math.round(((row.relevant ?? 0) / injected) * 1000) / 1000 : 0,
       stalenessRate: injected ? Math.round(((row.stale ?? 0) / injected) * 1000) / 1000 : 0,
     }
+  }
+
+  // ---- T26: audit, optimistic lock, origin isolation ----
+
+  /** Append one audit record (before/after snapshots are JSON strings). */
+  logAudit(memoryId: number, op: string, origin: MemoryOrigin, before: unknown, after: unknown, now = Date.now()): void {
+    this.db.prepare(
+      'INSERT INTO audit_log (memory_id, op, origin, before, after, at) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(memoryId, op, origin, before == null ? null : JSON.stringify(before), after == null ? null : JSON.stringify(after), now)
+  }
+
+  /** Audit history of one memory (newest first). */
+  auditOf(memoryId: number, limit = 50): { id: number; memory_id: number; op: string; origin: string; before: string | null; after: string | null; at: number }[] {
+    return this.db.prepare('SELECT * FROM audit_log WHERE memory_id = ? ORDER BY at DESC LIMIT ?')
+      .all(memoryId, limit) as never
+  }
+
+  /** Snapshot of all mutable fields, used for optimistic-lock comparison. */
+  versionOf(id: number): number | undefined {
+    const row = this.get(id)
+    return row?.updated_at
+  }
+
+  /** Replace the text of a memory and mark it human-edited (origin isolation). */
+  rewriteText(id: number, text: string, now = Date.now()): boolean {
+    const info = this.db.prepare(
+      "UPDATE memories SET text = ?, origin = 'human_edited', updated_at = ? WHERE id = ? AND state = 'active'"
+    ).run(text, now, id)
+    if (info.changes > 0) this.db.prepare('UPDATE memories_fts SET text = ? WHERE rowid = ?').run(text, id)
+    return info.changes > 0
+  }
+
+  /** Diagnostics: never-hit / long-unused / low-value active memories. */
+  diagnostics(now = Date.now()): { neverHit: number[]; longUnused: number[]; lowValue: number[] } {
+    const active = this.activeMemories()
+    const neverHit: number[] = []
+    const longUnused: number[] = []
+    const lowValue: number[] = []
+    for (const m of active) {
+      if (m.reinforcement_count <= 1) neverHit.push(m.id)
+      if (now - m.last_review_at > 30 * 86_400_000) longUnused.push(m.id)
+      if (m.value_score < 0.3) lowValue.push(m.id)
+    }
+    return { neverHit, longUnused, lowValue }
   }
 
   close(): void {

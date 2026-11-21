@@ -17,7 +17,8 @@ const memorySchema = z.object({
   source_session: z.string().nullable(), source_event_seq: z.number().nullable(),
   stability: z.number(), difficulty: z.number(), value_score: z.number(),
   state: z.string(), reinforcement_count: z.number(), lapse_count: z.number(),
-  created_at: z.number(), valid_from: z.number(), valid_to: z.number().nullable(),
+  created_at: z.number(), updated_at: z.number(), origin: z.string(),
+  valid_from: z.number(), valid_to: z.number().nullable(),
 })
 
 /** Wrap a lazily-built zod schema into a Typert strict codec spec. */
@@ -33,14 +34,16 @@ function summarize(row: MemoryRow) {
     stability: row.stability, value_score: row.value_score, state: row.state,
     reinforcement_count: row.reinforcement_count, lapse_count: row.lapse_count,
     difficulty: row.difficulty, created_at: row.created_at, last_review_at: row.last_review_at,
+    updated_at: row.updated_at, origin: row.origin,
     valid_from: row.valid_from, valid_to: row.valid_to,
   }
 }
 
-/** The four read-only business methods. Plain class, no decorators. */
+/** The read-only query + test/preview + write methods. Plain class, no decorators. */
 export class MemoryRemote {
-  static inject = ['memoryStore']
-  constructor(private readonly store: MemoryStore) {}
+  static inject = ['memoryStore', 'memoryService']
+  /** `service` is optional so pure-query tests can construct with a store only. */
+  constructor(private readonly store: MemoryStore, private readonly service?: import('./service.ts').MemoryService) {}
 
   listMemories(input: { kind?: string; tier?: string; state?: string; query?: string; page?: number; pageSize?: number } = {}) {
     const { items, total, page, pageSize } = this.store.listMemories(input)
@@ -71,6 +74,114 @@ export class MemoryRemote {
 
   getStats() {
     return { ...this.store.stats(), ...this.store.injectionMetrics() }
+  }
+
+  /** T27: diagnostics for the Insights view (never-hit / long-unused / low-value ids). */
+  getDiagnostics() {
+    return this.store.diagnostics()
+  }
+
+  /** Audit history of one memory (T26). */
+  getAudit(input: { id: number }) {
+    return { items: this.store.auditOf(Number(input.id)), memory: this.store.get(Number(input.id)) ? summarize(this.store.get(Number(input.id))!) : null }
+  }
+
+  /**
+   * T25: read-only recall rehearsal. Returns ranked candidates with the
+   * querySim × R × value factor breakdown, topK flag, and highlight tokens.
+   * MUST NOT call logInjection / onRecall — 100% side-effect free.
+   */
+  previewRecall(input: { query: string; topK?: number } = { query: '' }) {
+    const query = String(input.query ?? '')
+    const topK = Math.max(1, Math.min(50, Number(input.topK ?? 4)))
+    const all = this.service
+      ? this.service.recall(query, undefined, 50)
+      : []
+    const now = Date.now()
+    const tokens = (query.match(/[\p{L}\p{N}_]+/gu) ?? []).filter(Boolean)
+    const results = all.map((s, i) => ({
+      id: s.row.id,
+      text: s.row.text,
+      score: Math.round(s.score * 1000) / 1000,
+      querySim: Math.round(s.querySim * 1000) / 1000,
+      retrievability: Math.round(s.r * 1000) / 1000,
+      valueScore: s.row.value_score,
+      tier: s.row.tier,
+      inTopK: i < topK,
+      highlights: tokens.filter((t) => s.row.text.includes(t)),
+    }))
+    const top = results.filter((r) => r.inTopK)
+    return {
+      query, topK,
+      results: top,
+      candidates: results.filter((r) => !r.inTopK).slice(0, 20),
+      // What the compositional scoring would inject (topK), for candidate-vs-actual comparison.
+      wouldInject: top.map((r) => r.id),
+    }
+  }
+
+  /**
+   * T26: single write entry. Applies the op to the store, writes an audit
+   * record, and honours optimistic locking via expected_updated_at.
+   * Origin isolation: rewrite marks human_edited; auto capture never overwrites.
+   */
+  mutateMemory(input: {
+    op: 'add' | 'correct' | 'pin' | 'archive' | 'restore' | 'forget' | 'rewrite'
+    id?: number; text?: string; kind?: string; value_score?: number
+    expected_updated_at?: number; origin?: string
+  }) {
+    const op = String(input.op ?? '')
+    const now = Date.now()
+    const origin: import('./store.ts').MemoryOrigin =
+      input.origin === 'manual' || input.origin === 'human_edited' ? input.origin : 'manual'
+    const fail = (message: string) => ({ ok: false as const, error: { message } })
+
+    // Optimistic lock: reject if the row changed since the client loaded it.
+    if (input.id != null && input.expected_updated_at != null) {
+      const version = this.store.versionOf(Number(input.id))
+      if (version !== Number(input.expected_updated_at)) return fail('conflict: memory changed since load (optimistic lock)')
+    }
+
+    switch (op) {
+      case 'add': {
+        if (!input.text || !String(input.text).trim()) return fail('add requires non-empty text')
+        const id = this.store.add({
+          text: String(input.text), kind: (input.kind as import('./store.ts').MemoryKind) ?? 'semantic',
+          value_score: input.value_score, origin,
+        }, now)
+        this.store.logAudit(id, 'add', origin, null, { id, text: input.text }, now)
+        return { ok: true as const, id, op }
+      }
+      case 'rewrite': {
+        if (input.id == null || !input.text) return fail('rewrite requires id and text')
+        const before = this.store.get(Number(input.id))
+        if (!before) return fail('not found')
+        const ok = this.store.rewriteText(Number(input.id), String(input.text), now)
+        if (!ok) return fail('rewrite failed (not active?)')
+        this.store.logAudit(Number(input.id), 'rewrite', 'human_edited', { text: before.text }, { text: input.text }, now)
+        return { ok: true as const, id: Number(input.id), op }
+      }
+      case 'correct': {
+        if (input.id == null || !input.text) return fail('correct requires id and text')
+        const before = this.store.get(Number(input.id))
+        const id = this.store.correct(Number(input.id), String(input.text), now)
+        if (id == null) return fail('correct failed')
+        this.store.logAudit(Number(input.id), 'correct', origin, before ? { text: before.text } : null, { id, text: input.text }, now)
+        return { ok: true as const, id, op }
+      }
+      case 'pin': case 'archive': case 'restore': case 'forget': {
+        if (input.id == null) return fail(`${op} requires id`)
+        const before = this.store.get(Number(input.id))
+        if (!before) return fail('not found')
+        const method = { pin: 'pin', archive: 'archive', restore: 'restore', forget: 'forget' }[op] as 'pin' | 'archive' | 'restore' | 'forget'
+        const ok = this.store[method](Number(input.id), now)
+        if (!ok) return fail(`${op} failed (invalid state transition?)`)
+        this.store.logAudit(Number(input.id), op, origin, { state: before.state, tier: before.tier }, { state: op === 'pin' ? 'ltm' : op === 'forget' ? 'tombstone' : op === 'archive' ? 'archived' : 'active' }, now)
+        return { ok: true as const, id: Number(input.id), op }
+      }
+      default:
+        return fail(`unknown op: ${op}`)
+    }
   }
 }
 
@@ -142,8 +253,8 @@ export function createMemoryRemoteInfo() {
  * Register the read-only remote namespace. Returns a disposer if the context
  * supports provide; callers may ignore it (Cordis unloads services with fiber).
  */
-export function registerMemoryRemote(ctx: Context, store: MemoryStore): () => void {
-  const remote = new MemoryRemote(store)
+export function registerMemoryRemote(ctx: Context, store: MemoryStore, service?: import('./service.ts').MemoryService): () => void {
+  const remote = new MemoryRemote(store, service)
   const info = createMemoryRemoteInfo()
   Object.defineProperty(remote, 'name', { value: 'memoryRemote', configurable: true })
   ;(remote as unknown as { info: unknown }).info = info
