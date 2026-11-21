@@ -4,6 +4,24 @@
 
 ---
 
+## v0.5.11 (2026-11-21) — 当前版本
+
+### 新增（T30/T31）
+- **T30**：`PLUGIN_VERSION` 常量（createRequire 读 package.json）消除 index.ts 硬编码 0.5.1 漂移；`getVersion` RPC 注册为第 12 个 descriptor
+- **T31**：footer 左品牌/右版本号（等宽右对齐），启动调 getVersion，失败显示「版本未知」fail-open
+- 真机验证：`getVersion` → `{"version":"0.5.11"}`；6 端点回归全 200
+
+---
+
+## v0.5.9~v0.5.10 (2026-11-21) — bug #9 真根因 + #36/#37
+
+- **bug #9 真根因**（测试人员诊断）：`firstTurnQuery` 只认扁平 `{type,text}` 块，真实 pre-step 消息是 UserMessage（文本在 `content[].text`）→ query 恒空 → 注入跳过。修复：从 `content[]` 提取
+- **bug #36（P1 sev1）**：`textSnapshot` 返回 ContentBlock 缺 `content[]` → agent-loop `session.append` 遍历 undefined → "content is not iterable" → **每轮 turn error，捕获/强化链死亡**。修复：`createUserMessage` + declare module 扩展 `MessageSourceMap`（`memory-inject` kind，capture 不误捕）
+- **bug #37**：`restore` SQL 放宽 `state IN ('tombstone','archived')`
+- **bug #35**：抽屉按钮状态感知（ltm→"已固定为长期"提示；archived/tombstone→只显示"恢复"）
+
+---
+
 ## v0.5.8 (2026-11-21) — 当前版本
 
 ### 修复
