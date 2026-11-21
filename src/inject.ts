@@ -9,6 +9,15 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { diag } from './diag.ts'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+
+// BUG #36: register the custom source kind so createUserMessage type-checks
+// and agent-loop dispatches it via session.append (not the runtime-context branch).
+declare module '@deepseek-ai/dsh-llm' {
+    interface MessageSourceMap {
+        'memory-inject': { kind: 'memory-inject' };
+    }
+}
 import { wrapUntrusted } from './service.ts'
 import type { MemoryService } from './service.ts'
 import type { MemoryOptions } from './config.ts'
@@ -32,8 +41,19 @@ interface PreStepDecision {
   messages: unknown[]
 }
 
-function textSnapshot(text: string): { type: 'text'; text: string; source: { kind: string } } {
-  return { type: 'text', text, source: { kind: 'user' } }
+/**
+ * Build a valid UserMessage for the injected memory snapshot.
+ * BUG #36: the previous version returned a bare ContentBlock — missing
+ * content[] and role. agent-loop does `session.append("user/message", message)`
+ * which iterates message.content (undefined) → "content is not iterable" →
+ * turn error → capture/enhance chain dead. createUserMessage produces a proper
+ * UserMessage with id/role/content/source.
+ */
+function textSnapshot(text: string) {
+  return createUserMessage({
+    source: { kind: 'memory-inject' },
+    content: [{ type: 'text', text }],
+  })
 }
 
 /**

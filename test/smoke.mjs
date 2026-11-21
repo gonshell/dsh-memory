@@ -316,5 +316,11 @@ assert.ok(!sanitizeText('token ghp_abcdefghijklmnopqrstuvwxyz0123456789 无效')
 import { statSync } from 'node:fs'
 assert.equal((statSync(DB).mode & 0o777).toString(8), '600')
 
+
+// BUG #37: restore works for archived state too
+const archivedMem = svc.store.add({ text: '归档恢复测试', kind: 'semantic' })
+svc.store.archive(archivedMem)
+assert.equal(svc.store.restore(archivedMem), true, 'restore archived memory')
+assert.equal(svc.store.get(archivedMem).state, 'active')
 svc.store.close()
 console.log('smoke OK: tools, add/search/explain/pin/correct/forget/restore, anti-bias, 0600, capture/sanitize/extract/score')

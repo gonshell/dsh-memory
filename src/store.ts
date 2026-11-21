@@ -196,10 +196,10 @@ export class MemoryStore {
     return info.changes > 0
   }
 
-  /** Restore a tombstoned memory (soft-delete recovery). */
+  /** Restore an archived or tombstoned memory (bug #37: both are recoverable). */
   restore(id: number, now = Date.now()): boolean {
     const info = this.db.prepare(
-      "UPDATE memories SET state = 'active', valid_to = NULL, updated_at = ? WHERE id = ? AND state = 'tombstone'"
+      "UPDATE memories SET state = 'active', valid_to = NULL, updated_at = ? WHERE id = ? AND state IN ('tombstone', 'archived')"
     ).run(now, id)
     return info.changes > 0
   }
@@ -252,7 +252,7 @@ export class MemoryStore {
     // BUG #27: archiving closes the bi-temporal validity (valid_to = now),
     // consistent with task #6 "失效写 valid_to 不删行".
     const info = this.db.prepare(
-      "UPDATE memories SET state = 'archived', valid_to = COALESCE(valid_to, ?), updated_at = ? WHERE id = ? AND state = 'active'"
+      "UPDATE memories SET state = 'archived', valid_to = ?, updated_at = ? WHERE id = ? AND state = 'active'"
     ).run(now, now, id)
     return info.changes > 0
   }
