@@ -11,11 +11,25 @@ import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-
 import type { MemoryStore, MemoryRow } from './store.ts'
 import { diag } from './diag.ts'
 import { summarize, createMemoryRemoteInfo } from './typert-spec.ts'
+import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 
-export class MemoryRemote {
-  static inject = ['memoryStore', 'memoryService']
-  /** `service` is optional so pure-query tests can construct with a store only. */
-  constructor(private readonly store: MemoryStore, private readonly service?: import('./service.ts').MemoryService) {}
+/**
+ * The read-only query + test/preview + write methods.
+ * Extends TypertRemoteService (cordis Service): the Service constructor
+ * registers the instance via reflect.provide itself, so `ctx.get` returns the
+ * SAME object that `binding.service` holds — a plain-object provide gets
+ * proxy-wrapped by cordis and gateway readBinding's
+ * `value.service !== original` check fails on the wrapped receiver.
+ * namespace must be 'dsh-memory' to match the client endpoint prefix.
+ */
+export class MemoryRemote extends TypertRemoteService {
+  readonly store: MemoryStore
+  private readonly service?: import('./service.ts').MemoryService
+  constructor(ctx: Context, store: MemoryStore, service?: import('./service.ts').MemoryService) {
+    super(ctx, 'memoryRemote', { namespace: 'dsh-memory' })
+    this.store = store
+    this.service = service
+  }
 
   listMemories(input: { kind?: string; tier?: string; state?: string; query?: string; page?: number; pageSize?: number } = {}) {
     const { items, total, page, pageSize } = this.store.listMemories(input)
@@ -242,21 +256,13 @@ Object.defineProperty(MemoryRemote.prototype, REMOTE_METHOD_DESCRIPTOR, {
  */
 export function registerMemoryRemote(ctx: Context, store: MemoryStore, service?: import('./service.ts').MemoryService): () => void {
   diag('remote/register-start')
-  const remote = new MemoryRemote(store, service)
+  // TypertRemoteService constructor registers itself via reflect.provide AND
+  // sets typertRemote = bindTypertRemote(this, 'memoryRemote',
+  // {namespace:'dsh-memory'}) — consistent receiver for gateway readBinding.
+  const remote = new MemoryRemote(ctx, store, service)
   const info = createMemoryRemoteInfo()
-  Object.defineProperty(remote, 'name', { value: 'memoryRemote', configurable: true })
   ;(remote as unknown as { info: unknown }).info = info
-
-  // Gateway source-mode discovery binding: the gateway scans provided services
-  // for `typertRemote` + prototype method markers (see the block above).
-  Object.defineProperty(remote, 'typertRemote', {
-    value: { service: remote, serviceKey: 'memoryRemote', namespace: 'memory' },
-    enumerable: false,
-  })
-
-  // 1) Provide the service so Gateway invocation can `ctx.get('memoryRemote')`.
-  const disposeService = ctx.provide('memoryRemote', remote as never)
-  diag('remote/provided', { hasBinding: typeof (remote as unknown as { typertRemote?: unknown }).typertRemote !== 'undefined' })
+  diag('remote/provided', { name: remote.name, namespace: remote.typertRemote.namespace })
 
   // Descriptors are registered in the HOST realm by dsh-typert-loader via the
   // `./typert` artifact (typert-host.ts) — plugin-scope registration is not
@@ -280,5 +286,5 @@ export function registerMemoryRemote(ctx: Context, store: MemoryStore, service?:
     }
   }, 2000)
 
-  return disposeService
+  return () => { /* service & binding dispose with the fiber */ }
 }

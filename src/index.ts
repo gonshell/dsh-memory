@@ -214,7 +214,7 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
   // T18: native RPC transport for the browser panel (ctx.connection.fetch),
   // reusing the same MemoryRemote business methods. Fail-open.
   try {
-    const httpRemote = new MemoryRemote(mem.store, mem)
+    const httpRemote = new MemoryRemote(ctx, mem.store, mem)
     const disposeHttp = registerHttpRoutes(ctx, httpRemote)
     ctx.effect(() => () => disposeHttp(), 'dsh-memory/http-routes')
   } catch { /* fail-open */ }

@@ -19,11 +19,13 @@ const listeners = {}
 const registeredContributions = []
 const registeredRoutes = []
 let interceptedCall = null // (endpoint, payload) -> result, from rpc.intercept
+const reflectProvides = {}
 const ctx = {
   tools: { register: (def) => { defs[def.name] = def } },
+  reflect: { provide: (k, v) => { reflectProvides[k] = v; return () => {} } },
   on: (name, fn) => { (listeners[name] ??= []).push(fn); return () => true },
   effect: (fn) => { fn(); return () => {} },
-  provide: (key, value) => { ctx._provided ??= {}; ctx._provided[key] = value; return () => {} },
+  provide: (key, value) => { reflectProvides[key] = value; return () => {} },
   typert: { remotes: { register: (c) => { registeredContributions.push(c); return () => {} } } },
   connection: {
     fetch: { register: (route) => { registeredRoutes.push(route); return () => {} } },
@@ -149,10 +151,10 @@ assert.ok(wrapped.includes('\\u003cscript'))
 const info = { descriptors: TYPERT.invocations }
 assert.equal(TYPERT.package, 'dsh-memory')
 assert.equal(TYPERT.face, 'host')
-assert.ok(ctx._provided.memoryRemote, 'memoryRemote service provided for invocation')
+assert.ok(reflectProvides.memoryRemote, 'memoryRemote service provided via reflect.provide')
 assert.equal(info.descriptors.length, 11)
 // endpoint coverage asserted via allDescriptors above
-const remote = new MemoryRemote(svc.store)
+const remote = new MemoryRemote(svc.ctx ?? { reflect: { provide: () => () => {} } }, svc.store)
 const listed = remote.listMemories({ page: 1, pageSize: 10 })
 assert.ok(listed.total >= 1 && listed.items.length >= 1)
 assert.ok(listed.items[0].id && typeof listed.items[0].text === 'string')
@@ -189,11 +191,11 @@ assert.deepEqual(registeredRoutes.map(r => r.path).sort(), [
   '/api/dsh-memory/listMemories',
 ])
 // Gateway source-mode discovery: binding + prototype markers (bug #32 fix).
-const remoteInst = ctx._provided.memoryRemote
+const remoteInst = reflectProvides.memoryRemote
 const binding = remoteInst?.typertRemote
 assert.ok(binding, 'typertRemote binding present on provided service')
 assert.equal(binding.serviceKey, 'memoryRemote')
-assert.equal(binding.namespace, 'memory')
+assert.equal(binding.namespace, 'dsh-memory')
 assert.ok(binding.service === remoteInst, 'binding.service === provided instance (readBinding check)')
 const marker = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(remoteInst), '@deepseek-ai/dsh-typert-protocol/remote-methods')?.value
 assert.equal(marker?.version, 1)
@@ -235,7 +237,7 @@ const gwParsed = gwDescriptor.parameters[0].codec.create().parse({ id: intercept
 assert.deepEqual(gwParsed, { id: interceptMemId }, 'input codec decodes the {args:{input:{id}}} payload')
 
 // story #17: previewRecall is side-effect free; mutateMemory writes with audit; diagnostics.
-const svcRemote = new MemoryRemote(svc.store, svc)
+const svcRemote = new MemoryRemote({ reflect: { provide: () => () => {} } }, svc.store, svc)
 const prev = svcRemote.previewRecall({ query: 'SQLite', topK: 4 })
 assert.ok(Array.isArray(prev.results) && Array.isArray(prev.candidates))
 assert.ok(prev.results.every(r => r.inTopK === true))
