@@ -21,15 +21,20 @@ type Mode = 'browse' | 'test'
 
 let rpcCtx: any = null
 /**
- * RPC helper (bug #7 lesson): empty payload shape for listMemories/getStats;
- * non-empty payloads for parameterised endpoints. No AbortController wrapping.
+ * RPC helper（真机铁律 DSH-07）：
+ * - 空参端点走精确 Fetch 路由，payload 恒 `{}`（真机验证可靠）；
+ * - 带参端点由 Typert Gateway 分发，payload 必须恰为 `{ args: {...} }`
+ *   （gateway remoteRequest 强校验恰好一个 args 键）；非空 payload 打到
+ *   精确 Fetch 路由在真机会挂起（bugs #5/#7/#32）。
  */
+const GATEWAY_ENDPOINTS = new Set(['getMemory', 'getHitHistory', 'getAudit', 'previewRecall', 'mutateMemory', 'rollback'])
 function rpc<T = any>(endpoint: string, payload: Record<string, unknown> = {}): Promise<RpcResult<T>> {
   const ctx = rpcCtx
   if (!ctx?.connection?.rpc?.call) return Promise.resolve({ ok: false, error: { message: 'connection unavailable' } })
   const clean: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(payload)) if (v !== undefined && v !== null && v !== '') clean[k] = v
-  return ctx.connection.rpc.call('/api', `${PANEL_ID}/${endpoint}`, clean)
+  const wire = GATEWAY_ENDPOINTS.has(endpoint) ? { args: clean } : {}
+  return ctx.connection.rpc.call('/api', `${PANEL_ID}/${endpoint}`, wire)
 }
 
 // ---- Store ----

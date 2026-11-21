@@ -1,18 +1,18 @@
 /**
  * Native RPC transport for the visualization API.
  *
- * Two transports, chosen by真机 evidence (bugs #5/#7 and the 2026-11-21 proxy
- * observations):
+ * Transports, chosen by真机 evidence (bugs #5/#7/#9/#32/#33):
  * - EMPTY-payload endpoints (listMemories/getStats/...) use exact Fetch routes
  *   (`ctx.connection.fetch.register`) — verified working on the proxy since
- *   v0.2.2. Keep them there.
- * - PARAMETERISED endpoints (getMemory/previewRecall/mutateMemory/...) hang on
- *   the proxy when invoked through exact Fetch routes with a non-empty JSON
- *   payload (observed for getMemory/listMemories-with-params across v0.3.1~
- *   v0.4.3). They now go through `ctx.connection.rpc.intercept('/api', ...)`,
- *   the official shared-channel interceptor (same mechanism as the native
- *   workspace router): Connection decodes the envelope and hands the handler a
- *   parsed payload, and the handler returns the { ok, value } result directly.
+ *   v0.2.2.
+ * - PARAMETERISED endpoints go through the **Typert Gateway** (`dsh-api-gateway`
+ *   intercepts /api and dispatches every endpoint claimed by a registered
+ *   Typert descriptor). Their Fetch routes were REMOVED in v0.4.5: exact-route
+ *   + non-empty payload hangs on the proxy (bugs #5/#7/#32), and the gateway
+ *   requires the client payload to be exactly `{ args: {...named} }`.
+ * - NEVER register a `/api` rpc.interceptor from a plugin: the gateway already
+ *   owns it and `registerInterceptor` throws inside an effect body, which
+ *   fails the plugin fiber and takes the whole web down (v0.4.4 incident).
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { MemoryRemote } from './rpc.ts'
@@ -21,12 +21,12 @@ const PREFIX = 'dsh-memory'
 
 /** Endpoints served through exact Fetch routes (empty-payload, proxy-verified). */
 export const FETCH_ENDPOINTS = ['listMemories', 'getStats', 'getDiagnostics', 'getHitTrend', 'getRecentSnippets'] as const
-/** Endpoints served through the shared-channel RPC interceptor (parameterised). */
-export const INTERCEPT_ENDPOINTS = ['getMemory', 'getHitHistory', 'getAudit', 'previewRecall', 'mutateMemory', 'rollback'] as const
+/** Endpoints dispatched by the Typert Gateway (payload = {args:{...}}). */
+export const GATEWAY_ENDPOINTS = ['getMemory', 'getHitHistory', 'getAudit', 'previewRecall', 'mutateMemory', 'rollback'] as const
 
-type Endpoint = typeof FETCH_ENDPOINTS[number] | typeof INTERCEPT_ENDPOINTS[number]
+type Endpoint = typeof FETCH_ENDPOINTS[number] | typeof GATEWAY_ENDPOINTS[number]
 
-/** Minimal structural types of ctx.connection (rc.1). */
+/** Minimal structural type of ctx.connection.fetch (rc.1 HostConnectionFetch). */
 interface FetchRoute {
   path: string
   methods: readonly string[]
@@ -35,7 +35,6 @@ interface FetchRoute {
 }
 interface ConnectionLike {
   fetch?: { register(route: FetchRoute): () => Promise<void> | void }
-  rpc?: { intercept?(channel: '/api', matches: (endpoint: string) => boolean, handler: (endpoint: string, payload: unknown, signal: AbortSignal) => Promise<{ ok: boolean; value?: unknown; error?: { message: string } }>): () => Promise<void> | void }
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -95,16 +94,12 @@ function makeDispatch(remote: MemoryRemote) {
   }
 }
 
-/**
- * Register both transports. Returns a disposer that unregisters everything.
- * `ctx.connection` may be absent in some compositions -> fail-open (no routes).
- */
+/** Register the Fetch routes for empty-payload endpoints only. */
 export function registerHttpRoutes(ctx: Context, remote: MemoryRemote): () => void {
   const connection: ConnectionLike | undefined = (ctx as unknown as { connection?: ConnectionLike }).connection
   const disposers: (() => Promise<void> | void)[] = []
   const dispatch = makeDispatch(remote)
 
-  // 1) Exact Fetch routes for empty-payload endpoints (proxy-verified path).
   const fetchReg = connection?.fetch?.register
   const fetchSelf = connection?.fetch
   if (typeof fetchReg === 'function' && fetchSelf) {
@@ -117,22 +112,13 @@ export function registerHttpRoutes(ctx: Context, remote: MemoryRemote): () => vo
       }))
     }
   }
-
-  // 2) Shared-channel interceptor for parameterised endpoints (Connection
-  //    decodes the envelope itself; non-empty payloads never hit the Fetch
-  //    exact-route path that hangs on the proxy).
-  const intercept = connection?.rpc?.intercept
-  const rpcSelf = connection?.rpc
-  if (typeof intercept === 'function' && rpcSelf) {
-    const matches = (endpoint: string) =>
-      INTERCEPT_ENDPOINTS.some((ep) => endpoint === `${PREFIX}/${ep}`)
-    disposers.push(intercept.call(rpcSelf, '/api', matches, async (endpoint: string, payload: unknown, _signal: AbortSignal) => {
-      const ep = endpoint.slice(PREFIX.length + 1) as Endpoint
-      return await dispatch(ep, payload) as { ok: boolean; value?: unknown; error?: { message: string } }
-    }))
-  }
+  // Parameterised endpoints are dispatched by the Typert Gateway via the
+  // descriptors registered in rpc.ts — deliberately NO Fetch route here
+  // (non-empty payload on an exact route hangs on the proxy) and NO
+  // rpc.intercept (the gateway owns /api; a second interceptor fails the
+  // plugin fiber and kills the whole web — v0.4.4 incident).
 
   return () => { for (const d of disposers) { try { void d() } catch { /* fail-open */ } } }
 }
 
-export const HTTP_ENDPOINTS = [...FETCH_ENDPOINTS, ...INTERCEPT_ENDPOINTS]
+export const HTTP_ENDPOINTS = [...FETCH_ENDPOINTS, ...GATEWAY_ENDPOINTS]

@@ -295,6 +295,84 @@ export function createMemoryRemoteInfo() {
           injected: z.number(), used: z.number(), hitRate: z.number(), precision: z.number(), stalenessRate: z.number(),
         }) },
       },
+      // ---- story #17 / T25-T28 endpoints (gateway-dispatched, {args} payload) ----
+      'memory/previewRecall': {
+        service: 'memoryRemote', description: 'Read-only recall rehearsal with factor breakdown; never mutates state.',
+        implementation: 'previewRecall', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ query: z.string(), topK: z.number().optional() }), 'dsh-memory/types#PreviewInput'),
+          strictCodec: codec(() => z.object({ query: z.string(), topK: z.number().optional() }).strict(), 'dsh-memory/types#PreviewInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#PreviewResult', create: () => z.object({
+          query: z.string(), topK: z.number(),
+          results: z.array(z.object({
+            id: z.number(), text: z.string(), score: z.number(), querySim: z.number(),
+            retrievability: z.number(), valueScore: z.number(), tier: z.string(),
+            inTopK: z.boolean(), highlights: z.array(z.string()),
+          })), candidates: z.array(z.record(z.string(), z.any())), wouldInject: z.array(z.number()),
+        }) },
+      },
+      'memory/mutateMemory': {
+        service: 'memoryRemote', description: 'Single write entry (add/correct/pin/archive/restore/forget/rewrite) with audit + optimistic lock.',
+        implementation: 'mutateMemory', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({
+            op: z.string(), id: z.number().optional(), text: z.string().optional(), kind: z.string().optional(),
+            value_score: z.number().optional(), expected_updated_at: z.number().optional(), origin: z.string().optional(),
+          }), 'dsh-memory/types#MutateInput'),
+          strictCodec: codec(() => z.object({
+            op: z.string(), id: z.number().optional(), text: z.string().optional(), kind: z.string().optional(),
+            value_score: z.number().optional(), expected_updated_at: z.number().optional(), origin: z.string().optional(),
+          }).strict(), 'dsh-memory/types#MutateInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#MutateResult', create: () => z.union([
+          z.object({ ok: z.literal(true), id: z.number(), op: z.string() }),
+          z.object({ ok: z.literal(false), error: z.object({ message: z.string() }) }),
+        ]) },
+      },
+      'memory/getDiagnostics': {
+        service: 'memoryRemote', description: 'Diagnostics: never-hit / long-unused / low-value memory ids.',
+        implementation: 'getDiagnostics', invocation: { kind: 'direct' }, parameters: [],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#Diagnostics', create: () => z.object({
+          neverHit: z.array(z.number()), longUnused: z.array(z.number()), lowValue: z.array(z.number()),
+        }) },
+      },
+      'memory/getAudit': {
+        service: 'memoryRemote', description: 'Audit history of one memory.',
+        implementation: 'getAudit', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(idInput, 'dsh-memory/types#MemoryIdInput'),
+          strictCodec: codec(() => idInput().strict(), 'dsh-memory/types#MemoryIdInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#AuditResult', create: () => z.object({
+          items: z.array(z.object({
+            id: z.number(), memory_id: z.number(), op: z.string(), origin: z.string(),
+            before: z.string().nullable(), after: z.string().nullable(), at: z.number(),
+          })), memory: memorySchema.nullable(),
+        }) },
+      },
+      'memory/getHitTrend': {
+        service: 'memoryRemote', description: 'Daily hit trend (last 14 days) from the reviews log.',
+        implementation: 'getHitTrend', invocation: { kind: 'direct' }, parameters: [],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#HitTrend', create: () => z.object({
+          items: z.array(z.object({ day: z.string(), used: z.number(), total: z.number() })),
+        }) },
+      },
+      'memory/getRecentSnippets': {
+        service: 'memoryRemote', description: 'Recent active memory snippets (test-mode helper).',
+        implementation: 'getRecentSnippets', invocation: { kind: 'direct' }, parameters: [],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#RecentSnippets', create: () => z.object({
+          items: z.array(z.object({ id: z.number(), text: z.string(), source_session: z.string().nullable() })),
+        }) },
+      },
+      'memory/rollback': {
+        service: 'memoryRemote', description: 'Roll back one memory to the state before an audit entry.',
+        implementation: 'rollback', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ auditId: z.number(), expected_updated_at: z.number().optional() }), 'dsh-memory/types#RollbackInput'),
+          strictCodec: codec(() => z.object({ auditId: z.number(), expected_updated_at: z.number().optional() }).strict(), 'dsh-memory/types#RollbackInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#RollbackResult', create: () => z.union([
+          z.object({ ok: z.literal(true), id: z.number() }),
+          z.object({ ok: z.literal(false), error: z.object({ message: z.string() }) }),
+        ]) },
+      },
     },
   }, z)
 }
