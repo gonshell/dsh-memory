@@ -267,10 +267,19 @@ function DetailDrawer() {
         </li>)}</ul>}
       <h4>操作</h4>
       <div className="dsh-memory__drawer-actions">
-        <button type="button" onClick={() => setState({ confirm: { op: 'pin', id: s.selected ?? undefined } })}>固定为长期</button>
-        <button type="button" onClick={() => setState({ confirm: { op: 'archive', id: s.selected ?? undefined } })}>归档</button>
-        <button type="button" onClick={() => setState({ confirm: { op: 'restore', id: s.selected ?? undefined } })}>恢复</button>
-        <button type="button" onClick={() => setState({ confirm: { op: 'forget', id: s.selected ?? undefined } })}>软删除</button>
+        {/* BUG #35: buttons reflect current tier/state instead of showing unconditionally */}
+        {item && item.tier !== 'ltm' ? (
+          <button type="button" onClick={() => setState({ confirm: { op: 'pin', id: s.selected ?? undefined } })}>固定为长期</button>
+        ) : <span className="dsh-memory__hint">已固定为长期</span>}
+        {item && item.state === 'active' ? (
+          <button type="button" onClick={() => setState({ confirm: { op: 'archive', id: s.selected ?? undefined } })}>归档</button>
+        ) : null}
+        {item && (item.state === 'archived' || item.state === 'tombstone') ? (
+          <button type="button" onClick={() => setState({ confirm: { op: 'restore', id: s.selected ?? undefined } })}>恢复</button>
+        ) : null}
+        {item && item.state === 'active' ? (
+          <button type="button" onClick={() => setState({ confirm: { op: 'forget', id: s.selected ?? undefined } })}>软删除</button>
+        ) : null}
       </div>
     </> : <p>未找到该记忆。</p>}
   </aside>

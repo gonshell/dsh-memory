@@ -36,11 +36,18 @@ function textSnapshot(text: string): { type: 'text'; text: string; source: { kin
   return { type: 'text', text, source: { kind: 'user' } }
 }
 
-/** Build the user prompt used to recall memories for the first turn. */
-export function firstTurnQuery(messages: readonly { type?: string; text?: string; source?: { kind?: string } }[]): string {
+/**
+ * Build the user prompt used to recall memories for the first turn.
+ * BUG #9: real pre-step messages are UserMessage objects —
+ * `{ role:'user', source:{kind:'user'}, content:[{type:'text', text}] }` —
+ * NOT flat `{type:'text', text}` blocks. Text lives inside `content[]`.
+ */
+export function firstTurnQuery(messages: readonly {
+  source?: { kind?: string }; content?: readonly { type?: string; text?: string }[]
+}[]): string {
   return messages
-    .filter((m) => m.source?.kind === 'user' && m.type === 'text' && typeof m.text === 'string')
-    .map((m) => m.text as string)
+    .filter((m) => m.source?.kind === 'user' && Array.isArray(m.content))
+    .flatMap((m) => (m.content ?? []).filter((b) => b.type === 'text' && typeof b.text === 'string').map((b) => b.text as string))
     .join('\n')
     .slice(0, 500)
 }

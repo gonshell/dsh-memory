@@ -137,9 +137,10 @@ assert.equal(svc.store.get(pm.id).tier, 'ltm', '3 reinforcements across 2 sessio
 
 // T11: first-turn injection
 assert.ok(listeners['agent/pre-step']?.length >= 1, 'agent/pre-step listener registered')
+// BUG #9: test with the REAL pre-step message shape (UserMessage with content[]).
 assert.equal(firstTurnQuery([
-  { type: 'text', text: '用户问题', source: { kind: 'user' } },
-  { type: 'text', text: '注入上下文', source: { kind: 'inject' } },
+  { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '用户问题' }] },
+  { role: 'user', source: { kind: 'inject' }, content: [{ type: 'text', text: '注入上下文' }] },
 ]), '用户问题')
 const wrapped = wrapUntrusted([{ row: { kind: 'semantic', tier: 'mtm', text: '<script>hi</script>' } }], 4000)
 assert.match(wrapped, /untrusted memory snippets/)
