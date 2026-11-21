@@ -17,13 +17,17 @@ const defs = {}
 const listeners = {}
 const registeredContributions = []
 const registeredRoutes = []
+let interceptedCall = null // (endpoint, payload) -> result, from rpc.intercept
 const ctx = {
   tools: { register: (def) => { defs[def.name] = def } },
   on: (name, fn) => { (listeners[name] ??= []).push(fn); return () => true },
   effect: (fn) => { fn(); return () => {} },
   provide: (key, value) => { ctx._provided ??= {}; ctx._provided[key] = value; return () => {} },
   typert: { remotes: { register: (c) => { registeredContributions.push(c); return () => {} } } },
-  connection: { fetch: { register: (route) => { registeredRoutes.push(route); return () => {} } } },
+  connection: {
+    fetch: { register: (route) => { registeredRoutes.push(route); return () => {} } },
+    rpc: { intercept: (channel, matches, handler) => { ctx._intercept = { channel, matches, handler }; return () => {} } },
+  },
 }
 const result = apply(ctx, { decaySweepIntervalMs: 3_600_000 })
 assert.equal(result.enabled, true)
@@ -176,14 +180,21 @@ assert.ok(metrics.hitRate > 0 && metrics.hitRate <= 1)
 assert.ok(metrics.precision >= 0 && metrics.stalenessRate >= 0)
 assert.ok(typeof remote.getStats().hitRate === 'number', 'getStats exposes injection metrics')
 
-// T18/story#17: native RPC routes (ctx.connection.fetch.register)
-assert.equal(registeredRoutes.length, 11, 'eleven /api/dsh-memory routes registered')
+// T18/story#17 transports: 5 empty-payload endpoints on exact Fetch routes
+// (proxy-verified) + 6 parameterised endpoints on the shared-channel
+// interceptor (BUG: non-empty payloads hang on exact Fetch routes).
+assert.equal(registeredRoutes.length, 5, 'five /api/dsh-memory Fetch routes (empty-payload endpoints)')
 assert.deepEqual(registeredRoutes.map(r => r.path).sort(), [
-  '/api/dsh-memory/getAudit', '/api/dsh-memory/getDiagnostics', '/api/dsh-memory/getHitHistory',
-  '/api/dsh-memory/getHitTrend', '/api/dsh-memory/getMemory', '/api/dsh-memory/getRecentSnippets',
-  '/api/dsh-memory/getStats', '/api/dsh-memory/listMemories', '/api/dsh-memory/mutateMemory',
-  '/api/dsh-memory/previewRecall', '/api/dsh-memory/rollback',
+  '/api/dsh-memory/getDiagnostics', '/api/dsh-memory/getHitTrend',
+  '/api/dsh-memory/getRecentSnippets', '/api/dsh-memory/getStats',
+  '/api/dsh-memory/listMemories',
 ])
+assert.ok(ctx._intercept, 'rpc.intercept registered for parameterised endpoints')
+assert.equal(ctx._intercept.channel, '/api')
+for (const ep of ['getMemory', 'getHitHistory', 'getAudit', 'previewRecall', 'mutateMemory', 'rollback']) {
+  assert.equal(ctx._intercept.matches(`dsh-memory/${ep}`), true, `interceptor owns dsh-memory/${ep}`)
+}
+assert.equal(ctx._intercept.matches('dsh-memory/listMemories'), false, 'interceptor does NOT own Fetch-route endpoints')
 assert.ok(registeredRoutes.every(r => r.methods.includes('POST') && r.requestBody === 'buffered'))
 // Exercise one route handler with a real Request (RPC envelope).
 const statsRoute = registeredRoutes.find(r => r.path.endsWith('/getStats'))
@@ -203,6 +214,11 @@ const badReq = new Request('http://localhost/api/dsh-memory/getStats', {
   method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
 })
 assert.equal((await statsRoute.fetch(badReq)).status, 400)
+// Exercise the interceptor handler with a real parameterised call (getMemory).
+const interceptMemId = svc.store.add({ text: '拦截器测试记忆 SQLite', kind: 'semantic' })
+const getMemResult = await ctx._intercept.handler('dsh-memory/getMemory', { id: interceptMemId }, new AbortController().signal)
+assert.equal(getMemResult.ok, true)
+assert.equal(getMemResult.value.found, true)
 
 // story #17: previewRecall is side-effect free; mutateMemory writes with audit; diagnostics.
 const svcRemote = new MemoryRemote(svc.store, svc)

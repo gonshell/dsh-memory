@@ -1,26 +1,32 @@
 /**
- * Native RPC transport for the read-only visualization API (T18).
- * Based on the rc.1 pattern used by dsh-ssh-workspaces (DSH-05 research):
- *   Node:      ctx.connection.fetch.register({ path, methods:["POST"], fetch })
- *   Browser:   ctx.connection.rpc.call("/api", "dsh-memory/<endpoint>", payload, signal)
- * No Typert generator / zod needed on this path (T17 Typert spec stays as backup).
+ * Native RPC transport for the visualization API.
  *
- * Only owner peers reach an exact route; the shared handler enforces trust.
+ * Two transports, chosen by真机 evidence (bugs #5/#7 and the 2026-11-21 proxy
+ * observations):
+ * - EMPTY-payload endpoints (listMemories/getStats/...) use exact Fetch routes
+ *   (`ctx.connection.fetch.register`) — verified working on the proxy since
+ *   v0.2.2. Keep them there.
+ * - PARAMETERISED endpoints (getMemory/previewRecall/mutateMemory/...) hang on
+ *   the proxy when invoked through exact Fetch routes with a non-empty JSON
+ *   payload (observed for getMemory/listMemories-with-params across v0.3.1~
+ *   v0.4.3). They now go through `ctx.connection.rpc.intercept('/api', ...)`,
+ *   the official shared-channel interceptor (same mechanism as the native
+ *   workspace router): Connection decodes the envelope and hands the handler a
+ *   parsed payload, and the handler returns the { ok, value } result directly.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { MemoryRemote } from './rpc.ts'
 
-const RPC_CHANNEL = '/api'
 const PREFIX = 'dsh-memory'
-const ENDPOINTS = [
-  'listMemories', 'getMemory', 'getHitHistory', 'getStats',
-  'previewRecall', 'mutateMemory', 'getDiagnostics', 'getAudit',
-  'getHitTrend', 'getRecentSnippets', 'rollback',
-] as const
 
-type Endpoint = (typeof ENDPOINTS)[number]
+/** Endpoints served through exact Fetch routes (empty-payload, proxy-verified). */
+export const FETCH_ENDPOINTS = ['listMemories', 'getStats', 'getDiagnostics', 'getHitTrend', 'getRecentSnippets'] as const
+/** Endpoints served through the shared-channel RPC interceptor (parameterised). */
+export const INTERCEPT_ENDPOINTS = ['getMemory', 'getHitHistory', 'getAudit', 'previewRecall', 'mutateMemory', 'rollback'] as const
 
-/** Minimal structural type of ctx.connection.fetch (rc.1 HostConnectionFetch). */
+type Endpoint = typeof FETCH_ENDPOINTS[number] | typeof INTERCEPT_ENDPOINTS[number]
+
+/** Minimal structural types of ctx.connection (rc.1). */
 interface FetchRoute {
   path: string
   methods: readonly string[]
@@ -29,6 +35,7 @@ interface FetchRoute {
 }
 interface ConnectionLike {
   fetch?: { register(route: FetchRoute): () => Promise<void> | void }
+  rpc?: { intercept?(channel: '/api', matches: (endpoint: string) => boolean, handler: (endpoint: string, payload: unknown, signal: AbortSignal) => Promise<{ ok: boolean; value?: unknown; error?: { message: string } }>): () => Promise<void> | void }
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -62,16 +69,9 @@ export function managementFetch(endpoint: Endpoint, dispatch: (ep: Endpoint, pay
   }
 }
 
-/**
- * Register the four read-only routes. Returns a disposer that unregisters them.
- * `ctx.connection` may be absent in some compositions -> fail-open (no routes).
- */
-export function registerHttpRoutes(ctx: Context, remote: MemoryRemote): () => void {
-  const connection = (ctx as unknown as { connection?: ConnectionLike }).connection
-  const register = connection?.fetch?.register
-  if (typeof register !== 'function') return () => {}
-
-  const dispatch = async (endpoint: Endpoint, payload: unknown): Promise<unknown> => {
+/** Shared dispatch: endpoint -> MemoryRemote business method. */
+function makeDispatch(remote: MemoryRemote) {
+  return async (endpoint: Endpoint, payload: unknown): Promise<unknown> => {
     const input = isObject(payload) ? payload : {}
     try {
       let value: unknown
@@ -93,17 +93,46 @@ export function registerHttpRoutes(ctx: Context, remote: MemoryRemote): () => vo
       return { ok: false, error: { message: err instanceof Error ? err.message : 'memory error' } }
     }
   }
+}
 
+/**
+ * Register both transports. Returns a disposer that unregisters everything.
+ * `ctx.connection` may be absent in some compositions -> fail-open (no routes).
+ */
+export function registerHttpRoutes(ctx: Context, remote: MemoryRemote): () => void {
+  const connection: ConnectionLike | undefined = (ctx as unknown as { connection?: ConnectionLike }).connection
   const disposers: (() => Promise<void> | void)[] = []
-  for (const endpoint of ENDPOINTS) {
-    disposers.push(register.call(connection!.fetch, {
-      path: `${RPC_CHANNEL}/${PREFIX}/${endpoint}`,
-      methods: ['POST'],
-      requestBody: 'buffered',
-      fetch: managementFetch(endpoint, dispatch),
+  const dispatch = makeDispatch(remote)
+
+  // 1) Exact Fetch routes for empty-payload endpoints (proxy-verified path).
+  const fetchReg = connection?.fetch?.register
+  const fetchSelf = connection?.fetch
+  if (typeof fetchReg === 'function' && fetchSelf) {
+    for (const endpoint of FETCH_ENDPOINTS) {
+      disposers.push(fetchReg.call(fetchSelf, {
+        path: `/api/${PREFIX}/${endpoint}`,
+        methods: ['POST'],
+        requestBody: 'buffered',
+        fetch: managementFetch(endpoint, dispatch),
+      }))
+    }
+  }
+
+  // 2) Shared-channel interceptor for parameterised endpoints (Connection
+  //    decodes the envelope itself; non-empty payloads never hit the Fetch
+  //    exact-route path that hangs on the proxy).
+  const intercept = connection?.rpc?.intercept
+  const rpcSelf = connection?.rpc
+  if (typeof intercept === 'function' && rpcSelf) {
+    const matches = (endpoint: string) =>
+      INTERCEPT_ENDPOINTS.some((ep) => endpoint === `${PREFIX}/${ep}`)
+    disposers.push(intercept.call(rpcSelf, '/api', matches, async (endpoint: string, payload: unknown, _signal: AbortSignal) => {
+      const ep = endpoint.slice(PREFIX.length + 1) as Endpoint
+      return await dispatch(ep, payload) as { ok: boolean; value?: unknown; error?: { message: string } }
     }))
   }
+
   return () => { for (const d of disposers) { try { void d() } catch { /* fail-open */ } } }
 }
 
-export const HTTP_ENDPOINTS = [...ENDPOINTS]
+export const HTTP_ENDPOINTS = [...FETCH_ENDPOINTS, ...INTERCEPT_ENDPOINTS]
