@@ -52,7 +52,13 @@
 
 **规则**：WORKPLAN.md 这类"一次性规划"允许展示当时的禅道快照供人阅读，但**不作为持续同步对象**；状态变化以禅道为准，规划文档可标注"快照时间"或删除。
 
-### 当前状态基线（2026-11-19 23:03）
+### 当前状态基线（2026-11-21 09:15）
+- **story #17 面板融合改造完成**：T24~T27 全部 done；当前版本 **v0.4.0**。
+- 新增能力：LibraryView（表格/筛选/分页/行点击）+ DetailDrawer（来源/bi-temporal/审计/编辑/固定/归档/恢复/软删除）+ 命中测试模式（`previewRecall` 只读预演，三因子分解/命中词高亮/✓注入徽章/候选对照，不改状态）+ `mutateMemory` 统一写入口（审计表 audit_log、origin 隔离 auto/manual/human_edited、expected_updated_at 乐观锁）+ InsightsView（指标卡/诊断清单直达）+ 4 个新 RPC 端点（previewRecall/mutateMemory/getDiagnostics/getAudit）。
+- 前端两个一级视图（记忆库 / 全局洞察）替代旧三 Tab；detail 抽屉内写操作走 ConfirmDialog 二次确认。
+- 本地验证：双 tsc、双 build、smoke、新 RPC 端点 HTTP envelope 往返测试全过；**待 proxy 真机验证 UI**（v0.4.0 sha `d2ef3e38...`）。
+
+### 历史状态基线（2026-11-19 23:03）
 - **全部 20 个禅道任务 done、7 个 bug 全部 closed/fixed**；story #6~#16 全部实现/提单，v0.3.2 已 proxy 真机验证（条目列表正常显示）。
 - 当前版本 **v0.3.2**：在 v0.3.0（全功能）基础上修复了 3 轮真机反馈——bug #5 来源追溯卡住（RPC 超时/独立 loading）、bug #6 曲线 t 起点、bug #7 条目列表 timeout；并交付 story #15（字段 tooltip+R 百分比）、#16（零值可解释空态）。
 - **关键真机经验（bug #7）**：原生 RPC `ctx.connection.rpc.call("/api", endpoint, payload)` 在 rc.1 上，**空 payload `{}` 可靠、非空 payload（含 undefined 字段）会挂起**；因此 listMemories 改为空 payload 调用，筛选/分页放前端。不要给 RPC 套 AbortController/.then 包装（可能干扰 DSH thenable）。getStats 空 payload 是首个真机打通的端点，可作为新端点的模板。
