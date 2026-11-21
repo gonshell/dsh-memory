@@ -33,7 +33,7 @@ function rpc<T = any>(endpoint: string, payload: Record<string, unknown> = {}): 
   if (!ctx?.connection?.rpc?.call) return Promise.resolve({ ok: false, error: { message: 'connection unavailable' } })
   const clean: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(payload)) if (v !== undefined && v !== null && v !== '') clean[k] = v
-  const wire = GATEWAY_ENDPOINTS.has(endpoint) ? { args: clean } : {}
+  const wire = GATEWAY_ENDPOINTS.has(endpoint) ? { args: { input: clean } } : {}
   return ctx.connection.rpc.call('/api', `${PANEL_ID}/${endpoint}`, wire)
 }
 

@@ -24,7 +24,7 @@ import { diag } from './diag.ts'
  * the namespace and drop `inject`, causing "cannot get property without inject".
  */
 export const name = 'dsh-memory'
-export const inject = ['tools', 'connection']
+export const inject = ['tools', 'connection', 'typert']
 
 const KINDS: MemoryKind[] = ['episodic', 'semantic', 'procedural', 'preference', 'lesson', 'summary']
 const SCOPES: ScopeType[] = ['user', 'project', 'cwd', 'repo']
