@@ -188,12 +188,24 @@ assert.deepEqual(registeredRoutes.map(r => r.path).sort(), [
   '/api/dsh-memory/getRecentSnippets', '/api/dsh-memory/getStats',
   '/api/dsh-memory/listMemories',
 ])
+// Gateway source-mode discovery: binding + prototype markers (bug #32 fix).
+const remoteInst = ctx._provided.memoryRemote
+const binding = remoteInst?.typertRemote
+assert.ok(binding, 'typertRemote binding present on provided service')
+assert.equal(binding.serviceKey, 'memoryRemote')
+assert.equal(binding.namespace, 'memory')
+assert.ok(binding.service === remoteInst, 'binding.service === provided instance (readBinding check)')
+const marker = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(remoteInst), '@deepseek-ai/dsh-typert-protocol/remote-methods')?.value
+assert.equal(marker?.version, 1)
+assert.deepEqual(marker.methods.map(m => m.method).sort(), [
+  'getAudit', 'getHitHistory', 'getMemory', 'mutateMemory', 'previewRecall', 'rollback',
+], 'gateway method markers on prototype (6 parameterised endpoints)')
 const allDescriptors = registeredContributions[0].descriptors.map(d => `${d.namespace}/${d.method}`).sort()
 assert.deepEqual(allDescriptors, [
-  'memory/getAudit', 'memory/getDiagnostics', 'memory/getHitHistory',
-  'memory/getHitTrend', 'memory/getMemory', 'memory/getRecentSnippets',
-  'memory/getStats', 'memory/listMemories', 'memory/mutateMemory',
-  'memory/previewRecall', 'memory/rollback',
+    'dsh-memory/getAudit', 'dsh-memory/getDiagnostics', 'dsh-memory/getHitHistory',
+    'dsh-memory/getHitTrend', 'dsh-memory/getMemory', 'dsh-memory/getRecentSnippets',
+    'dsh-memory/getStats', 'dsh-memory/listMemories', 'dsh-memory/mutateMemory',
+    'dsh-memory/previewRecall', 'dsh-memory/rollback',
 ], 'all 11 endpoints claimed by Typert descriptors (gateway dispatch)')
 assert.ok(registeredRoutes.every(r => r.methods.includes('POST') && r.requestBody === 'buffered'))
 // Exercise one route handler with a real Request (RPC envelope).
