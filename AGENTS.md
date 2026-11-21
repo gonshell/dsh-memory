@@ -52,7 +52,14 @@
 
 **规则**：WORKPLAN.md 这类"一次性规划"允许展示当时的禅道快照供人阅读，但**不作为持续同步对象**；状态变化以禅道为准，规划文档可标注"快照时间"或删除。
 
-### 当前状态基线（2026-11-21 11:50）
+### 当前状态基线（2026-11-21 12:40）
+- **v0.4.4 事故与修复（bug #32，已 closed）**：v0.4.4 尝试用 `rpc.intercept('/api')` 承载带参端点，但 `/api` interceptor 已被 `dsh-api-gateway` 占用（index.js:790），`registerInterceptor` 在 effect body 内抛 "already has an interceptor" → 插件 fiber FAILED → **宿主启动组合失败，整个 web 不可用**。教训：**插件永远不要注册 /api 的 rpc.interceptor**（gateway 独占）；effect body 抛错会拖垮 fiber，外层 try/catch 救不了。
+- **v0.4.5 修复**：撤销 intercept；带参端点（getMemory/getHitHistory/getAudit/previewRecall/mutateMemory/rollback）改走 **Typert Gateway 正道**——补全全部 11 端点 descriptor（gateway `claimsEndpoint` 依据 `typert.local.get`），前端带参 payload 按 gateway `remoteRequest` 强约定包 **`{args:{...}}`**，删除带参端点的 Fetch 路由。空 payload 5 端点保留 Fetch 路由（真机验证可靠）。
+- **真机 RPC 铁律更新**：带参调用挂起的真凶是 gateway 的 `{args}` 约束 + 精确路由带参挂起的叠加；前端 `rpc()` 已按端点类型自动选 wire 形状。详见 Obsidian `DSH-07-原生RPC传输层真机事实`。
+- **待 proxy 验证 v0.4.5**（sha `b9dd590f...`）：web 可启动 → 命中测试/详情/写操作恢复 → verify 脚本 ②③④。
+- 禅道：bug #1~#32 全部 closed；任务 T1~T29 全部 done。
+
+### 历史状态基线（2026-11-21 11:50）
 - **bug #9 首轮注入双根因修复完成（v0.4.3）**：① `agent/pre-step` 是 scope-filtered 事件，root 注册的监听器被 `Context.filter` 滤掉 → 监听器加 `global: true`（session/event 同加，防御性一致）；② FTS5 unicode61 不分词中文，整句=单 token，中文查询永远 0 候选 → 索引侧 CJK 按字预分词（`ftsIndexText`），`openStore` 时重建存量索引。新增集成测试 `test/integration-prestep.mjs`（真实 cordis Context + scoped dispatch receiver，复现过滤条件并验证修复：消息 1→2、injections 落库）。
 - 禅道 bug 全部 closed（#1~#31 共 31 个）；任务 T1~T29 全部 done。
 - **待 proxy 真机端到端验证 v0.4.3**（sha `070d2b1e...`）：新会话问包管理器 → injections 有行 → 追问复述"pnpm" → reviews/命中率有数据 → 面板固定→审计→回滚。验证脚本 `verify-v042.mjs` 仍适用。
