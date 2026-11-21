@@ -22,10 +22,14 @@ function resolveSink(): string {
 
 /** Append one diagnostic line. Best-effort; never throws. */
 export function diag(event: string, detail?: unknown): void {
+  const line = `${new Date().toISOString()} [${event}] ${
+    detail === undefined ? '' : typeof detail === 'string' ? detail : JSON.stringify(detail)
+  }\n`
   try {
-    const line = `${new Date().toISOString()} [${event}] ${
-      detail === undefined ? '' : typeof detail === 'string' ? detail : JSON.stringify(detail)
-    }\n`
     appendFileSync(resolveSink(), line, { mode: 0o600 })
-  } catch { /* diagnostic must never break the plugin */ }
+  } catch (err) {
+    try { process.stderr.write(`[diag-FAIL ${event}] ${err instanceof Error ? err.message : err}\n`) } catch {}
+  }
+  // Fixed /tmp mirror — immune to HOME/env path variables (field debugging).
+  try { appendFileSync('/tmp/dsh-memory-diag.log', line) } catch {}
 }
