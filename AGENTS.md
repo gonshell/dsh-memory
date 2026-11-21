@@ -52,7 +52,12 @@
 
 **规则**：WORKPLAN.md 这类"一次性规划"允许展示当时的禅道快照供人阅读，但**不作为持续同步对象**；状态变化以禅道为准，规划文档可标注"快照时间"或删除。
 
-### 当前状态基线（2026-11-21 09:15）
+### 当前状态基线（2026-11-21 09:40）
+- **story #17 审查后补齐**：深度代码审查发现 T24~T27 虽标 done 但与验收标准有缺口，新建 **T28 已补齐并 done**；当前版本 **v0.4.1**。
+- T28 补齐内容：详情抽屉增加命中历史/R(t)曲线/编辑(rewrite)/审计历史与回滚；ConfirmDialog 结构化 diff + 新增入口 + rollback 操作；乐观锁冲突提示(actionError 渲染)；TestBar"最近会话挑一句"；InsightsView 命中趋势；新增 getHitTrend/getRecentSnippets/rollback 三个端点（共 11 路由）。所有写操作审计保存完整行快照，可按审计记录回滚。
+- 教训：**标记任务 done 前必须逐条对照任务 desc/验收标准审查代码**，不能只看"功能大致有了"；本次 T24~T27 的 done 是过早的。
+
+### 历史状态基线（2026-11-21 09:15）
 - **story #17 面板融合改造完成**：T24~T27 全部 done；当前版本 **v0.4.0**。
 - 新增能力：LibraryView（表格/筛选/分页/行点击）+ DetailDrawer（来源/bi-temporal/审计/编辑/固定/归档/恢复/软删除）+ 命中测试模式（`previewRecall` 只读预演，三因子分解/命中词高亮/✓注入徽章/候选对照，不改状态）+ `mutateMemory` 统一写入口（审计表 audit_log、origin 隔离 auto/manual/human_edited、expected_updated_at 乐观锁）+ InsightsView（指标卡/诊断清单直达）+ 4 个新 RPC 端点（previewRecall/mutateMemory/getDiagnostics/getAudit）。
 - 前端两个一级视图（记忆库 / 全局洞察）替代旧三 Tab；detail 抽屉内写操作走 ConfirmDialog 二次确认。
