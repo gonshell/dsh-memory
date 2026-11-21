@@ -161,5 +161,5 @@ export function registerCapture(
       capturedAt: Date.now(),
     })
     drain()
-  }) as never)
+  }) as never, { global: true } as never)
 }

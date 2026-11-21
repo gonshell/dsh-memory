@@ -140,6 +140,14 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
   if (!cols.some((c) => c.name === 'origin')) {
     db.exec("ALTER TABLE memories ADD COLUMN origin TEXT NOT NULL DEFAULT 'auto'")
   }
+  // BUG #9 follow-up: rebuild the FTS index so existing memories get the
+  // CJK-presegmented index text (older rows were indexed as whole sentences
+  // and were unmatchable by Chinese queries).
+  const rows = db.prepare('SELECT id, text FROM memories').all() as { id: number; text: string }[]
+  db.exec('DELETE FROM memories_fts')
+  for (const r of rows) {
+    db.prepare('INSERT INTO memories_fts(rowid, text) VALUES (?, ?)').run(r.id, ftsIndexText(r.text))
+  }
   return new MemoryStore(db)
 }
 
@@ -172,7 +180,7 @@ export class MemoryStore {
       now,  // updated_at
     )
     const id = Number(info.lastInsertRowid)
-    this.db.prepare('INSERT INTO memories_fts(rowid, text) VALUES (?, ?)').run(id, m.text)
+    this.db.prepare('INSERT INTO memories_fts(rowid, text) VALUES (?, ?)').run(id, ftsIndexText(m.text))
     return id
   }
 
@@ -435,7 +443,7 @@ export class MemoryStore {
     const info = this.db.prepare(
       "UPDATE memories SET text = ?, origin = 'human_edited', updated_at = ? WHERE id = ? AND state = 'active'"
     ).run(text, now, id)
-    if (info.changes > 0) this.db.prepare('UPDATE memories_fts SET text = ? WHERE rowid = ?').run(text, id)
+    if (info.changes > 0) this.db.prepare('UPDATE memories_fts SET text = ? WHERE rowid = ?').run(ftsIndexText(text), id)
     return info.changes > 0
   }
 
@@ -458,7 +466,7 @@ export class MemoryStore {
     args.push(now, id)
     const ok = this.db.prepare(`UPDATE memories SET ${fields.join(', ')} WHERE id = ?`).run(...args).changes > 0
     const newRow = this.get(id)
-    if (ok && newRow) this.db.prepare('UPDATE memories_fts SET text = ? WHERE rowid = ?').run(newRow.text, id)
+    if (ok && newRow) this.db.prepare('UPDATE memories_fts SET text = ? WHERE rowid = ?').run(ftsIndexText(newRow.text), id)
     return ok
   }
 
@@ -505,12 +513,26 @@ export class MemoryStore {
 }
 
 /**
+ * Pre-segment CJK for the FTS index (bug #9 follow-up): unicode61 stores an
+ * unsplit Chinese sentence as ONE token, so per-character query phrases can
+ * never match. Inserting a space around every Han character makes the index
+ * and the query tokenizer agree. Latin words stay intact.
+ */
+function ftsIndexText(text: string): string {
+  return text.replace(/([\p{Script=Han}])/gu, ' $1 ').replace(/\s+/g, ' ').trim()
+}
+
+/**
  * Turn a raw user query into a safe FTS5 MATCH expression: tokenize into
  * letters/numbers/digits, quote each token as a phrase, join with OR.
+ * CJK is split per-character (bug #9 follow-up): FTS5's unicode61 tokenizer
+ * does not segment CJK, so an unsplit Chinese sentence becomes ONE index
+ * token and a full-sentence phrase never matches stored memories — first-turn
+ * recall then returned zero candidates and nothing was injected.
  * Returns undefined when the query has no searchable tokens.
  */
 function buildFtsExpression(query: string): string | undefined {
-  const tokens = (query.match(/[\p{L}\p{N}_]+/gu) ?? []).filter(Boolean)
+  const tokens = (query.match(/[\p{Script=Han}]|[a-zA-Z0-9_]+/gu) ?? []).filter(Boolean)
   if (!tokens.length) return undefined
   return tokens.map((t) => `"${t.replace(/"/g, '""')}"`).join(' OR ')
 }

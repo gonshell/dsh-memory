@@ -102,5 +102,5 @@ export function registerFirstTurnInjection(
       onError(err)
       return decision // fail-open
     }
-  }) as never, { prepend: true } as never)
+  }) as never, { prepend: true, global: true } as never)
 }
