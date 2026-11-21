@@ -34,7 +34,10 @@ function rpc<T = any>(endpoint: string, payload: Record<string, unknown> = {}): 
   const clean: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(payload)) if (v !== undefined && v !== null && v !== '') clean[k] = v
   // all endpoints have an `input` parameter (or accept {} input) — wrap uniformly
-  const wire = { args: { input: clean } }
+  // endpoints with no declared parameters require exactly {args:{}}; the rest
+  // take {args:{input:{...}}} (descriptor parameters[0].wire = "input")
+  const NO_ARG_ENDPOINTS = new Set(['getStats', 'getDiagnostics', 'getHitTrend', 'getRecentSnippets'])
+  const wire = NO_ARG_ENDPOINTS.has(endpoint) ? { args: {} } : { args: { input: clean } }
   return ctx.connection.rpc.call('/api', `${PANEL_ID}/${endpoint}`, wire)
 }
 
