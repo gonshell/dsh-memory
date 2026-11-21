@@ -256,7 +256,7 @@ export function registerMemoryRemote(ctx: Context, store: MemoryStore, service?:
 
   // 1) Provide the service so Gateway invocation can `ctx.get('memoryRemote')`.
   const disposeService = ctx.provide('memoryRemote', remote as never)
-  diag('remote/provided', { binding: !!remote.typertRemote, marker: 6 })
+  diag('remote/provided', { hasBinding: typeof (remote as unknown as { typertRemote?: unknown }).typertRemote !== 'undefined' })
 
   // Descriptors are registered in the HOST realm by dsh-typert-loader via the
   // `./typert` artifact (typert-host.ts) — plugin-scope registration is not
