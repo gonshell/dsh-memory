@@ -382,6 +382,11 @@ export class MemoryStore {
       .all(memoryId, limit) as never
   }
 
+  /** All audit entries (newest first) — used to resolve a global audit id for rollback. */
+  allAudits(limit = 1000): { id: number; memory_id: number; op: string; origin: string; before: string | null; after: string | null; at: number }[] {
+    return this.db.prepare('SELECT * FROM audit_log ORDER BY at DESC LIMIT ?').all(limit) as never
+  }
+
   /** Snapshot of all mutable fields, used for optimistic-lock comparison. */
   versionOf(id: number): number | undefined {
     const row = this.get(id)
@@ -395,6 +400,52 @@ export class MemoryStore {
     ).run(text, now, id)
     if (info.changes > 0) this.db.prepare('UPDATE memories_fts SET text = ? WHERE rowid = ?').run(text, id)
     return info.changes > 0
+  }
+
+  /** Restore a memory from a full audit snapshot (T28 rollback). */
+  restoreSnapshot(id: number, snap: Partial<MemoryRow>, now = Date.now()): boolean {
+    const row = this.get(id)
+    if (!row) return false
+    const fields: string[] = []
+    const args: (string | number | null)[] = []
+    for (const key of ['text', 'kind', 'tier', 'scope_type', 'scope_key', 'stability',
+      'difficulty', 'last_review_at', 'reinforcement_count', 'lapse_count', 'value_score',
+      'valid_from', 'valid_to', 'state', 'origin'] as const) {
+      if (key in snap && (snap as never)[key] !== undefined) {
+        fields.push(`${key} = ?`)
+        args.push((snap as never)[key] as string | number | null)
+      }
+    }
+    if (!fields.length) return false
+    fields.push('updated_at = ?')
+    args.push(now, id)
+    const ok = this.db.prepare(`UPDATE memories SET ${fields.join(', ')} WHERE id = ?`).run(...args).changes > 0
+    const newRow = this.get(id)
+    if (ok && newRow) this.db.prepare('UPDATE memories_fts SET text = ? WHERE rowid = ?').run(newRow.text, id)
+    return ok
+  }
+
+  /** Hit trend: used-in-answer counts per UTC day from the reviews log (T27). */
+  hitTrend(days = 14, now = Date.now()): { day: string; used: number; total: number }[] {
+    const out: { day: string; used: number; total: number }[] = []
+    const dayMs = 86_400_000
+    const today = Math.floor(now / dayMs) * dayMs
+    for (let i = days - 1; i >= 0; i--) {
+      const start = today - i * dayMs
+      const end = start + dayMs
+      const row = this.db.prepare(
+        'SELECT COUNT(*) AS total, SUM(used_in_answer) AS used FROM reviews WHERE at >= ? AND at < ?'
+      ).get(start, end) as { total: number; used: number | null }
+      out.push({ day: new Date(start).toISOString().slice(0, 10), used: row.used ?? 0, total: row.total })
+    }
+    return out
+  }
+
+  /** Recent memory text snippets, used by the "pick a line from a recent session" test helper (T25). */
+  recentSnippets(limit = 5): { id: number; text: string; source_session: string | null }[] {
+    return this.db.prepare(
+      "SELECT id, text, source_session FROM memories WHERE state = 'active' ORDER BY created_at DESC LIMIT ?"
+    ).all(limit) as never
   }
 
   /** Diagnostics: never-hit / long-unused / low-value active memories. */

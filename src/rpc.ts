@@ -86,6 +86,34 @@ export class MemoryRemote {
     return { items: this.store.auditOf(Number(input.id)), memory: this.store.get(Number(input.id)) ? summarize(this.store.get(Number(input.id))!) : null }
   }
 
+  /** T27: daily hit trend for the Insights view. */
+  getHitTrend() {
+    return { items: this.store.hitTrend() }
+  }
+
+  /** T25: recent memory snippets (source for "pick a line from a recent session"). */
+  getRecentSnippets() {
+    return { items: this.store.recentSnippets() }
+  }
+
+  /** T26/T28: roll back one memory to the state before a given audit entry. */
+  rollback(input: { auditId: number; expected_updated_at?: number }) {
+    // Find the audit entry across all memories (id is globally unique).
+    const audit = this.store.allAudits(1000).find((a) => a.id === Number(input.auditId))
+    if (!audit || !audit.before) return { ok: false as const, error: { message: 'audit entry has no snapshot' } }
+    let snap: Record<string, unknown>
+    try { snap = JSON.parse(audit.before) } catch { return { ok: false as const, error: { message: 'invalid audit snapshot' } } }
+    const current = this.store.get(audit.memory_id)
+    if (!current) return { ok: false as const, error: { message: 'memory not found' } }
+    if (input.expected_updated_at != null && current.updated_at !== Number(input.expected_updated_at)) {
+      return { ok: false as const, error: { message: 'conflict: memory changed since load (optimistic lock)' } }
+    }
+    const ok = this.store.restoreSnapshot(audit.memory_id, snap as never)
+    if (!ok) return { ok: false as const, error: { message: 'rollback failed' } }
+    this.store.logAudit(audit.memory_id, 'rollback', 'manual', current, this.store.get(audit.memory_id), Date.now())
+    return { ok: true as const, id: audit.memory_id }
+  }
+
   /**
    * T25: read-only recall rehearsal. Returns ranked candidates with the
    * querySim × R × value factor breakdown, topK flag, and highlight tokens.
@@ -158,7 +186,8 @@ export class MemoryRemote {
         if (!before) return fail('not found')
         const ok = this.store.rewriteText(Number(input.id), String(input.text), now)
         if (!ok) return fail('rewrite failed (not active?)')
-        this.store.logAudit(Number(input.id), 'rewrite', 'human_edited', { text: before.text }, { text: input.text }, now)
+        // Full-row snapshots so any write can be rolled back (story #17 verify).
+        this.store.logAudit(Number(input.id), 'rewrite', 'human_edited', before, this.store.get(Number(input.id)), now)
         return { ok: true as const, id: Number(input.id), op }
       }
       case 'correct': {
@@ -166,7 +195,7 @@ export class MemoryRemote {
         const before = this.store.get(Number(input.id))
         const id = this.store.correct(Number(input.id), String(input.text), now)
         if (id == null) return fail('correct failed')
-        this.store.logAudit(Number(input.id), 'correct', origin, before ? { text: before.text } : null, { id, text: input.text }, now)
+        this.store.logAudit(Number(input.id), 'correct', origin, before, { id, text: input.text }, now)
         return { ok: true as const, id, op }
       }
       case 'pin': case 'archive': case 'restore': case 'forget': {
@@ -176,7 +205,7 @@ export class MemoryRemote {
         const method = { pin: 'pin', archive: 'archive', restore: 'restore', forget: 'forget' }[op] as 'pin' | 'archive' | 'restore' | 'forget'
         const ok = this.store[method](Number(input.id), now)
         if (!ok) return fail(`${op} failed (invalid state transition?)`)
-        this.store.logAudit(Number(input.id), op, origin, { state: before.state, tier: before.tier }, { state: op === 'pin' ? 'ltm' : op === 'forget' ? 'tombstone' : op === 'archive' ? 'archived' : 'active' }, now)
+        this.store.logAudit(Number(input.id), op, origin, before, this.store.get(Number(input.id)), now)
         return { ok: true as const, id: Number(input.id), op }
       }
       default:

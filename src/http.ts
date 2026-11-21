@@ -15,6 +15,7 @@ const PREFIX = 'dsh-memory'
 const ENDPOINTS = [
   'listMemories', 'getMemory', 'getHitHistory', 'getStats',
   'previewRecall', 'mutateMemory', 'getDiagnostics', 'getAudit',
+  'getHitTrend', 'getRecentSnippets', 'rollback',
 ] as const
 
 type Endpoint = (typeof ENDPOINTS)[number]
@@ -83,6 +84,9 @@ export function registerHttpRoutes(ctx: Context, remote: MemoryRemote): () => vo
         case 'mutateMemory': value = remote.mutateMemory(input as never); break
         case 'getDiagnostics': value = remote.getDiagnostics(); break
         case 'getAudit': value = remote.getAudit(input as never); break
+        case 'getHitTrend': value = remote.getHitTrend(); break
+        case 'getRecentSnippets': value = remote.getRecentSnippets(); break
+        case 'rollback': value = remote.rollback(input as never); break
       }
       return { ok: true, value }
     } catch (err) {

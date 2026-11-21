@@ -176,11 +176,12 @@ assert.ok(metrics.precision >= 0 && metrics.stalenessRate >= 0)
 assert.ok(typeof remote.getStats().hitRate === 'number', 'getStats exposes injection metrics')
 
 // T18/story#17: native RPC routes (ctx.connection.fetch.register)
-assert.equal(registeredRoutes.length, 8, 'eight /api/dsh-memory routes registered')
+assert.equal(registeredRoutes.length, 11, 'eleven /api/dsh-memory routes registered')
 assert.deepEqual(registeredRoutes.map(r => r.path).sort(), [
   '/api/dsh-memory/getAudit', '/api/dsh-memory/getDiagnostics', '/api/dsh-memory/getHitHistory',
-  '/api/dsh-memory/getMemory', '/api/dsh-memory/getStats', '/api/dsh-memory/listMemories',
-  '/api/dsh-memory/mutateMemory', '/api/dsh-memory/previewRecall',
+  '/api/dsh-memory/getHitTrend', '/api/dsh-memory/getMemory', '/api/dsh-memory/getRecentSnippets',
+  '/api/dsh-memory/getStats', '/api/dsh-memory/listMemories', '/api/dsh-memory/mutateMemory',
+  '/api/dsh-memory/previewRecall', '/api/dsh-memory/rollback',
 ])
 assert.ok(registeredRoutes.every(r => r.methods.includes('POST') && r.requestBody === 'buffered'))
 // Exercise one route handler with a real Request (RPC envelope).
@@ -227,6 +228,18 @@ assert.equal(conflict.ok, false, 'optimistic lock rejects stale version')
 assert.equal(svcRemote.mutateMemory({ op: 'forget', id: added.id }).ok, true)
 assert.equal(svc.store.get(added.id).state, 'tombstone')
 assert.equal(svcRemote.mutateMemory({ op: 'restore', id: added.id }).ok, true)
+// T28: rollback to the state before the rewrite (text should revert).
+const rewriteAudit = svcRemote.getAudit({ id: added.id }).items.find(a => a.op === 'rewrite')
+assert.ok(rewriteAudit && rewriteAudit.before, 'rewrite audit has a full-row before snapshot')
+const rolled = svcRemote.rollback({ auditId: rewriteAudit.id })
+assert.equal(rolled.ok, true)
+assert.equal(svc.store.get(added.id).text, '管理测试：手动新增 SQLite 记忆', 'rollback restored prior text')
+assert.equal(svc.store.get(added.id).origin, 'manual', 'rollback restored prior origin')
+// T27/T25: hit trend + recent snippets data sources
+const trend = svcRemote.getHitTrend()
+assert.equal(trend.items.length, 14)
+assert.ok(trend.items.every(t => typeof t.used === 'number' && typeof t.total === 'number'))
+assert.ok(Array.isArray(svcRemote.getRecentSnippets().items))
 
 // file permission 0600
 import { statSync } from 'node:fs'

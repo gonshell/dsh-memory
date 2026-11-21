@@ -40,7 +40,9 @@ interface StoreState {
   selected: number | null; detail: any | null; detailLoading: boolean; detailError: string | null
   stats: any | null; diagnostics: any | null
   preview: any | null; previewQuery: string; previewLoading: boolean; previewError: string | null
-  actionError: string | null; confirm: { op: string; id?: number; text?: string } | null
+  actionError: string | null; confirm: { op: string; id?: number; text?: string; auditId?: number } | null
+  hitHistory: any[]; audit: any[]; editText: string
+  trend: any[]; recentSnippets: any[]
   loading: boolean; error: string | null
 }
 const pageSize = 50
@@ -49,7 +51,8 @@ const initialState: StoreState = {
   filter: { kind: '', tier: '', state: '', query: '' }, page: 1, pageSize,
   selected: null, detail: null, detailLoading: false, detailError: null,
   stats: null, diagnostics: null, preview: null, previewQuery: '', previewLoading: false, previewError: null,
-  actionError: null, confirm: null, loading: false, error: null,
+  actionError: null, confirm: null, hitHistory: [], audit: [], editText: '',
+  trend: [], recentSnippets: [], loading: false, error: null,
 }
 let state = initialState
 const listeners = new Set<() => void>()
@@ -67,18 +70,33 @@ async function loadList() {
   setState({ loading: false, items: res.value.items ?? [], total: res.value.total ?? 0 })
 }
 async function loadDetail(id: number) {
-  setState({ selected: id, detail: null, detailLoading: true, detailError: null, view: 'library' })
+  setState({ selected: id, detail: null, detailLoading: true, detailError: null, view: 'library', actionError: null })
   const res = await rpc('getMemory', { id })
   if (!res.ok || !res.value || !(res.value as any).found) {
     setState({ detailLoading: false, detailError: res?.error?.message ?? 'not found' }); return
   }
-  setState({ detailLoading: false, detail: (res.value as any).detail })
+  const item = state.items.find((m) => m.id === id)
+  const [hist, aud] = await Promise.all([
+    rpc('getHitHistory', { id }),
+    rpc('getAudit', { id }),
+  ])
+  setState({
+    detailLoading: false, detail: (res.value as any).detail,
+    editText: item?.text ?? '',
+    hitHistory: hist.ok ? (hist.value as any).items ?? [] : [],
+    audit: aud.ok ? (aud.value as any).items ?? [] : [],
+  })
+}
+async function loadExtras() {
+  const [trend, recent] = await Promise.all([rpc('getHitTrend'), rpc('getRecentSnippets')])
+  if (trend.ok) setState({ trend: (trend.value as any).items ?? [] })
+  if (recent.ok) setState({ recentSnippets: (recent.value as any).items ?? [] })
 }
 async function loadInsights() {
   setState({ loading: true, error: null })
-  const [stats, diag] = await Promise.all([rpc('getStats'), rpc('getDiagnostics')])
+  const [stats, diag, trend] = await Promise.all([rpc('getStats'), rpc('getDiagnostics'), rpc('getHitTrend')])
   if (!stats.ok || !stats.value) { setState({ loading: false, error: stats.error?.message ?? 'unavailable' }); return }
-  setState({ loading: false, stats: stats.value, diagnostics: diag.ok ? diag.value : null })
+  setState({ loading: false, stats: stats.value, diagnostics: diag.ok ? diag.value : null, trend: trend.ok ? (trend.value as any).items ?? [] : [] })
 }
 async function runPreview() {
   setState({ previewLoading: true, previewError: null })
@@ -86,16 +104,20 @@ async function runPreview() {
   if (!res.ok || !res.value) { setState({ previewLoading: false, previewError: res.error?.message ?? 'unavailable' }); return }
   setState({ previewLoading: false, preview: res.value })
 }
-async function doMutate(op: string, id?: number, text?: string) {
+async function doMutate(op: string, id?: number, text?: string, auditId?: number) {
   const item = id != null ? state.items.find((m) => m.id === id) : undefined
-  const res = await rpc('mutateMemory', {
-    op, id, text,
-    kind: op === 'add' ? 'semantic' : undefined,
-    expected_updated_at: item?.updated_at ?? undefined,
-  })
-  if (!res.ok) { setState({ actionError: res.error?.message ?? 'action failed' }); return }
-  setState({ actionError: null, confirm: null, detail: null, selected: null })
+  const res = op === 'rollback'
+    ? await rpc('rollback', { auditId, expected_updated_at: item?.updated_at ?? undefined })
+    : await rpc('mutateMemory', {
+        op, id, text,
+        kind: op === 'add' ? 'semantic' : undefined,
+        expected_updated_at: item?.updated_at ?? undefined,
+      })
+  if (!res.ok) { setState({ actionError: res.error?.message ?? 'action failed', confirm: null }); return }
+  const keepId = op === 'rewrite' || op === 'pin' || op === 'archive' || op === 'restore' || op === 'rollback' ? id : undefined
+  setState({ actionError: null, confirm: null, detail: null, selected: keepId })
   await loadList()
+  if (keepId != null) await loadDetail(keepId)
 }
 function openFromDiagnostics(id: number) {
   setState({ view: 'library', mode: 'browse' })
@@ -140,14 +162,49 @@ function MemoryIcon() {
 function ConfirmDialog() {
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   if (!s.confirm) return null
-  const { op, id, text } = s.confirm
+  const { op, id, text, auditId } = s.confirm
+  const item = id != null ? s.items.find((m) => m.id === id) : undefined
+  const isTextChange = op === 'rewrite' || op === 'add' || op === 'correct'
   return <div className="dsh-memory__confirm" role="alertdialog" aria-label="确认操作">
-    <p>确定要 <strong>{op}</strong>{id != null ? ` 记忆 #${id}` : ''} 吗？{text ? <> 新内容：<code>{text}</code></> : null}</p>
+    <p>确定要 <strong>{op}</strong>{id != null ? ` 记忆 #${id}` : ''} 吗？</p>
+    {isTextChange ? <div className="dsh-memory__diff">
+      {item ? <p className="dsh-memory__diff-old"><s>旧：{item.text}</s></p> : null}
+      {op === 'add' ? <textarea aria-label="新记忆内容" rows={3} value={text ?? ''}
+        onChange={(e) => setState({ confirm: { ...s.confirm!, text: e.target.value } })} placeholder="输入新记忆内容…" />
+        : <p className="dsh-memory__diff-new">新：<code>{text}</code></p>}
+    </div> : null}
+    {op === 'rollback' ? <p className="dsh-memory__diff">回滚到审计记录 #{auditId} 之前的状态，当前修改将丢失。</p> : null}
+    <p className="dsh-memory__hint">该操作会记入审计日志，可在详情里回滚。</p>
     <div className="dsh-memory__confirm-actions">
-      <button type="button" onClick={() => void doMutate(op, id, text)}>确认</button>
+      <button type="button" onClick={() => void doMutate(op, id, text, auditId)}>确认</button>
       <button type="button" onClick={() => setState({ confirm: null })}>取消</button>
     </div>
   </div>
+}
+
+function DecayCurve({ item, history, lastReviewAt }: { item: MemoryItem; history: any[]; lastReviewAt?: number }) {
+  const S = item.stability || 1
+  const width = 400, height = 140, pad = 22
+  const maxT = Math.max(30, S * 3)
+  const pts: string[] = []
+  for (let i = 0; i <= 50; i++) {
+    const t = (i / 50) * maxT
+    const r = retrievability(t, S)
+    pts.push(`${(pad + (t / maxT) * (width - pad * 2)).toFixed(1)},${(height - pad - r * (height - pad * 2)).toFixed(1)}`)
+  }
+  const base = lastReviewAt ?? item.created_at
+  const marks = history.map((h) => {
+    const t = Math.max(0, (h.at - base) / 86_400_000)
+    const x = pad + (Math.min(t, maxT) / maxT) * (width - pad * 2)
+    const y = height - pad - retrievability(t, S) * (height - pad * 2)
+    return <circle key={h.id} cx={x} cy={y} r="3" fill="#e8a33d" />
+  })
+  return <svg className="dsh-memory__curve" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="R(t) 衰减曲线">
+    <polyline points={pts.join(' ')} fill="none" stroke="#5b8def" strokeWidth="2" />
+    {marks}
+    <text x={pad} y={height - 5} fontSize="10" opacity="0.6">0d</text>
+    <text x={width - pad - 26} y={height - 5} fontSize="10" opacity="0.6">{maxT.toFixed(0)}d</text>
+  </svg>
 }
 
 function DetailDrawer() {
@@ -158,19 +215,39 @@ function DetailDrawer() {
   return <aside className="dsh-memory__drawer" aria-label="记忆详情">
     <header className="dsh-memory__drawer-head">
       <strong>记忆详情 #{s.selected}</strong>
-      <button type="button" aria-label="关闭详情" onClick={() => setState({ selected: null, detail: null })}>×</button>
+      <button type="button" aria-label="关闭详情" onClick={() => setState({ selected: null, detail: null, audit: [], hitHistory: [] })}>×</button>
     </header>
+    {s.actionError ? <p className="dsh-memory__error" role="alert">操作失败：{s.actionError}（若是冲突提示，请关闭详情重新打开后再试）</p> : null}
     {s.detailLoading ? <p>正在读取详情…</p> : s.detailError ? <p className="dsh-memory__error" role="alert">读取详情失败：{s.detailError}</p> : d ? <>
-      <p className="dsh-memory__drawer-text">{item?.text}</p>
+      <div className="dsh-memory__edit">
+        <label htmlFor="dsh-memory-edit-text">编辑内容：</label>
+        <textarea id="dsh-memory-edit-text" rows={3} value={s.editText}
+          onChange={(e) => setState({ editText: e.target.value })} />
+        <button type="button" disabled={s.editText === item?.text || !s.editText.trim()}
+          onClick={() => setState({ confirm: { op: 'rewrite', id: s.selected ?? undefined, text: s.editText } })}>保存编辑</button>
+      </div>
       <dl>
         <dt>来源会话 / 事件</dt><dd><code>{item?.source_session ?? '—'}</code> {item?.source_event_seq ?? '—'}</dd>
         <dt>有效期</dt><dd>{d.valid_from ? new Date(d.valid_from).toLocaleString() : '—'} → {d.valid_to ? new Date(d.valid_to).toLocaleString() : '仍有效'}</dd>
-        <dt>命中会话</dt><dd>{d.hit_sessions || '—'}</dd>
+        <dt>命中会话 / 强化</dt><dd>{d.hit_sessions || '—'} / {item?.reinforcement_count ?? '—'}</dd>
         <dt>难度 / 失误</dt><dd>{d.difficulty ?? '—'} / {d.lapse_count ?? '—'}</dd>
         <dt>origin</dt><dd>{item?.origin ?? d.origin ?? '—'}</dd>
       </dl>
       <h4>原文片段（已脱敏）</h4>
       <pre className="dsh-memory__snippet">{d.source_snippet ?? '—'}</pre>
+      <h4>命中历史</h4>
+      {s.hitHistory.length === 0 ? <p className="dsh-memory__empty">暂无命中记录。</p> :
+        <ul className="dsh-memory__timeline">{s.hitHistory.map((h) => <li key={h.id}>
+          {new Date(h.at).toLocaleString()} · grade {h.grade ?? '—'} · {h.used_in_answer ? '用于回答' : '仅召回'}
+        </li>)}</ul>}
+      {item ? <><h4>R(t) 衰减曲线</h4><DecayCurve item={item} history={s.hitHistory} lastReviewAt={d.last_review_at} /></> : null}
+      <h4>审计历史（可回滚）</h4>
+      {s.audit.length === 0 ? <p className="dsh-memory__empty">暂无写操作记录。</p> :
+        <ul className="dsh-memory__timeline">{s.audit.map((a) => <li key={a.id}>
+          {new Date(a.at).toLocaleString()} · {a.op} · {a.origin}
+          {a.op !== 'rollback' && a.before ? <button type="button" className="dsh-memory__link"
+            onClick={() => setState({ confirm: { op: 'rollback', id: s.selected ?? undefined, auditId: a.id } })}>回滚至此</button> : null}
+        </li>)}</ul>}
       <h4>操作</h4>
       <div className="dsh-memory__drawer-actions">
         <button type="button" onClick={() => setState({ confirm: { op: 'pin', id: s.selected ?? undefined } })}>固定为长期</button>
@@ -207,6 +284,13 @@ function TestBar() {
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   const p = s.preview
   return <div className="dsh-memory__test">
+    {s.recentSnippets.length > 0 ? <div className="dsh-memory__recent">
+      <span className="dsh-memory__hint">最近会话挑一句：</span>
+      {s.recentSnippets.map((r: any) => <button key={r.id} type="button" className="dsh-memory__link"
+        title={r.source_session ?? ''} onClick={() => setState({ previewQuery: r.text })}>
+        {r.text.length > 24 ? r.text.slice(0, 24) + '…' : r.text}
+      </button>)}
+    </div> : null}
     <div className="dsh-memory__test-input">
       <textarea aria-label="测试查询" placeholder="输入一句用户曾说过的话，预演会召回哪些记忆…"
         value={s.previewQuery} onChange={(e) => setState({ previewQuery: e.target.value })} rows={2} />
@@ -236,7 +320,10 @@ function TestBar() {
 
 function LibraryView() {
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
-  useEffect(() => { void loadList() }, [])
+  useEffect(() => {
+    void loadList()
+    void loadExtras()
+  }, [])
   const f = s.filter
   const rows = s.items.filter((m) =>
     (!f.kind || m.kind === f.kind) && (!f.tier || m.tier === f.tier) &&
@@ -250,8 +337,10 @@ function LibraryView() {
         <button type="button" role="tab" aria-selected={s.mode === 'browse'} data-active={s.mode === 'browse'}
           onClick={() => setState({ mode: 'browse' })}>浏览</button>
         <button type="button" role="tab" aria-selected={s.mode === 'test'} data-active={s.mode === 'test'}
-          onClick={() => setState({ mode: 'test' })}>命中测试</button>
+          onClick={() => { setState({ mode: 'test' }); void loadExtras() }}>命中测试</button>
       </div>
+      <button type="button" className="dsh-memory__add" title="新增一条记忆"
+        onClick={() => setState({ confirm: { op: 'add', text: '' } })}>+ 新增</button>
       {s.mode === 'browse' ? <>
         <select aria-label="类型筛选" value={f.kind} onChange={(e) => setState({ filter: { ...f, kind: e.target.value }, page: 1 })}>
           <option value="">全部类型</option>
@@ -313,6 +402,18 @@ function InsightsView() {
       <MetricCard label="精确率" value={`${Math.round((st?.precision ?? 0) * 100)}%`} hint="注入中 querySim≥0.15 的比例；目标 ≥90%" />
       <MetricCard label="陈旧污染率" value={`${Math.round((st?.stalenessRate ?? 0) * 100)}%`} hint="注入中 R<0.2 或失效的比例；目标 ≤10%" />
     </div>
+    <h4>命中趋势（近 14 天，用于回答 / 总召回）</h4>
+    {s.trend.length === 0 ? <p className="dsh-memory__empty">暂无趋势数据。</p> : <div className="dsh-memory__trend">
+      {s.trend.map((t: any) => {
+        const h = Math.max(2, Math.round((t.total / 6) * 40))
+        const u = Math.round((t.used / (t.total || 1)) * h)
+        return <div key={t.day} className="dsh-memory__trend-bar" title={`${t.day}: ${t.used}/${t.total}`}>
+          <div className="dsh-memory__trend-stack" style={{ height: h }}>
+            <div className="dsh-memory__trend-used" style={{ height: u }} />
+          </div><span>{t.day.slice(5)}</span>
+        </div>
+      })}
+    </div>}
     <h4>诊断清单（点击直达记忆库详情）</h4>
     {groups.map((g) => <div key={g.label} className="dsh-memory__diag-group">
       <strong>{g.label}</strong>
