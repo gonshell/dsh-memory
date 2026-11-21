@@ -52,7 +52,12 @@
 
 **规则**：WORKPLAN.md 这类"一次性规划"允许展示当时的禅道快照供人阅读，但**不作为持续同步对象**；状态变化以禅道为准，规划文档可标注"快照时间"或删除。
 
-### 当前状态基线（2026-11-21 10:50）
+### 当前状态基线（2026-11-21 11:50）
+- **bug #9 首轮注入双根因修复完成（v0.4.3）**：① `agent/pre-step` 是 scope-filtered 事件，root 注册的监听器被 `Context.filter` 滤掉 → 监听器加 `global: true`（session/event 同加，防御性一致）；② FTS5 unicode61 不分词中文，整句=单 token，中文查询永远 0 候选 → 索引侧 CJK 按字预分词（`ftsIndexText`），`openStore` 时重建存量索引。新增集成测试 `test/integration-prestep.mjs`（真实 cordis Context + scoped dispatch receiver，复现过滤条件并验证修复：消息 1→2、injections 落库）。
+- 禅道 bug 全部 closed（#1~#31 共 31 个）；任务 T1~T29 全部 done。
+- **待 proxy 真机端到端验证 v0.4.3**（sha `070d2b1e...`）：新会话问包管理器 → injections 有行 → 追问复述"pnpm" → reviews/命中率有数据 → 面板固定→审计→回滚。验证脚本 `verify-v042.mjs` 仍适用。
+
+### 历史状态基线（2026-11-21 10:50）
 - **代码审查 21 项缺陷修复完成**：依据 `CODE-REVIEW-2026-11-21.md`，v0.4.2 修复 P0（#31/#8 捕获根因=`data.reason.kind`、#10 onRecall 接线=注入→回答引用检测→强化/统计/趋势）、严重（#13 指标口径、#16 转义、#17 凭据、#11 按轮切片、#12 去重合并、#14/#15 审计回滚）、P2 收尾（#18/#19/#20/#23/#24/#25/#26/#27/#28/#29）。双 tsc/build/smoke 全过；禅道 bug #8/#10~#20/#23~#31 共 21 个已 close（#9 保留 active，待真机日志确认钩子可达性）。
 - 关键机制：注入时 `noteInjection(sessionId,id,text)` 记录待确认 id；轮末 `confirmUsedInAnswer(sessionId,assistantText)` 检测引用，命中才 `onRecall`（守住"仅用于回答才强化"）；近重复在 capture 写入前 `findDuplicate/mergeDuplicate` 合并；审计记录完整行快照，add 回滚 tombstone、correct 回滚联动新行。
 - **待 proxy 真机验证 v0.4.2**：重点确认自动捕获产生带 source_session 的记忆、命中率/趋势有数据、首轮注入（bug#9）。UI 视觉仍需人工确认。
