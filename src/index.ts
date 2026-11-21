@@ -241,6 +241,7 @@ export { extractCandidates, scoreValue } from './extract.ts'
 export { decideTier, initialTier } from './tier.ts'
 export { firstTurnQuery } from './inject.ts'
 export { wrapUntrusted } from './service.ts'
-export { MemoryRemote, createMemoryRemoteInfo } from './rpc.ts'
+export { MemoryRemote } from './rpc.ts'
+export { createMemoryRemoteInfo } from './typert-spec.ts'
 export { registerHttpRoutes, managementFetch, HTTP_ENDPOINTS } from './http.ts'
 

@@ -5,7 +5,8 @@
  */
 import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
-import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, MemoryRemote, createMemoryRemoteInfo } from '../dist/index.mjs'
+import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, MemoryRemote } from '../dist/index.mjs'
+import { TYPERT } from '../dist/typert-host.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
 rmSync(DB, { force: true })
@@ -145,10 +146,9 @@ assert.ok(!wrapped.includes('<script>'), 'angle brackets escaped in untrusted wr
 assert.ok(wrapped.includes('\\u003cscript'))
 
 // T17: read-only visualization RPC
-const info = createMemoryRemoteInfo()
-assert.equal(registeredContributions.length, 1, 'remote contribution registered with typert registry')
-assert.equal(registeredContributions[0].package, 'dsh-memory')
-assert.equal(registeredContributions[0].descriptors.length, 11)
+const info = { descriptors: TYPERT.invocations }
+assert.equal(TYPERT.package, 'dsh-memory')
+assert.equal(TYPERT.face, 'host')
 assert.ok(ctx._provided.memoryRemote, 'memoryRemote service provided for invocation')
 assert.equal(info.descriptors.length, 11)
 // endpoint coverage asserted via allDescriptors above
@@ -200,7 +200,7 @@ assert.equal(marker?.version, 1)
 assert.deepEqual(marker.methods.map(m => m.method).sort(), [
   'getAudit', 'getHitHistory', 'getMemory', 'mutateMemory', 'previewRecall', 'rollback',
 ], 'gateway method markers on prototype (6 parameterised endpoints)')
-const allDescriptors = registeredContributions[0].descriptors.map(d => `${d.namespace}/${d.method}`).sort()
+const allDescriptors = TYPERT.invocations.map(d => `${d.namespace}/${d.method}`).sort()
 assert.deepEqual(allDescriptors, [
     'dsh-memory/getAudit', 'dsh-memory/getDiagnostics', 'dsh-memory/getHitHistory',
     'dsh-memory/getHitTrend', 'dsh-memory/getMemory', 'dsh-memory/getRecentSnippets',
@@ -229,7 +229,7 @@ assert.equal((await statsRoute.fetch(badReq)).status, 400)
 // Exercise the gateway descriptor path locally: descriptor input codec accepts
 // the {args} shape the frontend sends (gateway decodes args then calls impl).
 const interceptMemId = svc.store.add({ text: '网关分发测试记忆 SQLite', kind: 'semantic' })
-const gwDescriptor = registeredContributions[0].descriptors.find(d => d.method === 'getMemory')
+const gwDescriptor = TYPERT.invocations.find(d => d.method === "getMemory")
 assert.equal(gwDescriptor.parameters[0].wire, 'input', 'gateway named-arg wire is input')
 const gwParsed = gwDescriptor.parameters[0].codec.create().parse({ id: interceptMemId })
 assert.deepEqual(gwParsed, { id: interceptMemId }, 'input codec decodes the {args:{input:{id}}} payload')

@@ -8,38 +8,9 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-info'
-import { z } from 'zod'
 import type { MemoryStore, MemoryRow } from './store.ts'
+import { summarize, createMemoryRemoteInfo } from './typert-spec.ts'
 
-const memorySchema = z.object({
-  id: z.number(), text: z.string(), kind: z.string(), tier: z.string(),
-  scope_type: z.string(), scope_key: z.string(),
-  source_session: z.string().nullable(), source_event_seq: z.number().nullable(),
-  stability: z.number(), difficulty: z.number(), value_score: z.number(),
-  state: z.string(), reinforcement_count: z.number(), lapse_count: z.number(),
-  created_at: z.number(), updated_at: z.number(), origin: z.string(),
-  valid_from: z.number(), valid_to: z.number().nullable(),
-})
-
-/** Wrap a lazily-built zod schema into a Typert strict codec spec. */
-function codec(create: () => z.ZodType, symbol: string) {
-  return { mode: 'strict' as const, typeSymbol: symbol, create }
-}
-
-function summarize(row: MemoryRow) {
-  return {
-    id: row.id, text: row.text, kind: row.kind, tier: row.tier,
-    scope_type: row.scope_type, scope_key: row.scope_key,
-    source_session: row.source_session, source_event_seq: row.source_event_seq,
-    stability: row.stability, value_score: row.value_score, state: row.state,
-    reinforcement_count: row.reinforcement_count, lapse_count: row.lapse_count,
-    difficulty: row.difficulty, created_at: row.created_at, last_review_at: row.last_review_at,
-    updated_at: row.updated_at, origin: row.origin,
-    valid_from: row.valid_from, valid_to: row.valid_to,
-  }
-}
-
-/** The read-only query + test/preview + write methods. Plain class, no decorators. */
 export class MemoryRemote {
   static inject = ['memoryStore', 'memoryService']
   /** `service` is optional so pure-query tests can construct with a store only. */
@@ -262,147 +233,7 @@ Object.defineProperty(MemoryRemote.prototype, REMOTE_METHOD_DESCRIPTOR, {
   enumerable: false,
 })
 
-const listInput = () => z.object({
-  kind: z.string().optional(), tier: z.string().optional(), state: z.string().optional(),
-  query: z.string().optional(), page: z.number().optional(), pageSize: z.number().optional(),
-})
-const idInput = () => z.object({ id: z.number() })
 
-/** Hand-written Typert host spec; bytes are compatible with rc.1 protocol. */
-export function createMemoryRemoteInfo() {
-  return createTypertRemoteInfo({
-    package: 'dsh-memory',
-    methods: {
-      'dsh-memory/listMemories': {
-        service: 'memoryRemote', description: 'List stored memories (read-only).',
-        implementation: 'listMemories', invocation: { kind: 'direct' },
-        parameters: [{ name: 'input', description: 'Filter and pagination', wire: 'input', source: 'json',
-          codec: codec(listInput, 'dsh-memory/types#MemoryListInput'),
-          strictCodec: codec(() => listInput().strict(), 'dsh-memory/types#MemoryListInputStrict') }],
-        result: {
-          mode: 'strict', typeSymbol: 'dsh-memory/types#MemoryListResult',
-          create: () => z.object({
-            items: z.array(memorySchema), total: z.number(), page: z.number(), pageSize: z.number(),
-          }),
-          description: 'Paginated memory summaries',
-        },
-      },
-      'dsh-memory/getMemory': {
-        service: 'memoryRemote', description: 'Get one memory with source detail (read-only).',
-        implementation: 'getMemory', invocation: { kind: 'direct' },
-        parameters: [{ name: 'input', wire: 'input', source: 'json',
-          codec: codec(idInput, 'dsh-memory/types#MemoryIdInput'),
-          strictCodec: codec(() => idInput().strict(), 'dsh-memory/types#MemoryIdInputStrict') }],
-        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#MemoryDetailResult', create: () => z.object({
-          found: z.boolean(), memory: memorySchema.nullable(),
-          detail: z.object({
-            difficulty: z.number(), lapse_count: z.number(), last_review_at: z.number(),
-            valid_from: z.number(), valid_to: z.number().nullable(), hit_sessions: z.string(),
-            source_snippet: z.string(),
-          }).nullable(),
-        }) },
-      },
-      'dsh-memory/getHitHistory': {
-        service: 'memoryRemote', description: 'Get hit/review history of one memory (read-only).',
-        implementation: 'getHitHistory', invocation: { kind: 'direct' },
-        parameters: [{ name: 'input', wire: 'input', source: 'json',
-          codec: codec(idInput, 'dsh-memory/types#MemoryIdInput'),
-          strictCodec: codec(() => idInput().strict(), 'dsh-memory/types#MemoryIdInputStrict') }],
-        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#MemoryHitHistory', create: () => z.object({ items: z.array(z.object({
-          id: z.number(), memory_id: z.number(), at: z.number(),
-          grade: z.number().nullable(), used_in_answer: z.number(), score_snapshot: z.string().nullable(),
-        })) }) },
-      },
-      'dsh-memory/getStats': {
-        service: 'memoryRemote', description: 'Global memory hit statistics (read-only).',
-        implementation: 'getStats', invocation: { kind: 'direct' }, parameters: [],
-        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#MemoryStats', create: () => z.object({
-          total: z.number(), active: z.number(), archived: z.number(), tombstone: z.number(),
-          totalReviews: z.number(), usedInAnswer: z.number(), byTier: z.record(z.string(), z.number()),
-          injected: z.number(), used: z.number(), hitRate: z.number(), precision: z.number(), stalenessRate: z.number(),
-        }) },
-      },
-      // ---- story #17 / T25-T28 endpoints (gateway-dispatched, {args} payload) ----
-      'dsh-memory/previewRecall': {
-        service: 'memoryRemote', description: 'Read-only recall rehearsal with factor breakdown; never mutates state.',
-        implementation: 'previewRecall', invocation: { kind: 'direct' },
-        parameters: [{ name: 'input', wire: 'input', source: 'json',
-          codec: codec(() => z.object({ query: z.string(), topK: z.number().optional() }), 'dsh-memory/types#PreviewInput'),
-          strictCodec: codec(() => z.object({ query: z.string(), topK: z.number().optional() }).strict(), 'dsh-memory/types#PreviewInputStrict') }],
-        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#PreviewResult', create: () => z.object({
-          query: z.string(), topK: z.number(),
-          results: z.array(z.object({
-            id: z.number(), text: z.string(), score: z.number(), querySim: z.number(),
-            retrievability: z.number(), valueScore: z.number(), tier: z.string(),
-            inTopK: z.boolean(), highlights: z.array(z.string()),
-          })), candidates: z.array(z.record(z.string(), z.any())), wouldInject: z.array(z.number()),
-        }) },
-      },
-      'dsh-memory/mutateMemory': {
-        service: 'memoryRemote', description: 'Single write entry (add/correct/pin/archive/restore/forget/rewrite) with audit + optimistic lock.',
-        implementation: 'mutateMemory', invocation: { kind: 'direct' },
-        parameters: [{ name: 'input', wire: 'input', source: 'json',
-          codec: codec(() => z.object({
-            op: z.string(), id: z.number().optional(), text: z.string().optional(), kind: z.string().optional(),
-            value_score: z.number().optional(), expected_updated_at: z.number().optional(), origin: z.string().optional(),
-          }), 'dsh-memory/types#MutateInput'),
-          strictCodec: codec(() => z.object({
-            op: z.string(), id: z.number().optional(), text: z.string().optional(), kind: z.string().optional(),
-            value_score: z.number().optional(), expected_updated_at: z.number().optional(), origin: z.string().optional(),
-          }).strict(), 'dsh-memory/types#MutateInputStrict') }],
-        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#MutateResult', create: () => z.union([
-          z.object({ ok: z.literal(true), id: z.number(), op: z.string() }),
-          z.object({ ok: z.literal(false), error: z.object({ message: z.string() }) }),
-        ]) },
-      },
-      'dsh-memory/getDiagnostics': {
-        service: 'memoryRemote', description: 'Diagnostics: never-hit / long-unused / low-value memory ids.',
-        implementation: 'getDiagnostics', invocation: { kind: 'direct' }, parameters: [],
-        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#Diagnostics', create: () => z.object({
-          neverHit: z.array(z.number()), longUnused: z.array(z.number()), lowValue: z.array(z.number()),
-        }) },
-      },
-      'dsh-memory/getAudit': {
-        service: 'memoryRemote', description: 'Audit history of one memory.',
-        implementation: 'getAudit', invocation: { kind: 'direct' },
-        parameters: [{ name: 'input', wire: 'input', source: 'json',
-          codec: codec(idInput, 'dsh-memory/types#MemoryIdInput'),
-          strictCodec: codec(() => idInput().strict(), 'dsh-memory/types#MemoryIdInputStrict') }],
-        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#AuditResult', create: () => z.object({
-          items: z.array(z.object({
-            id: z.number(), memory_id: z.number(), op: z.string(), origin: z.string(),
-            before: z.string().nullable(), after: z.string().nullable(), at: z.number(),
-          })), memory: memorySchema.nullable(),
-        }) },
-      },
-      'dsh-memory/getHitTrend': {
-        service: 'memoryRemote', description: 'Daily hit trend (last 14 days) from the reviews log.',
-        implementation: 'getHitTrend', invocation: { kind: 'direct' }, parameters: [],
-        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#HitTrend', create: () => z.object({
-          items: z.array(z.object({ day: z.string(), used: z.number(), total: z.number() })),
-        }) },
-      },
-      'dsh-memory/getRecentSnippets': {
-        service: 'memoryRemote', description: 'Recent active memory snippets (test-mode helper).',
-        implementation: 'getRecentSnippets', invocation: { kind: 'direct' }, parameters: [],
-        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#RecentSnippets', create: () => z.object({
-          items: z.array(z.object({ id: z.number(), text: z.string(), source_session: z.string().nullable() })),
-        }) },
-      },
-      'dsh-memory/rollback': {
-        service: 'memoryRemote', description: 'Roll back one memory to the state before an audit entry.',
-        implementation: 'rollback', invocation: { kind: 'direct' },
-        parameters: [{ name: 'input', wire: 'input', source: 'json',
-          codec: codec(() => z.object({ auditId: z.number(), expected_updated_at: z.number().optional() }), 'dsh-memory/types#RollbackInput'),
-          strictCodec: codec(() => z.object({ auditId: z.number(), expected_updated_at: z.number().optional() }).strict(), 'dsh-memory/types#RollbackInputStrict') }],
-        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#RollbackResult', create: () => z.union([
-          z.object({ ok: z.literal(true), id: z.number() }),
-          z.object({ ok: z.literal(false), error: z.object({ message: z.string() }) }),
-        ]) },
-      },
-    },
-  }, z)
-}
 
 /**
  * Register the read-only remote namespace. Returns a disposer if the context
@@ -424,39 +255,8 @@ export function registerMemoryRemote(ctx: Context, store: MemoryStore, service?:
   // 1) Provide the service so Gateway invocation can `ctx.get('memoryRemote')`.
   const disposeService = ctx.provide('memoryRemote', remote as never)
 
-  // 2) Register descriptors with the Typert registry so the Gateway can
-  // discover and DISPATCH `memory/*` endpoints:
-  //  - `typert.local.register` (host face): gateway `claimsEndpoint` checks
-  //    `typert.local.get(endpoint)` FIRST — this is what makes parameterised
-  //    endpoints reachable (bugs #32/#33; remotes.register alone is the client
-  //    face and is NOT consulted by claimsEndpoint).
-  //  - `typert.remotes.register` (client face): kept for browser consumers.
-  const typert = (ctx as unknown as {
-    typert?: {
-      local?: { register(c: { package: string; face: string; schemas: readonly unknown[]; invocations: readonly unknown[] }): () => void }
-      remotes?: { register(c: { package: string; descriptors: unknown }): () => void }
-    }
-  }).typert
-  let disposeRegistry: (() => void) | undefined
-  try {
-    disposeRegistry = typert?.local?.register?.({
-      package: info.package,
-      face: 'host',
-      schemas: [],
-      invocations: info.descriptors,
-    })
-  } catch (err) {
-    console.error('[dsh-memory] typert.local.register failed:', err instanceof Error ? err.message : err)
-  }
-  try {
-    disposeRegistry = typert?.remotes?.register?.({
-      package: info.package,
-      descriptors: info.descriptors,
-    })
-  } catch { /* fail-open: registry may not be mounted in all profiles */ }
-
-  return () => {
-    disposeRegistry?.()
-    disposeService()
-  }
+  // Descriptors are registered in the HOST realm by dsh-typert-loader via the
+  // `./typert` artifact (typert-host.ts) — plugin-scope registration is not
+  // visible to the gateway's registry (registry realm isolation).
+  return disposeService
 }
