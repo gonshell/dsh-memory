@@ -31,32 +31,111 @@
 - commit 消息必须带禅道 ID，格式：`<type>: <摘要> (T<id>)` 或 `refs #<id>`。
 - 不要在本目录提交 deepseek-harness 仓库内容。
 
-## 禅道驱动的开发闭环（执行态的唯一事实源 = 禅道）
+## 角色与协同（AI 四角色 + 用户验收）
 
-**总原则**：禅道是"任务做没做、做到哪、有没有 bug"的唯一事实源；Obsidian 是"设计与知识"的唯一事实源；git 是"代码变更历史"的事实源。三者分工，**禁止把执行状态抄进 md 文档**（版本历史/事故根因进 `CHANGELOG.md`；流程状态不进 vault；仓库内 docs 同理）。
+### 角色定义
+| 角色 | 标签 | 拥有对象 | 可推进 | 禁止 | 产出物 |
+|---|---|---|---|---|---|
+| **AI产品师** | `[AI-产品师]` | story | draft→active；需求变更（新建变更 story 链接原 story） | 不 close story；不改已确认的 verify | 需求分析 md、story spec/verify |
+| **AI开发者** | `[AI-开发者]` | task、bug(修复侧) | task start→doing→finish；bug confirm/resolve(fixed)；build create | 不 close task/bug；不改 verify；**无审查通过不得建 build** | 技术方案 md、commit、build |
+| **AI代码审查** | `[AI-审查]` | 审查报告、缺陷 bug | 出具结论（通过/有条件通过/不通过）；提审查发现的 bug | **不改代码（只审）**；不 close bug；审查未通过不得进入构建 | `docs/review/REVIEW-*.md` |
+| **AI测试员** | `[AI-测试员]` | testcase、testtask、bug(提交侧) | 建用例；执行用例(pass/fail/block)；提 bug；bug 验证结论 | 不 close bug；不判"验收通过" | 用例、执行记录、bug、测试报告初稿 |
+| **用户（验收人）** | — | 一切终态 | 确认需求/技术方案；close task/bug/story；生成正式测试报告；建 release；验收产品 | — | 确认记录 |
 
-### 闭环的七个环节（每个任务都要走完）
-1. **读需求/分析任务**：`zentao --format json story get <id>` 读 spec/验收；`zentao --format json task list 4` 看任务与依赖。
-2. **拉取任务（start）**：`zentao task start <id> --task-id <id> --real-started '...' --assigned-to admin`。
-3. **开发 + git 提交**：写代码 → `tsc --noEmit` → `build` → commit（带禅道 ID）。
-4. **报进度/完成（finish）**：`zentao task finish <id> ...`——**任务/需求/bug 的终态操作（task close/story close/bug close）一律由用户确认后执行，我只提交证据标"待用户确认"**。
-5. **测试**：`test/smoke.mjs` + 打包装机。发现缺陷 → 提 bug。**测试环境一律以 dsh-harness-test 为准**。
-6. **提/修 BUG（bug 闭环）**：提 → 修 + commit（带 bug ID）→ resolve(fixed) + 整理证据 → **close 由用户执行**。
-7. **docs 收尾**：版本变更进 `CHANGELOG.md`；架构/设计进 Obsidian；执行状态进禅道。
+**账号与追溯**：AI 四角色共用禅道 `admin` 账号，所有写操作备注/描述**必须打角色标签**（`[AI-开发者]` 等）。
 
-### 文档更新规则
+### 五条门禁（硬规则）
+1. **无 verify 的 story 不得进入开发**——验收标准是测试用例的唯一来源。
+2. **无审查通过结论不得建 build**——AI 代码审查是构建前的强制门。
+3. **build 名 = 版本号**（如 `v0.5.13`），构建与 tag 不搞两套。
+4. **bug close / task close / story close / 回归失败 activate——只能由用户执行**。
+5. **bug 修复必须挂 commit**（commit 消息带 bug ID）。
+
+## 完整流转（九环节）
+
+```
+① 需求   你提想法 → [AI-产品师] story(spec+verify) + REQ md + Obsidian 背景
+         → 你确认需求
+② 分解   [AI-产品师] 分解 task（每 task 引 AC 编号）
+③ 方案   [AI-开发者] task start → TECH md → 你确认技术方案
+④ 开发   [AI-开发者] 编码 → tsc/build → commit → task finish(附证据)
+⑤ 审查   [AI-审查] 逐条对照 AC + 铁律 + .d.ts + 真机契约 → 出结论
+         ├─ 不通过: 提 bug(P0/P1) → [AI-开发者] 修 → 回 ⑤
+         └─ 通过/有条件通过(仅P2/P3): 门禁放行
+⑥ 构建   [AI-开发者] build create（版本号=build名）→ 提交测试 → 生成测试单
+⑦ 测试   [AI-测试员] 关联用例 → 执行 → 记录结果
+         ├─ 失败: 提 bug → [AI-开发者] 修 → [AI-测试员] 验证 → 你 close
+         └─ 全通过
+⑧ 报告   [AI-测试员] 出 REPORT md（通过率/遗留bug）→ 你生成禅道正式测试报告
+⑨ 验收   [AI-测试员] 无 → 你 close task/story + 建 release + 验收产品
+         → [AI-开发者] RELEASE/BUILDS/CHANGELOG 落本地 md
+```
+
+## 文档三库分工（一个事实只有一个权威）
+
+**判定原则**：会「变」的状态只进禅道；长期知识进 Obsidian；可执行细节与证据进本地 md。
+
+| 内容 | 禅道（状态/验收权威） | Obsidian（知识权威） | 本地 md（细节/证据权威） |
+|---|---|---|---|
+| 需求背景 | story spec | `dsh/DSH-REQ-*.md` | `docs/req/REQ-*.md` |
+| 验收标准 AC | **story verify** | — | REQ 内 AC 编号副本 |
+| 需求变更 | 新变更 story（链接原） | 变更理由 | 原 REQ + 新 REQ 链接 |
+| 产品设计 | — | **`DSH-0X`（DSH-04/06）** | 只留指针 |
+| 技术方案 | task desc 摘要 | 架构摘要 | **`docs/tech/TECH-*.md`** |
+| 算法/机制/真机铁律 | — | **`DSH-04`/`DSH-07`** | — |
+| 代码审查 | 缺陷→bug；结论摘要进 task 备注 | — | **`docs/review/REVIEW-*.md`** |
+| build | **build 对象** | — | `release/BUILDS.md` 一行 |
+| 测试用例 | **testcase 对象** | — | `test/CASES-*.md` 副本 |
+| 用例执行结果 | **testtask 记录** | — | `test/REPORT-*.md` 明细 |
+| Bug | **bug 对象全文** | — | — |
+| 测试报告 | 正式（系统生成） | — | **`test/REPORT-*` 明细** |
+| release | **release 对象** | — | `release/RELEASE-*.md` |
+| 版本历史/事故根因 | — | 机制教训可进 DSH-07 | **`CHANGELOG.md`** |
+| 打包/装机/冒烟 | — | — | **`SMOKE.md`** |
+| 部署运维 | — | 环境事实 DSH-01 | `docs/ops/DEPLOY-*.md` |
+| 索引 | — | DSH-00 | **`NOTES.md`（只放链接）** |
+| 规范/角色/铁律 | — | — | **`AGENTS.md`** |
+| 任务状态/工时/指派 | **task 对象** | — | 不写 |
+
+**三条防漂移规则**：
+1. 状态永不进 md/Obsidian（md 只写文档自身 `status: draft|approved|obsolete`）。
+2. 同一内容不写两遍正文，三库互相用链接/ID 引用。
+3. 每个文档头部必须带 `zentao:` 关联 ID，保证反向追溯。
+
+## 目录结构
+```
+dsh-memory/
+├── AGENTS.md  NOTES.md  README.md  CHANGELOG.md  SMOKE.md
+├── docs/req/     REQ-<storyID>-<slug>.md       AI产品师
+├── docs/tech/    TECH-<taskID>-<slug>.md       AI开发者
+├── docs/review/  REVIEW-<date>.md              AI代码审查
+├── docs/ops/     DEPLOY-*.md                   AI开发者
+├── test/         CASES-*.md  REPORT-*.md  smoke.mjs  integration-*.mjs
+├── release/      BUILDS.md  RELEASE-<ver>.md
+├── artifacts/    历史 tgz（gitignore）
+├── src/  dist/（gitignore）  scripts/
+```
+
+## 文档更新规则
 | 信息类型 | 写到哪里 | 不写到哪里 |
 |---|---|---|
-| 版本变更/事故根因/根因分析 | 仓库 `CHANGELOG.md` | 不写进 AGENTS.md |
+| 版本变更/事故根因 | 仓库 `CHANGELOG.md` | 不写进 AGENTS.md |
 | 架构/算法/设计决策 | Obsidian `dsh/DSH-0*.md`（REST API PUT） | 不写仓库 docs 的"状态"字段 |
-| 需求/任务/bug 的执行状态与工时 | **禅道**（唯一） | 不写进任何 md |
+| 需求/任务/bug 执行状态与工时 | **禅道**（唯一） | 不写进任何 md |
 | 代码变更历史 | git commit | 不复制进 md |
-| 构建/安装/配置命令 | 仓库 `README.md`、`SMOKE.md` | 不放设计全文 |
-| 资料访问入口（API 地址、索引） | 仓库 `NOTES.md`（key 用 `$OBSIDIAN_KEY`） | 不放凭据、不放全文 |
+| 构建/安装/配置命令 | `README.md`、`SMOKE.md` | 不放设计全文 |
+| 资料访问入口 | `NOTES.md`（只放索引，key 用 `$OBSIDIAN_KEY`） | 不放凭据、不放全文 |
 | 开发规范与闭环流程 | 本文件 `AGENTS.md` | 不放具体状态数据 |
 
-### 禅道 CLI 速查
-- 读：`zentao --format json story get <id>` / `task get <id>` / `bug get <id>`
-- 列表：`zentao --format json task list 4` / `story list --scope executions --scope-id 4` / `bug list --scope products --scope-id 1`
-- 流转：`task start|update|finish|close` / `bug create|confirm|resolve|close|activate`
+## 禅道 CLI 速查
+- 读：`zentao --format json story get <id>` / `task get <id>` / `bug get <id>` / `testcase get <id>` / `testtask list --execution 4` / `build list --execution 4`
+- 列表：`task list 4` / `story list --scope executions --scope-id 4` / `bug list --scope products --scope-id 1`
+- 流转：`task start|finish` / `bug create|confirm|resolve|activate` / `testcase create` / `testtask create` / `build create` / `release create`
+- 终态（仅用户执行）：`task close` / `story close` / `bug close`
 - 写操作前先确认字段必填项（`zentao <cmd> --help`）。
+
+**已知 CLI 坑（实战）**：
+- `story list` **不返回 verify**，必须 `story get <id>` 或 REST API 读。
+- CLI `story update` **不支持 `--verify`**；写 verify 走 REST：`PUT http://zentao:80/api.php/v1/stories/<id>`，头 `Token: $(zentao token)`，体 `{"verify":"..."}`。
+- `testcase` 只有 CRUD，**无"执行用例"命令**；执行结果需 GUI 或 API。
+- `testreport` 无独立命令：测试报告由 testtask 在 GUI 生成。

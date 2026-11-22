@@ -4,7 +4,8 @@
 
 ## Obsidian 笔记（通过 REST API 访问，非本地挂载）
 > 旧记录写 vault 在 `/workspace/obsidian/vault`（容器 `/vault`），该路径本机不存在；实际用 Obsidian Local REST API 访问。
-> API key **不入 git**：从环境变量 `OBSIDIAN_KEY` 读取（key 由维护者提供）。
+> API key **不入 git**：本机已存于仓库根 `.obsidian.env`（0600，已 gitignore），或环境变量 `OBSIDIAN_KEY`。
+> 用法：`set -a; source ./.obsidian.env; set +a; ./scripts/sync-obsidian.sh`（把 `docs/obsidian/*.md` 推到 vault `dsh/`）。
 
 访问方式（bash）：
 ```bash
@@ -24,9 +25,26 @@ curl -sS --noproxy '*' -H "Authorization: Bearer $OBSIDIAN_KEY" \
 - `dsh/DSH-06-记忆可视化实施方案-产品UIUE技术.md` — 记忆可视化定稿方案（产品/UIUE/技术三层）
 - `dsh/DSH-07-原生RPC传输层真机事实.md` — 传输层/事件/FTS5 真机铁律（通道选择/作用域过滤/中文分词）
 - `dsh/DSH-03-需求与计划草案.md` — 待确认问题与写入禅道前确认清单
+- `dsh/DSH-08-工作体系-角色与三库协同.md` — 五角色/九环节/三库分工（AGENTS.md 的知识版）
+- `dsh/DSH-REQ-*.md` — 各需求背景与目标（story 的 Obsidian 侧）
+
+## 本地文档索引（与 Obsidian/禅道互补，不重复正文）
+- `AGENTS.md` — 规范：五角色/五门禁/九环节/三库分工
+- `docs/req/REQ-*.md` — 需求分析（AI产品师），模板 `docs/req/_TEMPLATE.md`
+- `docs/tech/TECH-*.md` — 技术方案（AI开发者），模板 `docs/tech/_TEMPLATE.md`
+- `docs/review/REVIEW-*.md` — 代码审查报告（AI审查），模板 `docs/review/_TEMPLATE.md`
+- `docs/ops/DEPLOY-*.md` — 部署运维手册
+- `test/CASES-*.md` — 测试用例副本（权威在禅道 testcase）
+- `test/REPORT-*.md` — 测试报告明细（正式版在禅道 testreport）
+- `release/BUILDS.md` — 构建清单（build 名=版本号）
+- `release/RELEASE-*.md` — 发布说明
+- `CHANGELOG.md` — 版本历史与事故根因
+- `SMOKE.md` — 打包/装机/冒烟清单
+- `artifacts/` — 历史 tgz（不入 git）
+- `docs/ARCHIVE-WORKPLAN-2026-11-18.md` — 废弃的历史规划快照（仅存档）
 
 ## 禅道（产品 dsh #1，项目 #3，迭代 #4，截止 2026-11-24）
-需求（story）：
+需求（story #6~#20）：
 - #6 记忆捕获与写入 · #7 记忆存储与生命周期 · #8 遗忘与巩固引擎
 - #9 召回与注入 · #10 用户控制与可解释 · #11【暂缓·P2】记忆与知识转换
 - #12 配置与运维 · #13 插件包形态交付（独立插件包，无需源码）
