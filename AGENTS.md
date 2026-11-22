@@ -39,7 +39,7 @@
 1. **读需求/分析任务**：`zentao --format json story get <id>` 读 spec/验收；`zentao --format json task list 4` 看任务与依赖。
 2. **拉取任务（start）**：`zentao task start <id> --task-id <id> --real-started '...' --assigned-to admin`。
 3. **开发 + git 提交**：写代码 → `tsc --noEmit` → `build` → commit（带禅道 ID）。
-4. **报进度/完成（finish）**：`zentao task finish <id> ...`——**任务/需求/bug 的终态操作（finish/close/story close）一律由用户确认后执行，我只提交证据标"待用户确认"**。
+4. **报进度/完成（finish）**：`zentao task finish <id> ...`——**任务/需求/bug 的终态操作（task close/story close/bug close）一律由用户确认后执行，我只提交证据标"待用户确认"**。
 5. **测试**：`test/smoke.mjs` + 打包装机。发现缺陷 → 提 bug。**测试环境一律以 dsh-harness-test 为准**。
 6. **提/修 BUG（bug 闭环）**：提 → 修 + commit（带 bug ID）→ resolve(fixed) + 整理证据 → **close 由用户执行**。
 7. **docs 收尾**：版本变更进 `CHANGELOG.md`；架构/设计进 Obsidian；执行状态进禅道。
