@@ -148,6 +148,11 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
   if (!cols.some((c) => c.name === 'origin')) {
     db.exec("ALTER TABLE memories ADD COLUMN origin TEXT NOT NULL DEFAULT 'auto'")
   }
+  // BUG #39: reviews need the session id for the human-readable hit timeline.
+  const rcols = db.prepare('PRAGMA table_info(reviews)').all() as { name: string }[]
+  if (!rcols.some((c) => c.name === 'session_id')) {
+    db.exec('ALTER TABLE reviews ADD COLUMN session_id TEXT')
+  }
   // BUG #9 follow-up: rebuild the FTS index so existing memories get the
   // CJK-presegmented index text (older rows were indexed as whole sentences
   // and were unmatchable by Chinese queries).
@@ -314,10 +319,10 @@ export class MemoryStore {
   }
 
   /** Append a review/hit log entry. */
-  logReview(memoryId: number, at: number, grade: number | null, usedInAnswer: boolean, scoreSnapshot?: string): void {
+  logReview(memoryId: number, at: number, grade: number | null, usedInAnswer: boolean, scoreSnapshot?: string, sessionId?: string): void {
     this.db.prepare(
-      'INSERT INTO reviews (memory_id, at, grade, used_in_answer, score_snapshot) VALUES (?, ?, ?, ?, ?)'
-    ).run(memoryId, at, grade, usedInAnswer ? 1 : 0, scoreSnapshot ?? null)
+      'INSERT INTO reviews (memory_id, at, grade, used_in_answer, score_snapshot, session_id) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(memoryId, at, grade, usedInAnswer ? 1 : 0, scoreSnapshot ?? null, sessionId ?? null)
   }
 
   // ---- Read-only queries for the visualization RPC (T17) ----
@@ -350,7 +355,7 @@ export class MemoryStore {
   }
 
   /** Hit/review history for one memory. */
-  reviewsOf(memoryId: number): { id: number; memory_id: number; at: number; grade: number | null; used_in_answer: number; score_snapshot: string | null }[] {
+  reviewsOf(memoryId: number): { id: number; memory_id: number; at: number; grade: number | null; used_in_answer: number; score_snapshot: string | null; session_id: string | null }[] {
     return this.db.prepare('SELECT * FROM reviews WHERE memory_id = ? ORDER BY at ASC').all(memoryId) as never
   }
 

@@ -145,7 +145,7 @@ export class MemoryService {
         'UPDATE memories SET stability = ?, lapse_count = lapse_count + 1, updated_at = ? WHERE id = ?'
       ).run(s, now, id)
     }
-    this.store.logReview(id, now, grade, usedInAnswer, snapshot)
+    this.store.logReview(id, now, grade, usedInAnswer, snapshot, sessionId || undefined)
   }
 
   /** Daily decay sweep: archive low-value, low-R, old memories (soft delete). */

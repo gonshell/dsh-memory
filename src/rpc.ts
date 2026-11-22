@@ -61,7 +61,13 @@ export class MemoryRemote extends TypertRemoteService {
   }
 
   getHitHistory(input: { id: number }) {
-    return { items: this.store.reviewsOf(Number(input.id)) }
+    return {
+      items: this.store.reviewsOf(Number(input.id)).map((r) => ({
+        id: r.id, memory_id: r.memory_id, at: r.at,
+        grade: r.grade, used_in_answer: r.used_in_answer,
+        score_snapshot: r.score_snapshot, sessionId: r.session_id,
+      })),
+    }
   }
 
   getStats() {

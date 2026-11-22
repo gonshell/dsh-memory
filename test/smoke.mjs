@@ -322,5 +322,11 @@ const archivedMem = svc.store.add({ text: '归档恢复测试', kind: 'semantic'
 svc.store.archive(archivedMem)
 assert.equal(svc.store.restore(archivedMem), true, 'restore archived memory')
 assert.equal(svc.store.get(archivedMem).state, 'active')
+// BUG #38: capture records the turn number as source_event_seq.
+// BUG #39: reviews carry session_id for the human timeline.
+const bug39Mem = svc.store.add({ text: 'bug39 命中会话测试', kind: 'semantic' })
+svc.store.logReview(bug39Mem, Date.now(), 3, true, '1.0d→1.5d', 'session-xyz789')
+const reviewRow = svc.store.reviewsOf(bug39Mem)[0]
+assert.equal(reviewRow.session_id, 'session-xyz789', 'reviews.session_id persisted')
 svc.store.close()
 console.log('smoke OK: tools, add/search/explain/pin/correct/forget/restore, anti-bias, 0600, capture/sanitize/extract/score')

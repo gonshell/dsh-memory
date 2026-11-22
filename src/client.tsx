@@ -269,7 +269,9 @@ function DetailDrawer() {
       </div>
       <dl>
         <dt>来源会话 / 事件</dt><dd>
-          {item?.source_session ? <>会话 <code>{item.source_session.slice(0, 8)}</code> 于 {item.source_event_seq != null ? `第 ${item.source_event_seq} 条消息` : '—'}
+          {item?.source_session ? <>会话 <code>{item.source_session.slice(0, 8)}</code>
+            {item.source_event_seq != null ? <> · 第 {item.source_event_seq} 轮</> : null}
+            · {new Date(item.created_at).toLocaleDateString()}
             <span className="dsh-memory__hint">（原文见下方片段）</span></>
             : '手动添加（无会话来源）'}
         </dd>
@@ -293,10 +295,14 @@ function DetailDrawer() {
       <pre className="dsh-memory__snippet">{d.source_snippet ?? '—'}</pre>
       <h4>命中历史</h4>
       {s.hitHistory.length === 0 ? <p className="dsh-memory__empty">还没被用过——这条记忆尚未在任何会话中被召回。</p> :
-        <ul className="dsh-memory__timeline">{s.hitHistory.map((h) => <li key={h.id}>
-          {new Date(h.at).toLocaleString()} · {h.used_in_answer ? '用于回答' : '仅召回'}
-          {h.score_snapshot ? <>（稳定性变化 {h.score_snapshot}）</> : null}
-        </li>)}</ul>}
+        <ul className="dsh-memory__timeline">
+          {/* BUG #39: prepend the synthetic 创建 entry (T36 result type). */}
+          <li>{item ? new Date(item.created_at).toLocaleString() : ''} · 创建（会话中自动捕获或手动添加）</li>
+          {s.hitHistory.map((h) => <li key={h.id}>
+            {new Date(h.at).toLocaleString()} · 会话 {h.sessionId ? <code>{h.sessionId.slice(0, 8)}</code> : '—'} · {h.used_in_answer ? '用于回答' : '仅召回'}
+            {h.score_snapshot ? <>（稳定性变化 {h.score_snapshot}）</> : null}
+          </li>)}
+        </ul>}
       {item ? <><h4>衰减曲线</h4><DecayCurve item={item} history={s.hitHistory} lastReviewAt={d.last_review_at} /></> : null}
       <h4>审计历史（可回滚）</h4>
       {s.audit.length === 0 ? <p className="dsh-memory__empty">暂无写操作记录。</p> :

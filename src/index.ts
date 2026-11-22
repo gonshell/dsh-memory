@@ -203,6 +203,8 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
             scope_type: 'user',
             value_score: c.valueScore,
             source_session: turn.sessionId,
+            // BUG #38: record the turn number as the source event ordinal.
+            source_event_seq: turn.turn,
           })
         }
       },

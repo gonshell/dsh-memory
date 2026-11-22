@@ -86,6 +86,7 @@ export function createMemoryRemoteInfo() {
         result: { mode: 'strict', typeSymbol: 'dsh-memory/types#MemoryHitHistory', create: () => z.object({ items: z.array(z.object({
           id: z.number(), memory_id: z.number(), at: z.number(),
           grade: z.number().nullable(), used_in_answer: z.number(), score_snapshot: z.string().nullable(),
+          sessionId: z.string().nullable(),
         })) }) },
       },
       'dsh-memory/getStats': {
