@@ -82,3 +82,8 @@
 .dsh-memory__trend-bar { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 9px; opacity: 0.7; }
 .dsh-memory__trend-stack { width: 12px; display: flex; flex-direction: column; justify-content: flex-end; background: color-mix(in srgb, currentColor 10%, transparent); }
 .dsh-memory__trend-used { background: #5b8def; }
+
+/* T33/T34: diagnostics table */
+.dsh-memory__diag-table { width: 100%; border-collapse: collapse; font-size: 12px; margin: 4px 0 8px; }
+.dsh-memory__diag-table th, .dsh-memory__diag-table td { padding: 4px 6px; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); text-align: left; vertical-align: top; }
+.dsh-memory__diag-table th { opacity: 0.6; font-weight: 500; }

@@ -17,6 +17,14 @@ export type MemoryState = 'active' | 'archived' | 'tombstone'
 /** origin (T26/story #17): auto-extracted vs user-created vs user-edited. */
 export type MemoryOrigin = 'auto' | 'manual' | 'human_edited'
 
+/** T33: diagnostic table row (id + summary, avoids N+1 get() calls). */
+export interface DiagItem {
+  id: number
+  text: string
+  kind: string
+  updatedAt: number
+}
+
 export interface MemoryRow {
   id: number
   text: string
@@ -494,15 +502,24 @@ export class MemoryStore {
   }
 
   /** Diagnostics: never-hit / long-unused / low-value active memories. */
-  diagnostics(now = Date.now()): { neverHit: number[]; longUnused: number[]; lowValue: number[] } {
+  /** T33: one diagnostic entry with summary fields (no client-side N+1). */
+  diagnostics(now = Date.now()): {
+    neverHit: DiagItem[]; longUnused: DiagItem[]; lowValue: DiagItem[]
+  } {
     const active = this.activeMemories()
-    const neverHit: number[] = []
-    const longUnused: number[] = []
-    const lowValue: number[] = []
+    const neverHit: DiagItem[] = []
+    const longUnused: DiagItem[] = []
+    const lowValue: DiagItem[] = []
     for (const m of active) {
-      if (m.reinforcement_count <= 1) neverHit.push(m.id)
-      if (now - m.last_review_at > 30 * 86_400_000) longUnused.push(m.id)
-      if (m.value_score < 0.3) lowValue.push(m.id)
+      const item: DiagItem = {
+        id: m.id,
+        text: m.text.length > 40 ? `${m.text.slice(0, 40)}…` : m.text,
+        kind: m.kind,
+        updatedAt: m.updated_at,
+      }
+      if (m.reinforcement_count <= 1) neverHit.push(item)
+      if (now - m.last_review_at > 30 * 86_400_000) longUnused.push(item)
+      if (m.value_score < 0.3) lowValue.push(item)
     }
     return { neverHit, longUnused, lowValue }
   }

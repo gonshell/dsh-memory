@@ -50,7 +50,7 @@ interface StoreState {
   stats: any | null; diagnostics: any | null
   preview: any | null; previewQuery: string; previewLoading: boolean; previewError: string | null
   actionError: string | null; confirm: { op: string; id?: number; text?: string; auditId?: number } | null
-  hitHistory: any[]; audit: any[]; editText: string; version: string | null
+  hitHistory: any[]; audit: any[]; editText: string; version: string | null; fromInsights: boolean
   trend: any[]; recentSnippets: any[]
   loading: boolean; error: string | null
 }
@@ -60,7 +60,7 @@ const initialState: StoreState = {
   filter: { kind: '', tier: '', state: '', query: '' }, page: 1, pageSize,
   selected: null, detail: null, detailLoading: false, detailError: null,
   stats: null, diagnostics: null, preview: null, previewQuery: '', previewLoading: false, previewError: null,
-  actionError: null, confirm: null, hitHistory: [], audit: [], editText: '', version: null,
+  actionError: null, confirm: null, hitHistory: [], audit: [], editText: '', version: null, fromInsights: false,
   trend: [], recentSnippets: [], loading: false, error: null,
 }
 let state = initialState
@@ -137,7 +137,7 @@ async function doMutate(op: string, id?: number, text?: string, auditId?: number
   if (keepId != null) await loadDetail(keepId)
 }
 function openFromDiagnostics(id: number) {
-  setState({ view: 'library', mode: 'browse' })
+  setState({ view: 'library', mode: 'browse', fromInsights: true })
   void loadDetail(id)
 }
 
@@ -350,6 +350,7 @@ function LibraryView() {
     void loadList()
     void loadExtras()
   }, [])
+
   const f = s.filter
   const rows = s.items.filter((m) =>
     (!f.kind || m.kind === f.kind) && (!f.tier || m.tier === f.tier) &&
@@ -358,6 +359,9 @@ function LibraryView() {
   const pageRows = rows.slice((s.page - 1) * s.pageSize, s.page * s.pageSize)
   const pages = Math.max(1, Math.ceil(rows.length / s.pageSize))
   return <div className="dsh-memory__library">
+    {s.fromInsights ? <p style={{ margin: '0 0 6px' }}>
+      <button type="button" className="dsh-memory__link" onClick={() => { setState({ view: 'insights', fromInsights: false }); void loadInsights() }}>←返回全局洞察</button>
+    </p> : null}
     <div className="dsh-memory__toolbar">
       <div className="dsh-memory__mode-switch" role="tablist">
         <button type="button" role="tab" aria-selected={s.mode === 'browse'} data-active={s.mode === 'browse'}
@@ -406,16 +410,105 @@ function MetricCard({ label, value, hint }: { label: string; value: string; hint
   </div>
 }
 
+
+/** T32: 14-day hit trend as SVG line + area fill, responsive label density. */
+function TrendChart({ trend }: { trend: Array<{ day: string; used: number; total: number }> }) {
+  const wrapRef = React.useRef<HTMLDivElement | null>(null)
+  const [width, setWidth] = React.useState(720)
+  const [hover, setHover] = React.useState<number | null>(null)
+  React.useEffect(() => {
+    if (!wrapRef.current) return
+    const el = wrapRef.current
+    const ro = new ResizeObserver((entries) => {
+      for (const e of entries) setWidth(Math.max(280, Math.round(e.contentRect.width)))
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const H = Math.min(220, Math.max(120, Math.round(window.innerHeight * 0.22)))
+  const PAD = { l: 28, r: 10, t: 10, b: 24 }
+  const W = width, innerW = W - PAD.l - PAD.r, innerH = H - PAD.t - PAD.b
+  const max = Math.max(1, ...trend.map((t) => t.total))
+  const n = trend.length
+  const x = (i: number) => PAD.l + (n <= 1 ? innerW / 2 : (i / (n - 1)) * innerW)
+  const y = (v: number) => PAD.t + innerH - (v / max) * innerH
+  const pts = trend.map((t, i) => `${x(i)},${y(t.total)}`).join(' ')
+  const area = `${PAD.l},${PAD.t + innerH} ${pts} ${PAD.l + innerW},${PAD.t + innerH}`
+  const usedPts = trend.map((t, i) => `${x(i)},${y(t.used)}`).join(' ')
+  // label density: narrow → every 3rd, else every day
+  const step = width < 420 ? 3 : width < 640 ? 2 : 1
+  return (
+    <div ref={wrapRef} style={{ width: '100%', maxWidth: 720, margin: '0 auto' }}>
+      <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label="命中趋势折线图">
+        <polygon points={area} fill="currentColor" opacity="0.08" />
+        <polyline points={pts} fill="none" stroke="currentColor" strokeWidth="2" opacity="0.75" />
+        <polyline points={usedPts} fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="4 3" opacity="0.55" />
+        {trend.map((t, i) => (
+          <g key={t.day} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
+            <circle cx={x(i)} cy={y(t.total)} r={hover === i ? 4 : 2.5} fill="currentColor" />
+            <rect x={x(i) - innerW / (2 * Math.max(1, n - 1))} y={PAD.t} width={innerW / Math.max(1, n - 1)} height={innerH} fill="transparent" />
+          </g>
+        ))}
+        {trend.map((t, i) => (i % step === 0
+          ? <text key={`x${t.day}`} x={x(i)} y={H - 6} textAnchor="middle" fontSize="9" opacity="0.6">{t.day.slice(5)}</text>
+          : null))}
+        <text x={2} y={PAD.t + 8} fontSize="9" opacity="0.6">{max}</text>
+        <text x={2} y={PAD.t + innerH} fontSize="9" opacity="0.6">0</text>
+      </svg>
+      {hover !== null && trend[hover] ? (
+        <p className="dsh-memory__hint" style={{ margin: '4px 0 0' }}>
+          {trend[hover].day}：用于回答 {trend[hover].used} / 总召回 {trend[hover].total}
+          {trend[hover].total > 0 ? `（${Math.round((trend[hover].used / trend[hover].total) * 100)}%）` : ''}
+        </p>
+      ) : <p className="dsh-memory__hint" style={{ margin: '4px 0 0' }}>实线=总召回，虚线=用于回答；悬浮查看数值。</p>}
+    </div>
+  )
+}
+
+/** T33: semantic copy per diagnostic group (aligned with store.diagnostics()). */
+const DIAG_GROUPS = [
+  { key: 'neverHit', title: '从未被用', meaning: '记忆注入后从未被用于回答（强化次数 ≤1）', advice: '若内容已过时可归档；仍相关则保留，会在后续会话中有机会被引用。' },
+  { key: 'longUnused', title: '久未复习', meaning: '超过 30 天没有被召回或复习', advice: '衰减引擎会自动降低其召回优先级；确定无用的可归档。' },
+  { key: 'lowValue', title: '低价值', meaning: '价值评分低于 0.3（内容偏临时性）', advice: '通常是临时任务细节，过期即可归档清理。' },
+] as const
+
+/** T34: archive/pin a diagnostic row in place via mutateMemory. */
+async function diagAction(op: 'archive' | 'pin', id: number) {
+  const r = await rpc('mutateMemory', { op, id })
+  if (r.ok && (r.value as any)?.ok) {
+    // remove row from local diagnostics view (T34: row disappears)
+    const dg = store.getSnapshot().diagnostics
+    if (dg) {
+      setState({ diagnostics: {
+        neverHit: dg.neverHit.filter((d: any) => d.id !== id),
+        longUnused: dg.longUnused.filter((d: any) => d.id !== id),
+        lowValue: dg.lowValue.filter((d: any) => d.id !== id),
+      } })
+      setState({ actionError: null })
+    }
+  } else {
+    setState({ actionError: (r as any).error?.message ?? '操作失败' })
+  }
+}
+
+/** T34: batch-archive a whole diagnostic group with confirmation. */
+async function diagBatchArchive(key: 'neverHit' | 'longUnused' | 'lowValue') {
+  const dg = store.getSnapshot().diagnostics
+  const items = (dg as any)?.[key] ?? []
+  for (const it of items) {
+    const r = await rpc('mutateMemory', { op: 'archive', id: it.id })
+    if (!(r.ok && (r.value as any)?.ok)) break
+  }
+  await loadInsights()
+}
+
 function InsightsView() {
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+  const [batchConfirm, setBatchConfirm] = React.useState<string | null>(null)
   useEffect(() => { void loadInsights() }, [])
   const st = s.stats
   const dg = s.diagnostics
-  const groups = dg ? [
-    { label: '从未命中（强化≤1）', ids: dg.neverHit ?? [] },
-    { label: '长期未用（>30天）', ids: dg.longUnused ?? [] },
-    { label: '低价值（<0.3）', ids: dg.lowValue ?? [] },
-  ] : []
+  const groups = dg ? DIAG_GROUPS.map((g) => ({ ...g, items: (dg as any)[g.key] ?? [] })) : []
   return <div className="dsh-memory__insights">
     {s.error ? <p className="dsh-memory__error" role="alert">记忆服务暂不可用（{s.error}）</p> : null}
     {st && st.injected === 0 ? <p className="dsh-memory__empty dsh-memory__zero-hint">
@@ -429,26 +522,37 @@ function InsightsView() {
       <MetricCard label="陈旧污染率" value={`${Math.round((st?.stalenessRate ?? 0) * 100)}%`} hint="注入中 R<0.2 或失效的比例；目标 ≤10%" />
     </div>
     <h4>命中趋势（近 14 天，用于回答 / 总召回）</h4>
-    {s.trend.length === 0 ? <p className="dsh-memory__empty">暂无趋势数据。</p> : <div className="dsh-memory__trend">
-      {s.trend.map((t: any) => {
-        const h = Math.max(2, Math.round((t.total / 6) * 40))
-        const u = Math.round((t.used / (t.total || 1)) * h)
-        return <div key={t.day} className="dsh-memory__trend-bar" title={`${t.day}: ${t.used}/${t.total}`}>
-          <div className="dsh-memory__trend-stack" style={{ height: h }}>
-            <div className="dsh-memory__trend-used" style={{ height: u }} />
-          </div><span>{t.day.slice(5)}</span>
-        </div>
-      })}
-    </div>}
-    <h4>诊断清单（点击直达记忆库详情）</h4>
-    {groups.map((g) => <div key={g.label} className="dsh-memory__diag-group">
-      <strong>{g.label}</strong>
-      <div className="dsh-memory__pick">
-        {g.ids.length === 0 ? <span className="dsh-memory__empty">无</span> :
-          g.ids.slice(0, 30).map((id: number) => <button key={id} type="button" className="dsh-memory__link" onClick={() => openFromDiagnostics(id)}>#{id}</button>)}
-      </div>
+    {s.trend.length === 0 ? <p className="dsh-memory__empty">暂无趋势数据。</p> : <TrendChart trend={s.trend} />}
+    <h4>诊断清单</h4>
+    {groups.map((g) => <div key={g.key} className="dsh-memory__diag-group">
+      <strong>{g.title}</strong>
+      <p className="dsh-memory__hint" style={{ margin: '2px 0 6px' }}>{g.meaning}。{g.advice}</p>
+      {g.items.length === 0 ? <p className="dsh-memory__empty">✅ 无此类记忆</p> : (
+        <table className="dsh-memory__diag-table">
+          <thead><tr><th>ID</th><th>内容摘要</th><th>类型</th><th>更新时间</th><th>操作</th></tr></thead>
+          <tbody>
+            {g.items.slice(0, 30).map((d: any) => <tr key={d.id}>
+              <td>{d.id}</td>
+              <td>{d.text}</td>
+              <td>{d.kind}</td>
+              <td>{new Date(d.updatedAt).toLocaleDateString()}</td>
+              <td>
+                <button type="button" className="dsh-memory__link" onClick={() => openFromDiagnostics(d.id)}>查看详情→</button>{' '}
+                <button type="button" className="dsh-memory__link" onClick={() => void diagAction('archive', d.id)}>归档</button>{' '}
+                <button type="button" className="dsh-memory__link" onClick={() => void diagAction('pin', d.id)}>固定</button>
+              </td>
+            </tr>)}
+          </tbody>
+        </table>
+      )}
+      {g.items.length > 0 ? (
+        batchConfirm === g.key
+          ? <span> 确认批量归档 {g.items.length} 条？ <button type="button" className="dsh-memory__link" onClick={() => { setBatchConfirm(null); void diagBatchArchive(g.key) }}>确认</button> <button type="button" className="dsh-memory__link" onClick={() => setBatchConfirm(null)}>取消</button></span>
+          : <button type="button" className="dsh-memory__link" onClick={() => setBatchConfirm(g.key)}>批量归档（确认）</button>
+      ) : null}
     </div>)}
-    <p className="dsh-memory__hint">全局指标 + 诊断清单均为只读；编辑请到「记忆库」打开条目详情。</p>
+    {s.actionError ? <p className="dsh-memory__error" role="alert">{s.actionError}</p> : null}
+    <p className="dsh-memory__hint">诊断项支持就地归档/固定（操作后行消失）；「查看详情→」跳转记忆库抽屉，可从顶部返回本页。</p>
   </div>
 }
 

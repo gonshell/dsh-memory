@@ -131,10 +131,12 @@ export function createMemoryRemoteInfo() {
         ]) },
       },
       'dsh-memory/getDiagnostics': {
-        service: 'memoryRemote', description: 'Diagnostics: never-hit / long-unused / low-value memory ids.',
+        service: 'memoryRemote', description: 'Diagnostics: never-hit / long-unused / low-value entries with summaries.',
         implementation: 'getDiagnostics', invocation: { kind: 'direct' }, parameters: [],
         result: { mode: 'strict', typeSymbol: 'dsh-memory/types#Diagnostics', create: () => z.object({
-          neverHit: z.array(z.number()), longUnused: z.array(z.number()), lowValue: z.array(z.number()),
+          neverHit: z.array(z.object({ id: z.number(), text: z.string(), kind: z.string(), updatedAt: z.number() })),
+          longUnused: z.array(z.object({ id: z.number(), text: z.string(), kind: z.string(), updatedAt: z.number() })),
+          lowValue: z.array(z.object({ id: z.number(), text: z.string(), kind: z.string(), updatedAt: z.number() })),
         }) },
       },
       'dsh-memory/getAudit': {
