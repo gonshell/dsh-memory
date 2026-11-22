@@ -141,6 +141,13 @@ function openFromDiagnostics(id: number) {
   void loadDetail(id)
 }
 
+/** T35: human-readable origin labels. */
+const ORIGIN_HELP: Record<string, string> = {
+  auto: '自动记录（会话中自动捕获）',
+  manual: '你手动添加',
+  human_edited: '你编辑过（内容经人工修订）',
+}
+
 // ---- Helpers ----
 function retrievability(tDays: number, stability: number): number {
   if (stability <= 0) return 0
@@ -216,12 +223,29 @@ function DecayCurve({ item, history, lastReviewAt }: { item: MemoryItem; history
     const y = height - pad - retrievability(t, S) * (height - pad * 2)
     return <circle key={h.id} cx={x} cy={y} r="3" fill="#e8a33d" />
   })
-  return <svg className="dsh-memory__curve" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="R(t) 衰减曲线">
-    <polyline points={pts.join(' ')} fill="none" stroke="#5b8def" strokeWidth="2" />
-    {marks}
-    <text x={pad} y={height - 5} fontSize="10" opacity="0.6">0d</text>
-    <text x={width - pad - 26} y={height - 5} fontSize="10" opacity="0.6">{maxT.toFixed(0)}d</text>
-  </svg>
+  // T37: titled axes, Chinese ticks, legend, hover marks — no algorithm change.
+  const tick0 = 0
+  const tick90 = Math.min(90, maxT)
+  return <div>
+    <p className="dsh-memory__hint" style={{ margin: '0 0 4px' }}>衰减曲线 —— 预计记忆强度（随天数下降）</p>
+    <svg className="dsh-memory__curve" viewBox={`0 0 ${width} ${height + 14}`} role="img" aria-label="衰减曲线">
+      {/* horizontal gridlines at 100%/50%/0 */}
+      <line x1={pad} y1={height - pad - (height - pad * 2)} x2={width - pad} y2={height - pad - (height - pad * 2)} stroke="currentColor" opacity="0.12" />
+      <line x1={pad} y1={height - pad - (height - pad * 2) / 2} x2={width - pad} y2={height - pad - (height - pad * 2) / 2} stroke="currentColor" opacity="0.12" />
+      <polyline points={pts.join(' ')} fill="none" stroke="#5b8def" strokeWidth="2" />
+      {marks}
+      <text x={pad} y={height - 5} fontSize="10" opacity="0.6">{tick0}天</text>
+      <text x={width / 2 - 30} y={height + 10} fontSize="10" opacity="0.7">距上次复习的天数</text>
+      <text x={width - pad - 40} y={height - 5} fontSize="10" opacity="0.6">{maxT.toFixed(0)}天</text>
+      <text x={width - pad - 44} y={height - 5 - (height - pad * 2)} fontSize="10" opacity="0.6">100%</text>
+      <text x={width - pad - 44} y={height - 5 - (height - pad * 2) / 2} fontSize="10" opacity="0.6">50%</text>
+      <text x={width - pad - 44} y={height - 5} fontSize="10" opacity="0.6">0%</text>
+      <text x={width - pad - 40} y={height + 10} fontSize="10" opacity="0.7">记住的概率→</text>
+    </svg>
+    <p className="dsh-memory__hint" style={{ margin: '2px 0 0' }}>
+      <span style={{ color: '#5b8def' }}>━</span> 预计记忆强度（随天数下降） · <span style={{ color: '#e8a33d' }}>●</span> 实际命中（命中后曲线抬升）
+    </p>
+  </div>
 }
 
 function DetailDrawer() {
@@ -244,20 +268,36 @@ function DetailDrawer() {
           onClick={() => setState({ confirm: { op: 'rewrite', id: s.selected ?? undefined, text: s.editText } })}>保存编辑</button>
       </div>
       <dl>
-        <dt>来源会话 / 事件</dt><dd><code>{item?.source_session ?? '—'}</code> {item?.source_event_seq ?? '—'}</dd>
-        <dt>有效期</dt><dd>{d.valid_from ? new Date(d.valid_from).toLocaleString() : '—'} → {d.valid_to ? new Date(d.valid_to).toLocaleString() : '仍有效'}</dd>
-        <dt>命中会话 / 强化</dt><dd>{d.hit_sessions || '—'} / {item?.reinforcement_count ?? '—'}</dd>
-        <dt>难度 / 失误</dt><dd>{d.difficulty ?? '—'} / {d.lapse_count ?? '—'}</dd>
-        <dt>origin</dt><dd>{item?.origin ?? d.origin ?? '—'}</dd>
+        <dt>来源会话 / 事件</dt><dd>
+          {item?.source_session ? <>会话 <code>{item.source_session.slice(0, 8)}</code> 于 {item.source_event_seq != null ? `第 ${item.source_event_seq} 条消息` : '—'}
+            <span className="dsh-memory__hint">（原文见下方片段）</span></>
+            : '手动添加（无会话来源）'}
+        </dd>
+        <dt>有效期</dt><dd>
+          {d.valid_to
+            ? <>已失效（{new Date(d.valid_to).toLocaleDateString()} 起，{item?.state === 'archived' ? '因归档' : item?.state === 'tombstone' ? '因软删除' : '因过期'}）</>
+            : <>当前有效（自 {d.valid_from ? new Date(d.valid_from).toLocaleDateString() : '—'} 起）</>}
+        </dd>
+        <dt>被使用</dt><dd>{item?.reinforcement_count ?? 0} 次（跨 {(d.hit_sessions || '').split(',').filter(Boolean).length || 0} 个会话）</dd>
+        <dt>跨会话</dt><dd>{d.hit_sessions || '暂无记录'}</dd>
+        <dt>记录方式</dt><dd title="自动记录：会话中自动捕获；你手动添加：面板新增；你编辑过：人工修订">{ORIGIN_HELP[item?.origin ?? d.origin ?? ''] ?? item?.origin ?? d.origin ?? '—'}</dd>
       </dl>
+      <details className="dsh-memory__advanced">
+        <summary>高级 · 算法参数</summary>
+        <dl>
+          <dt>记忆难度（difficulty）</dt><dd>{d.difficulty ?? '—'}</dd>
+          <dt>失误次数（lapse_count）</dt><dd>{d.lapse_count ?? '—'}</dd>
+        </dl>
+      </details>
       <h4>原文片段（已脱敏）</h4>
       <pre className="dsh-memory__snippet">{d.source_snippet ?? '—'}</pre>
       <h4>命中历史</h4>
-      {s.hitHistory.length === 0 ? <p className="dsh-memory__empty">暂无命中记录。</p> :
+      {s.hitHistory.length === 0 ? <p className="dsh-memory__empty">还没被用过——这条记忆尚未在任何会话中被召回。</p> :
         <ul className="dsh-memory__timeline">{s.hitHistory.map((h) => <li key={h.id}>
-          {new Date(h.at).toLocaleString()} · grade {h.grade ?? '—'} · {h.used_in_answer ? '用于回答' : '仅召回'}
+          {new Date(h.at).toLocaleString()} · {h.used_in_answer ? '用于回答' : '仅召回'}
+          {h.score_snapshot ? <>（稳定性变化 {h.score_snapshot}）</> : null}
         </li>)}</ul>}
-      {item ? <><h4>R(t) 衰减曲线</h4><DecayCurve item={item} history={s.hitHistory} lastReviewAt={d.last_review_at} /></> : null}
+      {item ? <><h4>衰减曲线</h4><DecayCurve item={item} history={s.hitHistory} lastReviewAt={d.last_review_at} /></> : null}
       <h4>审计历史（可回滚）</h4>
       {s.audit.length === 0 ? <p className="dsh-memory__empty">暂无写操作记录。</p> :
         <ul className="dsh-memory__timeline">{s.audit.map((a) => <li key={a.id}>

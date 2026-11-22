@@ -114,8 +114,10 @@ export class MemoryService {
       this.lastReinforced.set(key, now)
     }
     const r = retrievability(daysSince(row.last_review_at, now), row.stability)
+    let snapshot: string | undefined
     if (grade >= 2) {
       const s = reinforceStability(row.stability, row.difficulty, r, grade)
+      snapshot = `${row.stability.toFixed(1)}d→${s.toFixed(1)}d`
       const d = updateDifficulty(row.difficulty, grade)
       this.store.db.prepare(
         `UPDATE memories SET stability = ?, difficulty = ?, last_review_at = ?,
@@ -138,11 +140,12 @@ export class MemoryService {
       if (tier !== updated.tier) this.store.setTier(id, tier, now)
     } else {
       const s = Math.max(0.1, row.stability * 0.5)
+      snapshot = `${row.stability.toFixed(1)}d→${s.toFixed(1)}d（失误下降）`
       this.store.db.prepare(
         'UPDATE memories SET stability = ?, lapse_count = lapse_count + 1, updated_at = ? WHERE id = ?'
       ).run(s, now, id)
     }
-    this.store.logReview(id, now, grade, usedInAnswer)
+    this.store.logReview(id, now, grade, usedInAnswer, snapshot)
   }
 
   /** Daily decay sweep: archive low-value, low-R, old memories (soft delete). */
