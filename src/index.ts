@@ -9,7 +9,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { resolveConfig, type MemoryConfig } from './config.ts'
 import { defaultDbPath, openStore, type MemoryKind, type ScopeType } from './store.ts'
-import { MemoryService } from './service.ts'
+import { MemoryService , escapeUnsafeText } from './service.ts'
 import { registerCapture } from './capture.ts'
 import { extractCandidates } from './extract.ts'
 import { registerFirstTurnInjection } from './inject.ts'
@@ -77,6 +77,12 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
     },
     execute: async (args) => {
       try {
+        // BUG #40: tool writes participate in semantic dedup, same as capture.
+        const dup = mem.store.findDuplicate(args.text)
+        if (dup) {
+          mem.store.mergeDuplicate(dup.id)
+          return { id: dup.id, stored: true }
+        }
         const id = mem.store.add({
           text: args.text,
           kind: args.kind as MemoryKind | undefined,
@@ -84,6 +90,8 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
           scope_key: args.scope_key,
           value_score: args.value_score,
         })
+        // BUG #46: audit the tool-added row (origin 'manual' per tool contract).
+        mem.store.logAudit(id, 'add', 'manual', null, mem.store.get(id))
         return { id, stored: true }
       } catch {
         return { id: -1, stored: false }
@@ -118,7 +126,7 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
         const rows = mem.recall(args.query, undefined, args.topK ?? options.topK)
         const results = rows.map((x) => ({
           id: x.row.id,
-          text: x.row.text.replace(/</g, '\\u003c'),
+          text: escapeUnsafeText(x.row.text),
           score: Math.round(x.score * 1000) / 1000,
         }))
         return { results, count: results.length }
@@ -137,7 +145,13 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
       ok: { type: 'boolean', required: true },
     } }, render: (_a, v) => textBlock(v.ok ? 'Memory forgotten.' : 'Memory not found.') },
     execute: async (args) => {
-      try { return { ok: mem.store.forget(args.id) } } catch { return { ok: false } }
+      try {
+        const before = mem.store.get(args.id)
+        const ok = mem.store.forget(args.id)
+        // BUG #46: tool writes get audit rows too (story #17: 100% auditable).
+        if (ok && before) mem.store.logAudit(args.id, 'forget', 'auto', before, mem.store.get(args.id))
+        return { ok }
+      } catch { return { ok: false } }
     },
   }))
 
@@ -149,7 +163,12 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
       ok: { type: 'boolean', required: true },
     } }, render: (_a, v) => textBlock(v.ok ? 'Memory pinned.' : 'Memory not found.') },
     execute: async (args) => {
-      try { return { ok: mem.store.pin(args.id) } } catch { return { ok: false } }
+      try {
+        const before = mem.store.get(args.id)
+        const ok = mem.store.pin(args.id)
+        if (ok && before) mem.store.logAudit(args.id, 'pin', 'auto', before, mem.store.get(args.id))
+        return { ok }
+      } catch { return { ok: false } }
     },
   }))
 
@@ -164,7 +183,16 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
       id: { type: 'integer', required: true },
     } }, render: (_a, v) => textBlock(`Corrected as memory #${v.id}.`) },
     execute: async (args) => {
-      try { return { id: mem.store.correct(args.id, args.text) ?? -1 } } catch { return { id: -1 } }
+      try {
+        const before = mem.store.get(args.id)
+        const id = mem.store.correct(args.id, args.text)
+        // correct archives the old row and inserts a new one — audit both.
+        if (id != null && before) {
+          mem.store.logAudit(args.id, 'correct', 'auto', before, { id, text: args.text })
+          mem.store.logAudit(id, 'correct', 'auto', null, mem.store.get(id))
+        }
+        return { id: id ?? -1 }
+      } catch { return { id: -1 } }
     },
   }))
 

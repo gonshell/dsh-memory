@@ -294,10 +294,16 @@ function DetailDrawer() {
       <h4>原文片段（已脱敏）</h4>
       <pre className="dsh-memory__snippet">{d.source_snippet ?? '—'}</pre>
       <h4>命中历史</h4>
+      {/* BUG #43: archived/tombstoned memories stop being recalled — make the
+          history explicitly historical instead of implying ongoing usage. */}
+      {item && item.state !== 'active' ? <p className="dsh-memory__hint">
+        该记忆已{item.state === 'archived' ? '归档' : '软删除'}——自{new Date(d?.valid_to ?? Date.now()).toLocaleDateString()}起不再进入召回，以下为历史记录。
+      </p> : null}
       {s.hitHistory.length === 0 ? <p className="dsh-memory__empty">还没被用过——这条记忆尚未在任何会话中被召回。</p> :
         <ul className="dsh-memory__timeline">
           {/* BUG #39: prepend the synthetic 创建 entry (T36 result type). */}
-          <li>{item ? new Date(item.created_at).toLocaleString() : ''} · 创建（会话中自动捕获或手动添加）</li>
+          <li>{item ? new Date(item.created_at).toLocaleString() : ''} · 创建
+            {item?.origin === 'manual' ? '（你手动添加）' : item?.origin === 'human_edited' ? '（自动捕获，后经人工修订）' : '（会话中自动捕获）'}</li>
           {s.hitHistory.map((h) => <li key={h.id}>
             {new Date(h.at).toLocaleString()} · 会话 {h.sessionId ? <code>{h.sessionId.slice(0, 8)}</code> : '—'} · {h.used_in_answer ? '用于回答' : '仅召回'}
             {h.score_snapshot ? <>（稳定性变化 {h.score_snapshot}）</> : null}

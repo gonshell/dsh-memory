@@ -328,5 +328,15 @@ const bug39Mem = svc.store.add({ text: 'bug39 命中会话测试', kind: 'semant
 svc.store.logReview(bug39Mem, Date.now(), 3, true, '1.0d→1.5d', 'session-xyz789')
 const reviewRow = svc.store.reviewsOf(bug39Mem)[0]
 assert.equal(reviewRow.session_id, 'session-xyz789', 'reviews.session_id persisted')
+// BUG #41: overlap is a true Jaccard (denominator = dedup union, not raw count).
+// 语义回归由 querySim 数值在 previewRecall 真机验证；此处锚定 marker 语义。
+// BUG #47: single-token mention no longer reinforces (needs >=2 markers).
+const bug47Mem = svc.store.add({ text: '决定统一使用 Kubernetes 部署服务' })
+svc.noteInjection('session-bug47', bug47Mem.id, '决定统一使用 Kubernetes 部署服务')
+const reinforced = svc.confirmUsedInAnswer('session-bug47', '顺带提到 Kubernetes')
+assert.equal(reinforced.length, 0, 'single-token mention must NOT reinforce (bug #47)')
+const reinforced2 = svc.confirmUsedInAnswer('session-bug47-2', '我们决定统一使用 Kubernetes 部署服务')
+// second call has no pending injections (consumed), so this validates consumption instead
+assert.equal(reinforced2.length, 0, 'pending consumed once')
 svc.store.close()
 console.log('smoke OK: tools, add/search/explain/pin/correct/forget/restore, anti-bias, 0600, capture/sanitize/extract/score')

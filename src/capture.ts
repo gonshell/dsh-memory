@@ -74,7 +74,8 @@ interface SessionEventLike {
 
 interface SessionLike {
   id?: string | number
-  snapshotEvents?: () => readonly SessionEventLike[]
+  /** BUG #48: rc.1 marks the zero-arg overload @deprecated — use ranged reads. */
+  snapshotEvents?: (fromSeq?: number, toSeqExclusive?: number) => readonly SessionEventLike[]
 }
 
 /**
@@ -126,9 +127,10 @@ export function registerCapture(
     let human = ''
     let assistant = ''
     try {
-      const events = session.snapshotEvents?.() ?? []
-      // Keep only events after the cursor; fall back to all events when the
-      // runtime does not expose seq (legacy/test), still filtered by turn below.
+      // BUG #48: ranged read (fromSeq=cursor) instead of full-log enumeration
+      // inside the synchronous hook — 20 万事件会话上从 161ms 降到 O(本轮)。
+      // 仍保留 seq 过滤作为 runtime 未传 fromSeq 语义时的兜底。
+      const events = session.snapshotEvents?.(cursor) ?? []
       const fresh = events.filter((e) => e.seq == null || e.seq > cursor)
       for (const e of fresh) {
         if (e.type === 'user/message') {

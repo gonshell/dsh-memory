@@ -30,7 +30,7 @@ export function wrapUntrusted(items: ScoredMemory[], budgetChars: number): strin
   for (const item of items) {
     // BUG #16: escape backslashes FIRST so a literal "\u003c" in memory text
     // cannot be reconstructed into a real "<" after unescaping by the reader.
-    const escaped = item.row.text.replace(/\\/g, '\\\\').replace(/</g, '\\u003c')
+    const escaped = escapeUnsafeText(item.row.text)
     const line = `- [${item.row.kind}/${item.row.tier}] ${escaped}\n`
     if (body.length + line.length + header.length + footer.length > budgetChars) break
     body += line
@@ -46,7 +46,7 @@ export class MemoryService {
    * BUG #10: memories injected into a session, waiting to be confirmed as
    * "used in answer" at the next turn end. sessionId -> [{ id, marker }].
    */
-  private readonly pendingInjected = new Map<string, { id: number; marker: string }[]>()
+  private readonly pendingInjected = new Map<string, { id: number; markers: string[] }[]>()
 
   constructor(readonly store: MemoryStore, readonly options: MemoryOptions) {}
 
@@ -54,10 +54,13 @@ export class MemoryService {
   noteInjection(sessionId: string, id: number, text: string): void {
     if (!sessionId) return
     const list = this.pendingInjected.get(sessionId) ?? []
-    // A distinctive marker: a token from the memory text (CJK or word), min 2 chars.
+    // BUG #47: ONE token is too loose — an answer merely mentioning the same
+    // word (e.g. "顺带提到 Kubernetes") was counted as "used". Require the
+    // longest distinctive token AND its length ≥3, or any 2 distinctive
+    // tokens (checked in confirmUsedInAnswer).
     const tokens = (text.match(/[\p{L}\p{N}_]+/gu) ?? []).filter((t) => t.length >= 2)
-    const marker = tokens.sort((a, b) => b.length - a.length)[0] ?? text.slice(0, 6)
-    if (!list.some((x) => x.id === id)) list.push({ id, marker })
+    const markers = [...new Set(tokens.sort((a, b) => b.length - a.length).slice(0, 3))]
+    if (!list.some((x) => x.id === id)) list.push({ id, markers })
     this.pendingInjected.set(sessionId, list)
   }
 
@@ -71,7 +74,10 @@ export class MemoryService {
     this.pendingInjected.delete(sessionId) // consume once; avoid repeated reinforcement
     const used: number[] = []
     for (const entry of list) {
-      if (assistantText.includes(entry.marker)) {
+      // BUG #47: require ≥2 of the injected memory's distinctive tokens to
+      // appear in the answer (single-word coincidence no longer reinforces).
+      const hits = (entry.markers as string[]).filter((m) => assistantText.includes(m)).length
+      if (hits >= 2) {
         this.onRecall(entry.id, 3, true, now, sessionId)
         used.push(entry.id)
       }
@@ -197,12 +203,21 @@ function tokenize(text: string): string[] {
   return (text.toLowerCase().match(/[\p{Script=Han}]|[a-z0-9_]+/gu) ?? []).filter(Boolean)
 }
 
+/** BUG #45: one canonical escape (backslash first, then <) for all outputs. */
+export function escapeUnsafeText(text: string): string {
+  return text.replace(/\\/g, '\\\\').replace(/</g, '\\u003c')
+}
+
 function overlap(a: string[], b: string[]): number {
   if (!a.length || !b.length) return 0
+  // BUG #41: Jaccard must use BOTH sets deduplicated — the old version used
+  // the raw `a` token count as the second denominator term, inflating querySim
+  // whenever the memory text repeated tokens.
+  const setA = new Set(a)
   const setB = new Set(b)
   let hits = 0
-  for (const t of a) if (setB.has(t)) hits++
-  return hits / Math.max(a.length, setB.size)
+  for (const t of setA) if (setB.has(t)) hits++
+  return hits / (setA.size + setB.size - hits)
 }
 
 function round(n: number): number {
