@@ -10,11 +10,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-info'
 import type { MemoryStore, MemoryRow } from './store.ts'
 import { diag } from './diag.ts'
-import { createRequire } from 'node:module'
+import { readFileSync } from 'node:fs'
 
-const require = createRequire(import.meta.url)
 const PLUGIN_VERSION_REMOTE: string = (() => {
-  try { return (require('../package.json') as { version: string }).version } catch { return 'unknown' }
+  try { return (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version } catch { return 'unknown' }
 })()
 import { summarize, createMemoryRemoteInfo } from './typert-spec.ts'
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
