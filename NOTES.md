@@ -34,7 +34,7 @@ curl -sS --noproxy '*' -H "Authorization: Bearer $OBSIDIAN_KEY" \
 - `docs/tech/TECH-*.md` — 技术方案（AI开发者），模板 `docs/tech/_TEMPLATE.md`
 - `docs/review/REVIEW-*.md` — 代码审查报告（AI审查），模板 `docs/review/_TEMPLATE.md`
 - `docs/ops/DEPLOY-*.md` — 部署运维手册
-- `test/CASES-*.md` — 测试用例副本（权威在禅道 testcase）
+- `test/CASES-*.md` — 测试用例副本（权威在禅道 testcase）；`test/change/CASES-R1-R6-2026-11-23.md` — 需求变更后用例矩阵（4 组修改+R6 5 条+3 回归点）
 - `test/REPORT-*.md` — 测试报告明细（正式版在禅道 testreport）
 - `release/BUILDS.md` — 构建清单（build 名=版本号）
 - `release/RELEASE-*.md` — 发布说明
