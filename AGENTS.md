@@ -37,19 +37,29 @@
 | 角色 | 标签 | 拥有对象 | 可推进 | 禁止 | 产出物 |
 |---|---|---|---|---|---|
 | **AI产品师** | `[AI-产品师]` | story | draft→active；需求变更（新建变更 story 链接原 story） | 不 close story；不改已确认的 verify | 需求分析 md、story spec/verify |
-| **AI开发者** | `[AI-开发者]` | task、bug(修复侧) | task start→doing→finish；bug confirm/resolve(fixed)；build create | 不 close task/bug；不改 verify；**无审查通过不得建 build** | 技术方案 md、commit、build |
+| **AI开发者** | `[AI-开发者]` | task、bug(修复侧)、build | task start→doing→finish；bug confirm/resolve(fixed)；build create；**主提测**（基于自建 build 提交测试单） | 不 close task/bug；不改 verify；**无审查通过不得建 build** | 技术方案 md、commit、build |
 | **AI代码审查** | `[AI-审查]` | 审查报告、缺陷 bug | 出具结论（通过/有条件通过/不通过）；提审查发现的 bug | **不改代码（只审）**；不 close bug；审查未通过不得进入构建 | `docs/review/REVIEW-*.md` |
-| **AI测试员** | `[AI-测试员]` | testcase、testtask、bug(提交侧) | 建用例；执行用例(pass/fail/block)；提 bug；bug 验证结论 | 不 close bug；不判"验收通过" | 用例、执行记录、bug、测试报告初稿 |
+| **AI测试员** | `[AI-测试员]` | testcase、testtask(**含自提测**)、bug(提交侧) | 建用例；执行用例(pass/fail/block)；提 bug；bug 验证结论；**基于已有 build 按 S1~S6 场景自提测试单（辅提测）** | 不 close bug；不判"验收通过"；**自提测不得新建 build、不得绕过审查门禁** | 用例、执行记录、bug、测试报告初稿、自提测试单 |
 | **用户（验收人）** | — | 一切终态 | 确认需求/技术方案；close task/bug/story；生成正式测试报告；建 release；验收产品 | — | 确认记录 |
 
 **账号与追溯**：AI 四角色共用禅道 `admin` 账号，所有写操作备注/描述**必须打角色标签**（`[AI-开发者]` 等）。
 
-### 五条门禁（硬规则）
+### 六条门禁（硬规则）
 1. **无 verify 的 story 不得进入开发**——验收标准是测试用例的唯一来源。
 2. **无审查通过结论不得建 build**——AI 代码审查是构建前的强制门。
 3. **build 名 = 版本号**（如 `v0.5.13`），构建与 tag 不搞两套。
 4. **bug close / task close / story close / 回归失败 activate——只能由用户执行**。
 5. **bug 修复必须挂 commit**（commit 消息带 bug ID）。
+6. **测试单必须有 build；测试员自提测必须标注场景(S1~S6)+触发原因+依据，且不得新建 build、不得绕过审查门禁**。
+
+### 测试单发起双轨机制
+
+| 轨道 | 发起者 | 场景 | 约束 |
+|---|---|---|---|
+| **主提测** | `[AI-开发者]` | 常规：审查通过 → build create → 提交测试 | 基于自建 build；正常开发闭环 |
+| **辅提测（自提测）** | `[AI-测试员]` | S1 bug 修复回归 / S2 验收补测 / S3 发布前独立评估 / S4 周期性回归 / S5 开发者漏提或不可用 / S6 跨 build 对比 | **必须基于已有 build**；不得新建 build；desc 必须标注 `[AI-测试员][自提测-Sn]` + 触发原因 + 依据（审查报告/commit/bug ID/用户要求）；自提测后在相关 bug/story 备注留测试单 ID 形成双向追溯 |
+
+**为什么双轨**：build 仍由开发者产出（打包是研发动作）；但测试活动的发起不应被开发者单点阻塞。质量验证需要"第二双眼睛"，测试员对回归/补测/独立评估有自主发起权。这**不侵犯终态边界**——bug/task/story close 与正式报告生成仍由用户执行。
 
 ## 完整流转（九环节）
 
@@ -62,7 +72,8 @@
 ⑤ 审查   [AI-审查] 逐条对照 AC + 铁律 + .d.ts + 真机契约 → 出结论
          ├─ 不通过: 提 bug(P0/P1) → [AI-开发者] 修 → 回 ⑤
          └─ 通过/有条件通过(仅P2/P3): 门禁放行
-⑥ 构建   [AI-开发者] build create（版本号=build名）→ 提交测试 → 生成测试单
+⑥ 提测   [AI-开发者] build create（版本号=build名）→ 主提测 → 生成测试单
+    └─ 辅提测: [AI-测试员] 基于已有 build + S1~S6 场景自提测试单（标注场景+依据；不改 build）
 ⑦ 测试   [AI-测试员] 关联用例 → 执行 → 记录结果
          ├─ 失败: 提 bug → [AI-开发者] 修 → [AI-测试员] 验证 → 你 close
          └─ 全通过
@@ -86,6 +97,7 @@
 | 代码审查 | 缺陷→bug；结论摘要进 task 备注 | — | **`docs/review/REVIEW-*.md`** |
 | build | **build 对象** | — | `release/BUILDS.md` 一行 |
 | 测试用例 | **testcase 对象** | — | `test/CASES-*.md` 副本 |
+| 测试单(发起方式) | **testtask 对象；desc 标注主提测/自提测-Sn** | — | REPORT 头部注明发起轨道 |
 | 用例执行结果 | **testtask 记录** | — | `test/REPORT-*.md` 明细 |
 | Bug | **bug 对象全文** | — | — |
 | 测试报告 | 正式（系统生成） | — | **`test/REPORT-*` 明细** |
@@ -131,6 +143,7 @@ dsh-memory/
 - 读：`zentao --format json story get <id>` / `task get <id>` / `bug get <id>` / `testcase get <id>` / `testtask list --execution 4` / `build list --execution 4`
 - 列表：`task list 4` / `story list --scope executions --scope-id 4` / `bug list --scope products --scope-id 1`
 - 流转：`task start|finish` / `bug create|confirm|resolve|activate` / `testcase create` / `testtask create` / `build create` / `release create`
+- 提测：主提测 `[AI-开发者]` 基于自建 build；辅提测 `[AI-测试员]` 基于**已有** build、desc 标注 `[自提测-Sn]`+原因+依据，不新建 build
 - 终态（仅用户执行）：`task close` / `story close` / `bug close`
 - 写操作前先确认字段必填项（`zentao <cmd> --help`）。
 
