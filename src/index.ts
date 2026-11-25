@@ -280,7 +280,7 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
 // Re-export pure helpers for testing (no default export; loader still sees
 // apply/name/inject on the namespace, so inject metadata stays intact).
 export { sanitizeText, blocksToText } from './capture.ts'
-export { extractCandidates, scoreValue } from './extract.ts'
+export { extractCandidates, scoreValue, reconstructabilityReason } from './extract.ts'
 export { decideTier, initialTier } from './tier.ts'
 export { firstTurnQuery } from './inject.ts'
 export { wrapUntrusted } from './service.ts'

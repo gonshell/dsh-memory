@@ -24,6 +24,48 @@ const RULES: { kind: MemoryKind; re: RegExp; weight: number }[] = [
 /** Value threshold: below this, drop (T4). */
 export const DEFAULT_VALUE_THRESHOLD = 0.3
 
+// ===== T38 (story #27 AC2): reconstructability filter =====
+// Content that can be re-read from the source material must NOT be stored —
+// memory is only for what exists in the mind, not what is written down.
+// Each pattern maps to an explanation kept for diag (AC3: 判据可解释).
+
+/** Line-number references: "第 42 行"、"line 42"、"L42"、"file.ts:42"。 */
+const RECON_LINE_RE = /(?:第\s*\d+\s*行|line\s*\d+\b|\bL\d+\b|\w+\.\w{1,4}:\d+)/i
+/** Code-ish content: braces/semicolons/operators ratio over words. */
+function looksLikeCodeSnippet(text: string): boolean {
+  const codeChars = (text.match(/[{}();=<>]|=>|\b(?:const|let|var|function|return|if|for|while|import|export)\b/g) ?? []).length
+  const words = (text.match(/[\p{L}\p{N}_]+/gu) ?? []).length
+  return words >= 3 && codeChars / words >= 0.5
+}
+/** Pure path statements: "文件在 X"、"路径是 X"、bare absolute paths. */
+const RECON_PATH_RE = /(?:文件|路径|目录)(?:在|是|位于)\s*[\w./~-]+[\/]?/
+const BARE_PATH_RE = /^\s*(?:~|\.?\.?\/)[\w./~-]+\s*$/
+
+/**
+ * T38: return an explanation when the candidate is reconstructable from
+ * source material (should not be stored), or null when it is memorable.
+ * AC3: the judgement is explainable — the matched pattern is returned.
+ */
+export function reconstructabilityReason(text: string): string | null {
+  if (RECON_LINE_RE.test(text)) return '含行号引用（可从源文件直接读到）'
+  if (looksLikeCodeSnippet(text)) return '纯代码片段（可从代码库读到）'
+  if (RECON_PATH_RE.test(text)) return '纯路径陈述（可从文件系统读到）'
+  if (BARE_PATH_RE.test(text)) return '裸路径（可从文件系统读到）'
+  return null
+}
+
+/** Apply the reconstructability filter to a candidate list (in place). */
+function filterReconstructable(candidates: Candidate[], onExplain?: (text: string, reason: string) => void): Candidate[] {
+  return candidates.filter((c) => {
+    const reason = reconstructabilityReason(c.text)
+    if (reason) {
+      onExplain?.(c.text, reason)
+      return false
+    }
+    return true
+  })
+}
+
 /**
  * Extract memory candidates from human text using rules.
  * Assistant text is used only as a weak signal (user prompts carry intent).
@@ -56,7 +98,10 @@ export function extractCandidates(turn: CapturedTurn, threshold = DEFAULT_VALUE_
       found.push({ text: raw, kind: rule.kind, valueScore: round(score) })
     }
   }
-  return found
+  // T38 (story #27 AC2): reconstructable content never enters memory.
+  return filterReconstructable(found, (text, reason) => {
+    console.error(`[dsh-memory] 重建性过滤: "${text.slice(0, 40)}" — ${reason}`)
+  })
 }
 
 /** Value score = type weight + explicitness + recency-ish length factor (T4). */
