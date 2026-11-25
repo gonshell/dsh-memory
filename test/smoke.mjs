@@ -14,7 +14,7 @@ const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
 rmSync(DB, { force: true })
 
 assert.equal(name, 'dsh-memory')
-assert.deepEqual(inject, ['tools', 'connection', 'typert', 'session'])
+assert.deepEqual(inject, ['tools', 'connection', 'typert', 'sessions'])
 
 const defs = {}
 const listeners = {}
