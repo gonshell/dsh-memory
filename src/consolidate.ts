@@ -110,6 +110,9 @@ export function runConsolidation(store: MemoryStore, sessions: SessionLookup | u
       audit(keep.id, 'merge', `合并重复记忆 #${away.id}（同一事实的不同表述，Jaccard≥0.7；来源链保留于本审计）`, store.get(keep.id), { mergedFrom: away.id, text: away.text })
       audit(away.id, 'merge-away', `内容并入 #${keep.id}，按规则 7 软删除（tombstone 非物理删除）`, store.get(away.id), { mergedInto: keep.id })
       store.forget(away.id, now) // tombstone (soft delete, rule 7)
+      // T53 (SPEC §5.1): provenance columns — kept.merged_from=[away], away.merged_into=kept
+      store.setMergedFrom(keep.id, [away.id], now)
+      store.setMergedInto(away.id, keep.id, now)
       result.merged.push({ keptId: keep.id, mergedIds: [away.id] })
       consumed.add(away.id)
       break // a is settled; move to next a

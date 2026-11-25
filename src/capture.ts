@@ -32,6 +32,8 @@ export function deriveTopicAnchor(text: string): string | null {
 export interface CapturedTurn {
   sessionId: string
   turn: number
+  /** T63: workspace root of the session (SPEC §3.1)；null → user scope. */
+  cwd?: string
   /** Human prompt text of the turn. */
   human: string
   /** Assistant visible text of the turn. */
@@ -93,6 +95,8 @@ interface SessionEventLike {
 
 interface SessionLike {
   id?: string | number
+  /** T63 (SPEC §3.1): session header carries the validated workspace cwd. */
+  header?: { cwd?: string }
   /** BUG #48: rc.1 marks the zero-arg overload @deprecated — use ranged reads. */
   snapshotEvents?: (fromSeq?: number, toSeqExclusive?: number) => readonly SessionEventLike[]
 }
@@ -177,6 +181,8 @@ export function registerCapture(
     queue.push({
       sessionId: sid,
       turn: Number(data.turn ?? 0),
+      // T63 (SPEC §3.1): workspace cwd from the session header.
+      cwd: session.header?.cwd,
       human,
       assistant,
       capturedAt: Date.now(),

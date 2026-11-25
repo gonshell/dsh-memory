@@ -167,6 +167,20 @@ export function createMemoryRemoteInfo() {
           items: z.array(z.object({ id: z.number(), text: z.string(), source_session: z.string().nullable() })),
         }) },
       },
+      'dsh-memory/getProfile': {
+        service: 'memoryRemote', description: 'User/project profile aggregation (6 fixed slots).',
+        implementation: 'getProfile', invocation: { kind: 'direct' }, parameters: [],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#Profile', create: () => z.object({
+          user: z.array(z.object({
+            slot_key: z.string(), name: z.string(), value: z.string(),
+            evidence: z.array(z.number()), sessionCount: z.number(), latestAt: z.number(),
+            confidence: z.enum(['strong', 'weak']), conflicts: z.array(z.string()),
+          })),
+          projects: z.array(z.object({ scopeKey: z.string(), name: z.string(),
+            slots: z.array(z.record(z.string(), z.any())), memories: z.number(), anchoredFiles: z.number() })),
+          paragraph: z.string(),
+        }) },
+      },
       'dsh-memory/consolidate': {
         service: 'memoryRemote', description: 'R6 offline consolidation batch (verify/merge/archive/rollback-ready).',
         implementation: 'consolidate', invocation: { kind: 'direct' }, parameters: [],

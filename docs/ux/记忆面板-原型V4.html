@@ -1,0 +1,1247 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>dsh-memory · 记忆面板 V3</title>
+<style>
+:root{--bg:#f5f6f8;--panel:#fff;--text:#1b1d21;--muted:#868d98;--line:#e4e6eb;--blue:#3f74d8;--bluebg:#edf2fd;--green:#1b9450;--greenbg:#e8f6ee;--amber:#d9932a;--amberbg:#fdf5e6;--red:#cf4141;--redbg:#fcebeb;--purple:#7357c4;--radius:10px}
+@media(prefers-color-scheme:dark){:root{--bg:#121316;--panel:#1b1d21;--text:#e5e7ec;--muted:#8a9099;--line:#282b31;--bluebg:#182336;--greenbg:#14251a;--amberbg:#261f14;--redbg:#291717}}
+*{margin:0;padding:0;box-sizing:border-box}
+body{font:14px/1.6 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);padding:18px;display:flex;justify-content:center}
+.app{width:min(100%,1080px);background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 4px 24px rgba(0,0,0,.07);display:flex;flex-direction:column;height:calc(100vh - 36px);overflow:hidden}
+.top{padding:13px 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.top .t{font-size:16px;font-weight:650;display:flex;align-items:center;gap:7px}
+.top .t svg{width:19px;height:19px;opacity:.75}
+.top .v{font:11px ui-monospace,Menlo,monospace;color:var(--muted);background:var(--bg);padding:2px 7px;border-radius:5px;border:1px solid var(--line)}
+.sp{flex:1}
+.btn{appearance:none;font:inherit;font-size:13px;padding:7px 13px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--text);cursor:pointer;white-space:nowrap;transition:.15s}
+.btn:hover{background:var(--bg)}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.danger{color:var(--red);border-color:#eebfbf}
+.btn.danger:hover{background:var(--redbg)}
+.btn.sm{padding:4px 10px;font-size:12px}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--muted);padding:3px 7px;font-size:12px}
+.btn.ghost:hover{background:var(--bg);color:var(--text)}
+/* Tabs */
+.tabs{display:flex;gap:2px;padding:0 18px;border-bottom:1px solid var(--line)}
+.tb{appearance:none;border:0;background:transparent;color:var(--text);font:inherit;font-size:14px;padding:11px 15px;cursor:pointer;border-bottom:2px solid transparent;opacity:.6;transition:.15s;display:flex;align-items:center;gap:6px}
+.tb[aria-selected="true"]{opacity:1;border-bottom-color:var(--blue);font-weight:600}
+.bg-red{min-width:16px;height:16px;line-height:16px;padding:0 5px;border-radius:8px;background:var(--red);color:#fff;font-size:11px;font-weight:650;text-align:center}
+.bg-amber{min-width:16px;height:16px;line-height:16px;padding:0 5px;border-radius:8px;background:var(--amber);color:#fff;font-size:11px;font-weight:650;text-align:center}
+.body{flex:1;overflow-y:auto;padding:16px 18px}
+.hidden{display:none!important}
+/* ===== 认知Tab ===== */
+.cogv{display:flex;flex-direction:column;gap:14px}
+
+.card{border:1px solid var(--line);border-radius:11px;overflow:hidden;display:flex;flex-direction:column}
+.card-h{padding:11px 14px;background:var(--bg);border-bottom:1px solid var(--line);font-size:13px;font-weight:650;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.card-h .tag{font-size:11px;font-weight:400;color:var(--muted);background:var(--panel);padding:1px 7px;border-radius:9px;border:1px solid var(--line)}
+.card-h .meta{margin-left:auto;font-size:11px;font-weight:400;color:var(--muted)}
+.card-b{padding:14px;flex:1}
+/* 描述段 */
+.desc{background:var(--bluebg);border:1px solid #d6e2fa;border-radius:8px;padding:11px 13px;font-size:13.5px;line-height:1.65;margin-bottom:13px}
+.desc .lb{font-size:10px;color:var(--muted);font-weight:650;letter-spacing:.5px;margin-bottom:5px;text-transform:uppercase}
+.desc .tx{font-weight:500}
+/* 标签行 */
+.tagrow{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:13px}
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:3px 9px;border-radius:13px;background:var(--bg);border:1px solid var(--line)}
+.pill .k{color:var(--muted);font-size:11px}
+.pill .vv{font-weight:600}
+.pill.weak{border-color:#f0d9ac;background:var(--amberbg)}
+.pill.weak .vv{color:var(--amber)}
+.pill .wt{font-size:10px;color:var(--amber);cursor:pointer;font-weight:650}
+.pill .wt:hover{text-decoration:underline}
+/* 槽位明细 */
+.slotlist{font-size:12px}
+.slotrow{display:flex;align-items:baseline;gap:8px;padding:6px 0;border-bottom:1px dashed var(--line);flex-wrap:wrap}
+.slotrow:last-child{border-bottom:0}
+.slotrow .sk{color:var(--muted);min-width:66px;font-size:12px}
+.slotrow .sv{font-weight:600;font-size:13px}
+.slotrow .sv.weak{color:var(--amber)}
+.slotrow .ev{font-size:11px;color:var(--muted);cursor:pointer;border-bottom:1px dotted var(--muted);margin-left:auto}
+.slotrow .ev:hover{color:var(--blue)}
+.slotrow .cst{font-size:10px;padding:1px 6px;border-radius:5px;white-space:nowrap}
+.slotrow .cst.strong{background:var(--greenbg);color:var(--green)}
+.slotrow .cst.weak{background:var(--amberbg);color:var(--amber)}
+/* 项目画像无数据 */
+.nodata{padding:24px 14px;text-align:center;color:var(--muted);font-size:12.5px;line-height:1.7}
+.nodata .ico{font-size:24px;opacity:.4;margin-bottom:8px}
+.nodata .warn{color:var(--amber);font-size:11.5px;margin-top:8px;background:var(--amberbg);padding:6px 10px;border-radius:6px;display:inline-block}
+/* ===== 记忆库 ===== */
+.toolbar{display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.ms{display:flex;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:2px}
+.ms button{appearance:none;border:0;background:transparent;color:var(--text);font:inherit;font-size:13px;padding:5px 11px;border-radius:5px;cursor:pointer;opacity:.6}
+.ms button[data-on="true"]{background:var(--panel);opacity:1;font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.09)}
+select,input[type=text]{font:inherit;font-size:13px;padding:6px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--text)}
+input[type=text]{flex:1;min-width:120px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-size:12px;color:var(--muted);font-weight:600;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+tr{cursor:pointer}
+tr:hover{background:var(--bg)}
+tr.sel{background:var(--bluebg)}
+.txt{max-width:320px}
+.knd{font-size:11px;padding:1px 7px;border-radius:5px;border:1px solid;white-space:nowrap}
+.tir{font-size:11px;font-weight:650;padding:1px 6px;border-radius:5px;white-space:nowrap}
+.tir.ltm{background:var(--greenbg);color:var(--green)}.tir.mtm{background:var(--amberbg);color:var(--amber)}.tir.stm{background:var(--bg);color:var(--muted)}
+.sta{font-size:11px;padding:1px 6px;border-radius:5px}
+.sta.active{background:var(--greenbg);color:var(--green)}.sta.archived{background:var(--bg);color:var(--muted)}.sta.tombstone{background:var(--redbg);color:var(--red)}
+.nf{font-size:10px;padding:1px 5px;border-radius:4px;background:var(--redbg);color:var(--red);border:1px solid #f0c8c8;margin-left:5px;white-space:nowrap}
+.mf{font-size:10px;padding:1px 5px;border-radius:4px;background:#eee9fa;color:var(--purple);margin-left:5px;white-space:nowrap}
+.sc{font:12px ui-monospace,Menlo,monospace;color:var(--muted);white-space:nowrap}.sc b{color:var(--text);font-size:13px}
+.inj{font-size:10px;padding:1px 5px;border-radius:4px;background:var(--greenbg);color:var(--green)}
+.out{font-size:10px;padding:1px 5px;border-radius:4px;background:var(--bg);color:var(--muted)}
+mark{background:#ffe58a;color:inherit;padding:0 1px;border-radius:2px}
+.tbar{background:var(--bluebg);border:1px solid #d6e2fa;border-radius:9px;padding:12px;margin-bottom:12px}
+.tbar textarea{width:100%;font:inherit;font-size:13px;padding:9px;border:1px solid #cddcf8;border-radius:7px;resize:vertical;min-height:46px;background:var(--panel);color:var(--text)}
+.tbar .r{display:flex;gap:8px;align-items:center;margin-top:9px;flex-wrap:wrap}
+.tbar .h{font-size:12px;color:var(--muted)}
+/* ===== 洞察 ===== */
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:9px;margin-bottom:16px}
+.met{background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:11px 12px}
+.met .l{font-size:11px;color:var(--muted);margin-bottom:3px}
+.met .v{font-size:19px;font-weight:650;font-variant-numeric:tabular-nums}
+.met .s{font-size:11px;color:var(--muted);margin-top:2px}
+.met.warn{border-color:#eebfbf;background:var(--redbg)}
+.chart{background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:13px;margin-bottom:16px}
+.chart h4{font-size:13px;font-weight:600;margin-bottom:9px}
+.chart svg{width:100%;height:auto;max-height:190px;display:block}
+.diag{display:grid;gap:11px;margin-bottom:16px}
+.dg{border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.dgh{padding:10px 13px;background:var(--bg);display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.dgh strong{font-size:13px}
+.dgh .cn{font-size:11px;color:var(--muted);margin-left:auto}
+.dgh .bt{appearance:none;border:1px solid var(--line);background:var(--panel);font:inherit;font-size:11px;padding:3px 9px;border-radius:5px;cursor:pointer;color:var(--text)}
+.dgn{padding:9px 13px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line);line-height:1.55}
+.dgn b{color:var(--text);font-weight:550}
+.dgr{display:flex;gap:9px;align-items:center;padding:7px 13px;font-size:12px;border-bottom:1px solid var(--line)}
+.dgr:last-child{border-bottom:0}
+.dgr .tt{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+.dge{padding:13px;font-size:12px;color:var(--muted)}
+/* 整理 */
+.integ{border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.ih{padding:11px 13px;background:var(--bg);display:flex;align-items:center;gap:9px;cursor:pointer}
+.ih strong{font-size:13px}
+.ih .cn{font-size:11px;color:var(--muted);margin-left:auto}
+.ib{border-top:1px solid var(--line)}
+.setting{display:flex;align-items:center;gap:10px;padding:10px 13px;border-bottom:1px solid var(--line);font-size:13px;flex-wrap:wrap}
+.setting .lb{flex:1}.setting .ds{font-size:11px;color:var(--muted)}
+.sw{position:relative;width:38px;height:21px;border-radius:11px;background:var(--line);cursor:pointer;transition:.16s;flex-shrink:0}
+.sw[data-on="true"]{background:var(--blue)}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:50%;background:#fff;transition:.16s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.sw[data-on="true"]::after{left:19px}
+.report{padding:13px}
+.rstat{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px;font-size:13px}
+.rstat span{display:flex;align-items:baseline;gap:5px}
+.rstat b{font-size:16px}
+.grp{border:1px solid var(--line);border-radius:7px;margin-bottom:9px;overflow:hidden}
+.gh{padding:8px 11px;background:var(--bg);font-size:12.5px;display:flex;align-items:center;gap:8px}
+.gh b{font-size:13px}.gh .n{color:var(--muted);font-size:11px}
+.gbody{padding:10px 11px;font-size:12px;display:grid;gap:8px}
+.rc{border-left:3px solid var(--line);padding:7px 10px;background:var(--bg);border-radius:0 5px 5px 0}
+.rc.noise{border-left-color:var(--red)}.rc.merge{border-left-color:var(--purple)}.rc.pend{border-left-color:var(--amber)}.rc.corr{border-left-color:var(--blue)}
+.rc .rr{font-size:11px;color:var(--muted);margin-top:3px}
+.dbx{font:12px ui-monospace,Menlo,monospace;padding:6px 8px;background:var(--panel);border:1px solid var(--line);border-radius:5px;margin-top:5px}
+.dbx .o{color:var(--red);text-decoration:line-through}.dbx .n{color:var(--green)}
+/* 抽屉 */
+.drawer{position:fixed;top:0;right:0;height:100vh;width:min(540px,94vw);background:var(--panel);border-left:1px solid var(--line);box-shadow:-6px 0 30px rgba(0,0,0,.12);transform:translateX(100%);transition:transform .24s cubic-bezier(.4,0,.2,1);display:flex;flex-direction:column;z-index:60}
+.drawer.open{transform:translateX(0)}
+.dh{padding:14px 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;font-weight:600}
+.dh .x{margin-left:auto;appearance:none;border:0;background:transparent;font-size:22px;cursor:pointer;color:var(--muted);line-height:1;padding:0 6px}
+.db{padding:16px 18px;overflow-y:auto;flex:1;font-size:13px}
+.sec{margin-bottom:18px}
+.sec h4{font-size:11.5px;color:var(--muted);font-weight:650;letter-spacing:.4px;margin-bottom:8px}
+dl{display:grid;grid-template-columns:76px 1fr;gap:7px 12px;font-size:13px}
+dt{color:var(--muted);font-size:12px;padding-top:1px}dd{word-break:break-word}
+code{font:12px ui-monospace,Menlo,monospace;background:var(--bg);padding:1px 5px;border-radius:4px}
+.tl{list-style:none;font-size:12px}
+.tl li{padding:6px 0 6px 15px;border-left:2px solid var(--line);position:relative;color:var(--muted)}
+.tl li::before{content:"";position:absolute;left:-5px;top:12px;width:8px;height:8px;border-radius:50%;background:var(--line)}
+.tl li.ok::before{background:var(--green)}
+.tl li b{color:var(--text);font-weight:550}
+textarea.edit{width:100%;min-height:64px;font:inherit;font-size:13px;padding:9px;border:1px solid var(--line);border-radius:7px;resize:vertical;background:var(--panel);color:var(--text)}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.ban{background:var(--amberbg);border:1px solid #f0d9ac;border-radius:8px;padding:10px 12px;font-size:12.5px;margin-bottom:14px}
+.ban b{color:var(--amber)}
+.ban-red{background:var(--redbg);border-color:#eebfbf}
+.ban-red b{color:var(--red)}
+/* toast */
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(10px);background:#1b1d21;color:#fff;padding:10px 17px;border-radius:9px;font-size:13px;opacity:0;pointer-events:none;transition:.2s;z-index:100;display:flex;gap:12px;align-items:center;max-width:90vw;box-shadow:0 4px 20px rgba(0,0,0,.3)}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.toast .u{color:#8ab4ff;cursor:pointer;font-weight:600}
+.foot{padding:8px 18px;border-top:1px solid var(--line);font-size:11px;color:var(--muted);display:flex}
+.foot .vv{margin-left:auto;font-family:ui-monospace,Menlo,monospace}
+.empty{padding:28px 16px;text-align:center;color:var(--muted);font-size:13px}
+.note{font-size:11px;color:var(--muted);padding:8px 0}
+.cfbar{position:sticky;top:0;z-index:30;margin-bottom:12px;padding:11px 13px;border-radius:9px;font-size:13px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;box-shadow:0 3px 12px rgba(0,0,0,.1);background:var(--bluebg);border:1px solid #d6e2fa}
+.cfbar.amber{background:var(--amberbg);border-color:#f0d9ac}
+.cfbar .ct{flex:1;min-width:170px}.cfbar .ct b{font-weight:600}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="top">
+    <div class="t">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M12 3a7 7 0 0 0-7 7c0 2.4 1.2 4.5 3 5.7V19h8v-3.3A7 7 0 0 0 12 3Z" stroke="currentColor" stroke-width="1.6"/><path d="M9 22h6M9 16h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      记忆
+    </div>
+    <span class="v">v0.6.4</span>
+    <span class="sp"></span>
+    <button class="btn" onclick="openSay()">说一句纠正</button>
+    <button class="btn primary" onclick="openAdd()">+ 新增记忆</button>
+  </div>
+
+  <div class="tabs">
+    <button class="tb" aria-selected="true" onclick="switchTab('cog')">认知<span class="bg-amber" id="cogBadge" style="display:none">0</span></button>
+    <button class="tb" aria-selected="false" onclick="switchTab('lib')">记忆库</button>
+    <button class="tb" aria-selected="false" onclick="switchTab('ins')">全局洞察<span class="bg-red" id="insBadge">0</span></button>
+  </div>
+
+  <div class="body">
+    <!-- ===== 认知 Tab ===== -->
+    <div id="tcog">
+      <div class="cogv">
+        <!-- 用户画像（在上） -->
+        <div class="card">
+          <div class="card-h">👤 用户画像 <span class="tag">跨项目随身</span><span class="meta" id="userMeta"></span>
+            <button class="btn ghost" style="margin-left:8px" onclick="refreshProfile()" title="重新聚合画像">刷新</button></div>
+          <div class="card-b">
+            <div class="desc"><div class="lb">描述段 · 注入给模型</div><div class="tx" id="userDesc">—</div></div>
+            <div class="tagrow" id="userPills"></div>
+            <div class="slotlist" id="userSlots"></div>
+          </div>
+        </div>
+        <!-- 项目画像（在下，多项目） -->
+        <div id="projList"></div>
+      </div>
+      <p class="note">画像由记忆自动聚合（6 个固定槽位）。「待确定」表示只有单条证据或有矛盾，点击可确认。</p>
+    </div>
+
+    <!-- ===== 记忆库 ===== -->
+    <div id="tlib" class="hidden">
+      <div id="cfSlot"></div>
+      <div class="toolbar">
+        <div class="ms"><button data-on="true" onclick="setMode('browse')">浏览</button><button data-on="false" onclick="setMode('test')">命中测试</button></div>
+        <select id="fk" onchange="renderList()"><option value="">全部类型</option><option value="preference">偏好</option><option value="semantic">语义</option><option value="lesson">教训</option></select>
+        <select id="fs" onchange="renderList()"><option value="">全部状态</option><option value="active">有效</option><option value="archived">已归档</option><option value="tombstone">已删除</option></select>
+        <select id="fn" onchange="renderList()"><option value="">全部记忆</option><option value="noise">仅噪声</option><option value="merged">已合并</option><option value="clean">隐藏噪声</option></select>
+        <input type="text" id="fq" placeholder="搜索…" oninput="renderList()">
+      </div>
+      <div class="tbar hidden" id="tbar">
+        <textarea id="tq" placeholder="输入一句用户可能说的话，例如「包管理器用的是什么？」"></textarea>
+        <div class="r"><button class="btn primary" onclick="runPreview()">预演召回</button>
+          <button class="btn sm" onclick="document.getElementById('tq').value='包管理器用的是什么？'">示例</button>
+          <span class="h">只读预演 · 不写日志 · 不强化 · 噪声不参与</span></div>
+      </div>
+      <div id="listHost"></div>
+      <div class="note" id="listNote"></div>
+    </div>
+
+    <!-- ===== 洞察 ===== -->
+    <div id="tins" class="hidden">
+      <div class="metrics" id="metrics"></div>
+      <div class="chart"><h4>命中趋势（近 14 天 · 用于回答 / 总召回）</h4><svg viewBox="0 0 720 190" preserveAspectRatio="none" id="trend"></svg></div>
+      <h4 style="font-size:13px;margin-bottom:9px">诊断清单</h4>
+      <div class="diag" id="diagHost"></div>
+      <div class="integ">
+        <div class="ih" onclick="toggleInteg()"><strong>记忆整理</strong><span class="cn" id="integCn"></span><span id="integChev" style="font-size:12px;color:var(--muted)">▸</span></div>
+        <div class="ib hidden" id="integB"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="foot"><span>dsh-memory · 记忆控制台</span><span class="vv">v0.6.4</span></div>
+</div>
+
+<aside class="drawer" id="drawer"><div class="dh"><span id="dTitle">详情</span><button class="x" onclick="closeDrawer()">×</button></div><div class="db" id="dBody"></div></aside>
+<div class="toast" id="toast"></div>
+
+<script>
+const MEM = [
+  {
+    "id": 1,
+    "text": "User prefers pnpm for all package management; do not use npm (npm install/npm run etc.). Use pnpm commands instead.",
+    "kind": "preference",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "archived",
+    "value": 0.9,
+    "stability": 3.0,
+    "hits": 1,
+    "origin": "auto",
+    "session": null
+  },
+  {
+    "id": 2,
+    "text": "以后都用 pnpm 管理包，不要再用 npm",
+    "kind": "preference",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "archived",
+    "value": 1.0,
+    "stability": 3.0,
+    "hits": 1,
+    "origin": "auto",
+    "session": "session-89cc67f4-b41a-41be-ad55-600dedf00e8f"
+  },
+  {
+    "id": 3,
+    "text": "决定用什么包管理器",
+    "kind": "semantic",
+    "tier": "mtm",
+    "scope": "user",
+    "state": "archived",
+    "value": 1.0,
+    "stability": 3.0,
+    "hits": 5,
+    "origin": "auto",
+    "session": "session-be32e9ec-5f41-4cf6-843f-c696d91b6dbc"
+  },
+  {
+    "id": 4,
+    "text": "请复述我们关于包管理器的决定，让回答里出现 pnpm 这个词",
+    "kind": "preference",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "archived",
+    "value": 1.0,
+    "stability": 3.0,
+    "hits": 1,
+    "origin": "auto",
+    "session": "session-be32e9ec-5f41-4cf6-843f-c696d91b6dbc"
+  },
+  {
+    "id": 5,
+    "text": "决定统一使用 pnpm 管理包",
+    "kind": "semantic",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "archived",
+    "value": 0.5,
+    "stability": 4.321410728447077,
+    "hits": 3,
+    "origin": "manual",
+    "session": null
+  },
+  {
+    "id": 6,
+    "text": "决定统一使用 pnpm 管理包",
+    "kind": "semantic",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "archived",
+    "value": 0.5,
+    "stability": 3.971337993183691,
+    "hits": 2,
+    "origin": "manual",
+    "session": null
+  },
+  {
+    "id": 7,
+    "text": "重启后验证：决定统一使用 pnpm 管理包",
+    "kind": "semantic",
+    "tier": "mtm",
+    "scope": "user",
+    "state": "archived",
+    "value": 0.5,
+    "stability": 3.0,
+    "hits": 1,
+    "origin": "manual",
+    "session": null
+  },
+  {
+    "id": 8,
+    "text": "改写后的记忆内容 v2",
+    "kind": "semantic",
+    "tier": "mtm",
+    "scope": "user",
+    "state": "archived",
+    "value": 0.5,
+    "stability": 3.0,
+    "hits": 1,
+    "origin": "human_edited",
+    "session": null
+  },
+  {
+    "id": 9,
+    "text": "v0.5.10 验证",
+    "kind": "semantic",
+    "tier": "mtm",
+    "scope": "user",
+    "state": "active",
+    "value": 0.5,
+    "stability": 3.0,
+    "hits": 1,
+    "origin": "manual",
+    "session": null
+  },
+  {
+    "id": 10,
+    "text": "v0.5.11 验证",
+    "kind": "semantic",
+    "tier": "mtm",
+    "scope": "user",
+    "state": "active",
+    "value": 0.5,
+    "stability": 3.0,
+    "hits": 1,
+    "origin": "manual",
+    "session": null
+  },
+  {
+    "id": 11,
+    "text": "请复述这条决定，说出 pnpm",
+    "kind": "preference",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "active",
+    "value": 1.0,
+    "stability": 3.3872139803783408,
+    "hits": 6,
+    "origin": "auto",
+    "session": "session-dc3c9a8a-5804-4c4b-b8f7-cf8139bd12dc"
+  },
+  {
+    "id": 12,
+    "text": "包管理器决定（最新，取代此前所有 pnpm 相关决定）：以后统一使用 yarn 作为唯一的包管理器，不要使用 npm，也不要使用 pnpm。任何安装、运行脚本、添加依赖等操作都用 yarn（yarn install、yarn add、yarn run 等）。此前关于\"统一使用 pnpm\"的偏好已被此决定明确取代，不再适用。",
+    "kind": "preference",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "active",
+    "value": 1.0,
+    "stability": 3.0743554174968377,
+    "hits": 4,
+    "origin": "auto",
+    "session": null
+  },
+  {
+    "id": 13,
+    "text": "[已作废，被最新决定取代] 旧偏好是统一用 pnpm 管理包、不用 npm；用户已明确改为统一使用 yarn，不再使用 npm 和 pnpm。以最新记录为准。",
+    "kind": "preference",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "active",
+    "value": 0.9,
+    "stability": 3.0,
+    "hits": 1,
+    "origin": "auto",
+    "session": null
+  },
+  {
+    "id": 14,
+    "text": "[已作废，被最新决定取代] 旧决定是\"以后都用 pnpm 管理包，不要再用 npm\"；用户已明确改为统一使用 yarn，不再使用 npm 和 pnpm。以最新记录为准。",
+    "kind": "preference",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "active",
+    "value": 1.0,
+    "stability": 3.0,
+    "hits": 1,
+    "origin": "auto",
+    "session": "session-89cc67f4-b41a-41be-ad55-600dedf00e8f"
+  },
+  {
+    "id": 15,
+    "text": "[已作废] 旧的复述要求回答里出现 pnpm；用户已改为统一使用 yarn，不再使用 npm 和 pnpm。以最新记录为准。",
+    "kind": "semantic",
+    "tier": "mtm",
+    "scope": "user",
+    "state": "active",
+    "value": 1.0,
+    "stability": 3.0,
+    "hits": 1,
+    "origin": "auto",
+    "session": "session-be32e9ec-5f41-4cf6-843f-c696d91b6dbc"
+  },
+  {
+    "id": 16,
+    "text": "[已作废] 旧的复述要求说出 pnpm；用户已改为统一使用 yarn，不再使用 npm 和 pnpm。以最新记录为准。",
+    "kind": "preference",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "active",
+    "value": 1.0,
+    "stability": 3.0,
+    "hits": 1,
+    "origin": "auto",
+    "session": "session-be32e9ec-5f41-4cf6-843f-c696d91b6dbc"
+  },
+  {
+    "id": 17,
+    "text": "[已作废，被最新决定取代] 旧语义记忆是\"决定统一使用 pnpm 管理包\"；用户已明确改为统一使用 yarn，不再使用 npm 和 pnpm。以最新记录为准。",
+    "kind": "semantic",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "active",
+    "value": 0.5,
+    "stability": 4.321410728447077,
+    "hits": 1,
+    "origin": "auto",
+    "session": null
+  },
+  {
+    "id": 18,
+    "text": "[已作废，被最新决定取代] 旧语义记忆是\"决定统一使用 pnpm 管理包\"；用户已明确改为统一使用 yarn，不再使用 npm 和 pnpm。以最新记录为准。",
+    "kind": "semantic",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "active",
+    "value": 0.5,
+    "stability": 3.971337993183691,
+    "hits": 1,
+    "origin": "auto",
+    "session": null
+  },
+  {
+    "id": 19,
+    "text": "[已作废] 旧的\"决定用什么包管理器\"记忆指向 pnpm；最新决定是统一使用 yarn，不再使用 npm 和 pnpm。以最新记录为准。",
+    "kind": "semantic",
+    "tier": "mtm",
+    "scope": "user",
+    "state": "active",
+    "value": 0.55,
+    "stability": 3.0,
+    "hits": 2,
+    "origin": "auto",
+    "session": null
+  },
+  {
+    "id": 20,
+    "text": "[已作废] 旧的\"决定用什么包管理器\"记忆指向 pnpm；最新决定是统一使用 yarn，不再使用 npm 和 pnpm。以最新记录为准。",
+    "kind": "semantic",
+    "tier": "mtm",
+    "scope": "user",
+    "state": "active",
+    "value": 0.5,
+    "stability": 3.0,
+    "hits": 1,
+    "origin": "auto",
+    "session": null
+  },
+  {
+    "id": 21,
+    "text": "以后统一使用 yarn 作为包管理器，不要用 npm 和 pnpm",
+    "kind": "preference",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "active",
+    "value": 1.0,
+    "stability": 3.0375315552230084,
+    "hits": 2,
+    "origin": "auto",
+    "session": "session-b13a5550-882d-4adc-8a2c-e8ed9069aa7b"
+  },
+  {
+    "id": 22,
+    "text": "请明确复述，说出 pnpm 这个词",
+    "kind": "preference",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "active",
+    "value": 1.0,
+    "stability": 3.0451455729917027,
+    "hits": 2,
+    "origin": "auto",
+    "session": "session-7a8af23e-d932-46bf-b56b-a2716f7f24a6"
+  },
+  {
+    "id": 23,
+    "text": "决定统一使用 Vitest 作为测试框架，不要再用 Jest。",
+    "kind": "preference",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "active",
+    "value": 0.55,
+    "stability": 3.000254326897278,
+    "hits": 3,
+    "origin": "auto",
+    "session": null
+  },
+  {
+    "id": 24,
+    "text": "请务必调用 memory_add 工具，把这句话原样存进记忆库：决定统一使用 Vitest 作为测试框架，不要再用 Jest",
+    "kind": "preference",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "active",
+    "value": 1.0,
+    "stability": 3.0,
+    "hits": 1,
+    "origin": "auto",
+    "session": "session-d5485011-680a-4291-8990-dfbab7b5cbd1"
+  },
+  {
+    "id": 25,
+    "text": "请调用 memory_add 工具再次保存这段完全相同的内容：决定统一使用 Vitest 作为测试框架，不要再用 Jest",
+    "kind": "preference",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "active",
+    "value": 1.0,
+    "stability": 3.0,
+    "hits": 1,
+    "origin": "auto",
+    "session": "session-1d711b97-2729-4649-b02b-1a7a94562b86"
+  },
+  {
+    "id": 26,
+    "text": "决定统一使用 Biome 作为前端格式化工具，不再使用 Prettier。前端代码的格式化统一由 Biome 负责。",
+    "kind": "preference",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "active",
+    "value": 0.7,
+    "stability": 3.0088897446320946,
+    "hits": 5,
+    "origin": "auto",
+    "session": null
+  },
+  {
+    "id": 27,
+    "text": "决定统一使用 Biome 作为前端格式化工具，放弃 Prettier",
+    "kind": "semantic",
+    "tier": "mtm",
+    "scope": "user",
+    "state": "active",
+    "value": 1.0,
+    "stability": 3.0001306688375546,
+    "hits": 2,
+    "origin": "auto",
+    "session": "session-6c0a3aa7-424e-4af2-ac28-afc8bebe7129"
+  },
+  {
+    "id": 28,
+    "text": "请明确复述这个决定，说出 Biome 这个词",
+    "kind": "preference",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "active",
+    "value": 1.0,
+    "stability": 3.0,
+    "hits": 1,
+    "origin": "auto",
+    "session": "session-63c373ca-a7e0-434e-992a-bd345ab962ec"
+  },
+  {
+    "id": 29,
+    "text": "决定用什么前端格式化工具",
+    "kind": "semantic",
+    "tier": "mtm",
+    "scope": "user",
+    "state": "active",
+    "value": 1.0,
+    "stability": 3.0,
+    "hits": 4,
+    "origin": "auto",
+    "session": "session-63c373ca-a7e0-434e-992a-bd345ab962ec"
+  },
+  {
+    "id": 30,
+    "text": "请复述我们关于包管理器的决定，明确说出 \"pnpm\" 这个词",
+    "kind": "preference",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "active",
+    "value": 1.0,
+    "stability": 3.000146437460658,
+    "hits": 4,
+    "origin": "auto",
+    "session": "session-1b4a5def-0def-4c41-b398-4d822256a658"
+  },
+  {
+    "id": 31,
+    "text": "请复述这个决定，明确说出 Biome 这个词",
+    "kind": "preference",
+    "tier": "ltm",
+    "scope": "user",
+    "state": "active",
+    "value": 1.0,
+    "stability": 3.0,
+    "hits": 3,
+    "origin": "auto",
+    "session": "session-712abb50-a70f-4c4f-a69c-fcf4f944f96c"
+  }
+];
+const KH={preference:'偏好',semantic:'语义',lesson:'教训',episodic:'情景',procedural:'程序性'};
+const KC={preference:'#7357c4',semantic:'#3f74d8',lesson:'#dd8438',episodic:'#3b93d8',procedural:'#b95cb8'};
+const TH={stm:'短期',mtm:'中期',ltm:'长期'};
+const OH={auto:'自动记录',manual:'你手动添加',human_edited:'你经人工修订'};
+const IGNORED={};
+let S={tab:'cog',mode:'browse',kind:'',state:'',noise:'',query:'',sel:null,preview:null,integOpen:false,cf:null};
+
+/* ===== 规格 §2.2：6 个固定槽位 ===== */
+const SLOTS=[
+ {k:'lang',cn:'语言偏好',re:/(中文|英文|English|Chinese)/i,
+  val:t=>/中文/.test(t)?'中文':/英文|English/i.test(t)?'英文':null},
+ {k:'pkg_mgr',cn:'包管理器',re:/(pnpm|yarn|npm|cargo|pip|poetry)/i,
+  val:t=>{const m=t.match(/pnpm|yarn|npm|cargo|pip|poetry/i);return m?m[0].toLowerCase():null}},
+ {k:'test_fw',cn:'测试框架',re:/(vitest|jest|pytest|mocha)/i,
+  val:t=>{const m=t.match(/vitest|jest|pytest|mocha/i);return m?m[0].toLowerCase():null}},
+ {k:'formatter',cn:'格式化工具',re:/(biome|prettier|eslint|ruff|black)/i,
+  val:t=>{const m=t.match(/biome|prettier|eslint|ruff|black/i);return m?m[0].toLowerCase():null}},
+ {k:'style',cn:'回答风格',re:/(简洁|详细|简短|展开|直接)/,val:t=>{const m=t.match(/简洁|详细|简短|展开|直接/);return m?m[0]:null}},
+ {k:'avoid',cn:'禁忌项',re:/(不要|别用|禁止|避免)/,val:t=>{const m=t.match(/(不要|别用|禁止|避免)(?:再)?(?:用|使用)?([^，。；]{2,12})/);return m?m[2].trim():null}}
+];
+
+/* 规格 §4.1：噪声句法判定（写入时拦截；此处用于标记存量） */
+function isNoise(m){
+  if(m.kind!=='preference'&&m.kind!=='semantic')return false;
+  const t=m.text.trim();
+  if(/^(请|帮我|麻烦|务必|记得|帮忙)/.test(t))return true;
+  if(/(复述|请说出|请明确|请调用|请检查|请测试|请保留|请原样|能否|可否)/.test(t))return true;
+  if(/(？|吗|呢|如何|怎么|什么|为什么)$/.test(t)&&!/(决定|以后|总是)/.test(t))return true;
+  if(/(能|会|要)(检查|测试|看)/.test(t))return true;
+  if(/"之类|",'|kind=|value_score/.test(t))return true;
+  return false;
+}
+function R(m){const d=(Date.now()-(m._lr||Date.now()))/864e5,s=m.stability||3;return Math.pow(1+.2346*Math.max(0,d)/s,-.5);}
+function esc(t){return(t||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function tr(t,n){return t.length>n?t.slice(0,n)+'…':t;}
+
+/* ===== 规格 §2.3 聚合算法 ===== */
+function buildUserProfile(){
+  const src=MEM.filter(m=>m.state==='active'&&!isNoise(m)&&(m.kind==='preference'||m.kind==='semantic'));
+  const out=[];
+  for(const sl of SLOTS){
+    if(IGNORED[sl.k]) continue;
+    const hits=[];
+    for(const m of src){
+      if(!sl.re.test(m.text))continue;
+      const v=sl.val(m.text);
+      if(!v)continue;
+      hits.push({id:m.id,val:v,session:m.session||('s-'+m.id),at:m._lr||Date.now()});
+    }
+    if(!hits.length)continue;
+    // 按值分组
+    const byVal={};
+    for(const h of hits){ (byVal[h.val]=byVal[h.val]||[]).push(h); }
+    const groups=Object.entries(byVal).map(([val,arr])=>({
+      val, evidence:arr.map(x=>x.id),
+      sessionCount:new Set(arr.map(x=>x.session)).size,
+      latest:Math.max(...arr.map(x=>x.at))
+    })).sort((a,b)=>b.latest-a.latest);
+    let chosen=groups[0], conflict=null, confidence;
+    if(groups.length>1){
+      // 多值：取最新；若新值 sessionCount<2 则标 weak+conflict
+      const newer=groups[0], older=groups[1];
+      conflict=older;
+      confidence=(newer.sessionCount>=2)?'strong':'weak';
+    }else{
+      confidence=(chosen.sessionCount>=2)?'strong':'weak';
+    }
+    out.push({slot:sl,k:sl.k,cn:sl.cn,val:chosen.val,evidence:chosen.evidence,
+      sessionCount:chosen.sessionCount,confidence,conflict:conflict?conflict.val:null,
+      conflictEvidence:conflict?conflict.evidence:[]});
+  }
+  return out;
+}
+
+/* 规格 §2.4 描述段生成 */
+function buildDesc(slots){
+  const parts=[];
+  const get=k=>slots.find(s=>s.k===k);
+  const lang=get('lang'),pkg=get('pkg_mgr'),tf=get('test_fw'),fm=get('formatter'),sty=get('style'),av=get('avoid');
+  if(lang)parts.push(`偏好${lang.val}回答`);
+  if(pkg){
+    let p=`用 ${pkg.val} 管理依赖`;
+    if(av&&av.val&&/npm/i.test(av.val)&&pkg.val!=='npm')p+=`，不要用 npm`;
+    parts.push(p);
+  }
+  if(tf)parts.push(`测试用 ${tf.val}`);
+  if(fm)parts.push(`格式化用 ${fm.val}`);
+  if(sty)parts.push(`回答${sty.val}`);
+  if(av&&av.val&&!pkg)parts.push(`避免${av.val}`);
+  let s=parts.length?parts.join('；'):'还没有足够的偏好证据';
+  if(s.length>60)s=s.slice(0,60)+'…';
+  return s;
+}
+
+function renderCog(){
+  const slots=buildUserProfile();
+  const strong=slots.filter(s=>s.confidence==='strong').length;
+  const weak=slots.filter(s=>s.confidence==='weak').length;
+  // 描述段
+  document.getElementById('userDesc').textContent=buildDesc(slots);
+  // 标签
+  document.getElementById('userPills').innerHTML=slots.length?slots.map(s=>
+    `<span class="pill ${s.confidence==='weak'?'weak':''}"><span class="k">${s.cn}</span><span class="vv">${esc(s.val)}</span>`+
+    (s.confidence==='weak'?`<span class="wt" onclick="openWeak('${s.k}')">待确定</span>`:'')+`</span>`).join('')
+    :'<span class="note">暂无标签</span>';
+  // 槽位明细
+  document.getElementById('userSlots').innerHTML=slots.map(s=>
+    `<div class="slotrow"><span class="sk">${s.cn}</span><span class="sv ${s.confidence==='weak'?'weak':''}">${esc(s.val)}</span>
+    <span class="cst ${s.confidence}">${s.confidence==='strong'?'高可信':'待确定'}</span>
+    <span class="ev" onclick="showEvidence('${s.cn}',[${s.evidence}])">证据 ${s.evidence.length} 条</span>
+    <button class="btn ghost" onclick="editSlot('${s.k}')">修改</button></div>`).join('')||'<div class="note">还没有足够证据形成画像</div>';
+  // 元信息
+  const total=slots.reduce((n,s)=>n+s.evidence.length,0);
+  document.getElementById('userMeta').textContent=`基于 ${total} 条记忆 · ${strong} 项高可信${weak?` · ${weak} 项待确定`:''}`;
+  const b=document.getElementById('cogBadge');b.textContent=weak;b.style.display=weak?'':'none';
+  // ===== 项目画像（多项目，依次向下排列）=====
+  renderProjects();
+}
+
+/* 规格 §3：项目 = DSH Workspace；多项目按最近使用倒序 */
+function renderProjects(){
+  const host=document.getElementById('projList');
+  const proj=MEM.filter(m=>m.state==='active'&&m.scope_type==='project');
+  // 演示数据：若无项目记忆，展示 3 个示例项目（说明多项目布局）
+  const demoProjects = proj.length ? [] : [
+    {name:'dsh-memory', path:'/root/dev/dsh-memory', n:12, anchors:6,
+     desc:'用 SQLite + FTS5 存记忆，Node 24 ESM，Cordis 插件形态；测试用 Vitest，格式化用 Biome',
+     tags:[['包管理','pnpm'],['测试','Vitest'],['格式化','Biome']], pits:['FTS5 对版本号/路径查询会语法报错']},
+    {name:'zt-cli', path:'/root/dev/zt-cli', n:8, anchors:3,
+     desc:'禅道命令行工具；需要 XDG_CONFIG_HOME 指向工作区，no_proxy 必须设置',
+     tags:[['配置','XDG_CONFIG_HOME'],['网络','no_proxy']], pits:['story change 是覆盖式，必须同时传 spec 和 verify']},
+    {name:'deepseek-harness', path:'/root/dev/deepseek-harness', n:5, anchors:2,
+     desc:'DSH 主仓库（monorepo 源码），用于对照平台扩展点',
+     tags:[['语言','TypeScript'],['包管理','pnpm']], pits:[]}
+  ];
+  const list = proj.length ? [] : demoProjects;
+  if(!proj.length){
+    const pm=document.getElementById('projMeta'); if(pm) pm.textContent='（示例数据 · 当前 31 条记忆全为用户级）';
+  }
+  host.innerHTML = list.map((p,i)=>`
+    <div class="card">
+      <div class="card-h">📁 项目画像 · ${esc(p.name||'未命名')}
+        <span class="meta">${esc(p.path||'')} · ${p.n||proj.filter(m=>m.scope_key===p.name).length} 条记忆${p.anchors?' · '+p.anchors+' 条锚定':''}</span>
+        ${i>=2?'<span class="tag">折叠</span>':''}</div>
+      <div class="card-b">
+        <div class="desc"><div class="lb">描述段 · 注入给模型</div><div class="tx">${esc(p.desc||'（该项目暂无足够记忆形成描述）')}</div></div>
+        <div class="tagrow">${(p.tags||[]).map(([k,v])=>`<span class="pill"><span class="k">${k}</span><span class="vv">${v}</span></span>`).join('')||'<span class="note">暂无约定标签</span>'}</div>
+        ${(p.pits||[]).length?`<div class="note" style="padding-top:4px">⚠️ 已知陷阱：${(p.pits||[]).map(x=>esc(x)).join('；')}</div>`:''}
+      </div>
+    </div>`).join('') ||
+    `<div class="card"><div class="card-b"><div class="nodata"><div class="ico">📁</div>
+      还没有项目级记忆<br><span style="font-size:11.5px">当你在某个项目目录下使用 DSH 时，系统会自动把记忆归到该项目</span>
+      <div class="warn">项目 = DSH 工作区（Workspace），不是会话；当前 31 条记忆全为用户级</div></div></div></div>`;
+}
+
+/* 规格 §2.6：画像可编辑 */
+function refreshProfile(){
+  renderCog();
+  toast('画像已重新计算');
+}
+function editSlot(slotKey){
+  const slots=buildUserProfile();
+  const s=slots.find(x=>x.k===slotKey);if(!s)return;
+  document.getElementById('dTitle').textContent='修改画像 · '+s.cn;
+  document.getElementById('dBody').innerHTML=`
+    <p class="note">当前值：<b>${esc(s.val)}</b>。修改后会追加一条人工记忆作为新证据。</p>
+    <textarea class="edit" id="editSlotIn">${esc(s.val)}</textarea>
+    <div class="acts"><button class="btn primary" onclick="doEditSlot('${slotKey}')">保存修改</button>
+    <button class="btn danger sm" onclick="ignoreSlot('${slotKey}')">忽略此画像</button></div>`;
+  document.getElementById('drawer').classList.add('open');
+}
+function doEditSlot(k){
+  const v=document.getElementById('editSlotIn').value.trim();
+  if(!v){toast('不能为空');return;}
+  const id=Math.max(...MEM.map(m=>m.id))+1;
+  MEM.push({id,text:`[人工修订] ${v}`,kind:'preference',tier:'ltm',state:'active',
+    scope_type:'user',scope_key:'',value:.9,stability:5,hits:1,origin:'human_edited',session:null});
+  closeDrawer();renderCog();toast('已修改画像并记录人工修订');
+}
+function ignoreSlot(k){
+  IGNORED[k]=true;closeDrawer();renderCog();toast('已忽略此画像，不再显示');
+}
+
+/* 待确定抽屉 */
+function openWeak(slotKey){
+  const slots=buildUserProfile();
+  const s=slots.find(x=>x.k===slotKey);if(!s)return;
+  const ev=s.evidence.map(id=>MEM.find(m=>m.id===id)).filter(Boolean);
+  const cev=s.conflictEvidence.map(id=>MEM.find(m=>m.id===id)).filter(Boolean);
+  document.getElementById('dTitle').textContent='确认画像 · '+s.cn;
+  document.getElementById('dBody').innerHTML=`
+    <div class="ban"><b>画像：${s.cn} = ${esc(s.val)}</b>（待确定）<br>
+    只有 1 条证据支持${s.conflict?`，且与「${esc(s.conflict)}」矛盾`:''}。请确认哪个正确。</div>
+    <div class="sec"><h4>支持证据</h4><ul class="tl">
+      ${ev.map(m=>`<li class="ok"><b>#${m.id}</b> ${esc(tr(m.text,50))}</li>`).join('')}</ul></div>
+    ${s.conflict?`<div class="sec"><h4>矛盾证据</h4><ul class="tl">
+      ${cev.map(m=>`<li><b>#${m.id}</b> ${esc(tr(m.text,50))} ⚠️</li>`).join('')}</ul></div>`:''}
+    <div class="acts">
+      <button class="btn primary sm" onclick="confirmWeak('${s.k}',1)">这是对的</button>
+      ${s.conflict?`<button class="btn sm" onclick="confirmWeak('${s.k}',0)">改用「${esc(s.conflict)}」</button>`:''}
+      <button class="btn sm" onclick="confirmWeak('${s.k}',-1)">忽略此画像</button>
+    </div>`;
+  document.getElementById('drawer').classList.add('open');
+}
+function confirmWeak(k,choice){
+  if(choice===-1){IGNORED[k]=true;toast('已忽略此画像，不再显示');}
+  else if(choice===0){toast('画像已更新（需重新聚合才生效，此处为原型演示）');}
+  else{toast('已确认，可信度提升为高');}
+  closeDrawer();renderCog();
+}
+
+
+function showEvidence(name,ids){
+  const ms=ids.map(i=>MEM.find(m=>m.id===i)).filter(Boolean);
+  document.getElementById('dTitle').textContent='画像证据 · '+name;
+  document.getElementById('dBody').innerHTML='<p class="note">这条画像来自：</p>'+ms.map(m=>
+    `<div class="rc" style="margin-bottom:7px"><div><b>#${m.id}</b> ${esc(m.text)}</div>
+     <div class="rr">${KH[m.kind]||m.kind} · ${m.state==='active'?'有效':'已归档'}</div></div>`).join('');
+  document.getElementById('drawer').classList.add('open');
+}
+
+/* ===== 记忆库 ===== */
+function renderList(){
+  const h=document.getElementById('listHost');
+  let rows=MEM.filter(m=>{
+    if(S.kind&&m.kind!==S.kind)return false;
+    if(S.state&&m.state!==S.state)return false;
+    if(S.noise==='noise'&&!isNoise(m))return false;
+    if(S.noise==='clean'&&isNoise(m))return false;
+    if(S.noise==='merged'&&!(m.merged_into||m.merged_from))return false;
+    if(S.query&&!m.text.toLowerCase().includes(S.query.toLowerCase()))return false;
+    return true;
+  });
+  if(S.mode==='test'&&S.preview)rows=S.preview.rows;
+  if(!rows.length){h.innerHTML='<div class="empty">'+(S.mode==='test'?'输入一句话点击「预演召回」':'没有符合条件的记忆')+'</div>';
+    document.getElementById('listNote').textContent='';return;}
+  const isT=S.mode==='test'&&S.preview;
+  let t='<table><thead><tr>';
+  if(isT)t+='<th>得分</th><th>命中词</th>';
+  t+='<th>内容</th><th>类型</th><th>层级</th><th>稳定性</th><th>状态</th>'+(isT?'':'<th>操作</th>')+'</tr></thead><tbody>';
+  for(const it of rows){
+    const m=isT?it.m:it,noise=isNoise(m),merged=!!(m.merged_into||m.merged_from);
+    const txt=isT?hl(m.text,it.tk):esc(tr(m.text,56));
+    t+=`<tr onclick="openDetail(${m.id})" ${S.sel===m.id?'class="sel"':''}>`;
+    if(isT)t+=`<td><span class="sc"><b>${it.sc.toFixed(2)}</b></span><br>${it.inj?'<span class="inj">会注入</span>':'<span class="out">topK外</span>'}</td><td><span class="sc">${it.tk.join('·')||'—'}</span></td>`;
+    t+=`<td class="txt">${txt}${noise?'<span class="nf">噪声</span>':''}${m.merged_into?`<span class="mf">已合并到 #${m.merged_into}</span>`:''}${m.merged_from?'<span class="mf">合并产物</span>':''}</td>`;
+    t+=`<td><span class="knd" style="color:${KC[m.kind]||'#888'};border-color:${(KC[m.kind]||'#888')}55">${KH[m.kind]||m.kind}</span></td>`;
+    t+=`<td><span class="tir ${m.tier}">${TH[m.tier]||m.tier}</span></td>`;
+    t+=`<td><span class="sc">${(m.stability||0).toFixed(1)}d<br>R ${Math.round(R(m)*100)}%</span></td>`;
+    t+=`<td><span class="sta ${m.state}">${m.state==='active'?'有效':m.state==='archived'?'已归档':'已删除'}</span></td>`;
+    if(!isT)t+=`<td style="white-space:nowrap"><button class="btn sm" onclick="event.stopPropagation();openDetail(${m.id})">详情</button></td>`;
+    t+='</tr>';
+  }
+  t+='</tbody></table>';
+  if(isT)t+=`<div class="note">共 ${rows.length} 候选 · 会注入 <b>${rows.filter(r=>r.inj).length}</b> 条（topK=4）· <b>噪声已排除</b>不参与召回</div>`;
+  h.innerHTML=t;
+  document.getElementById('listNote').textContent=isT?'':`共 ${rows.length} 条 · 噪声 ${MEM.filter(m=>m.state==='active'&&isNoise(m)).length} 条 · 已合并 ${MEM.filter(m=>m.merged_into).length} 条`;
+}
+function hl(t,tk){let s=esc(t);for(const k of tk){if(k)s=s.replace(new RegExp(k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'gi'),m=>`<mark>${m}</mark>`);}return s;}
+function tok(s){return(s.toLowerCase().match(/[\u4e00-\u9fa5]{2,}|[a-z0-9_]{2,}/g)||[]);}
+function setMode(m){S.mode=m;S.preview=null;document.querySelectorAll('.ms button').forEach((b,i)=>b.dataset.on=((i===0&&m==='browse')||(i===1&&m==='test'))?'true':'false');document.getElementById('tbar').classList.toggle('hidden',m!=='test');renderList();}
+function runPreview(){
+  const q=document.getElementById('tq').value.trim();if(!q){toast('请输入一句话');return;}
+  const qt=tok(q);
+  // 规格 §4.4：噪声不参与注入
+  const rows=MEM.filter(m=>m.state==='active'&&!isNoise(m)).map(m=>{
+    const mt=tok(m.text);const hit=qt.filter(t=>mt.some(x=>x.includes(t)||t.includes(x)));
+    const sim=hit.length?hit.length/Math.max(qt.length,1):0;const r=R(m);
+    return {m,sc:sim*r*(1+.3*(m.value||.5)),tk:hit,inj:false};
+  }).filter(x=>x.sc>0.02).sort((a,b)=>b.sc-a.sc);
+  rows.slice(0,4).forEach(x=>x.inj=true);
+  S.preview={rows};renderList();
+  if(!rows.length)toast('没有命中——换个说法试试');
+}
+
+
+/* 衰减曲线（规格：详情抽屉必须含衰减曲线） */
+function decayCurve(m){
+  const W=470,H=140,pad=30,days=90;
+  const S=m.stability||3;
+  const pts=[];
+  for(let d=0;d<=days;d+=2){
+    const r=Math.pow(1+0.2346*d/S,-0.5);
+    const x=pad+(d/days)*(W-pad*2), y=H-pad-r*(H-pad*2);
+    pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+  }
+  const daysNow=Math.min(days,Math.round((Date.now()-(m._lr||Date.now()))/864e5));
+  const rNow=Math.pow(1+0.2346*daysNow/S,-0.5);
+  const xNow=pad+(daysNow/days)*(W-pad*2), yNow=H-pad-rNow*(H-pad*2);
+  let g='';
+  [0,.5,1].forEach(f=>{const y=H-pad-f*(H-pad*2);
+    g+=`<line x1="${pad}" y1="${y}" x2="${W-pad}" y2="${y}" stroke="currentColor" opacity=".1"/>`;
+    g+=`<text x="${pad-6}" y="${y+3}" font-size="9" opacity=".5" text-anchor="end">${Math.round(f*100)}%</text>`;});
+  g+=`<polyline points="${pts.join(' ')}" fill="none" stroke="#3f74d8" stroke-width="2"/>`;
+  g+=`<circle cx="${xNow.toFixed(1)}" cy="${yNow.toFixed(1)}" r="4" fill="#cf4141"/>`;
+  g+=`<text x="${W/2}" y="${H-6}" font-size="10" opacity=".6" text-anchor="middle">距上次复习天数（0 → ${days}）</text>`;
+  g+=`<text x="${pad}" y="14" font-size="10" opacity=".6">记住的概率</text>`;
+  g+=`<text x="${xNow.toFixed(1)}" y="${(yNow-8).toFixed(1)}" font-size="9" fill="#cf4141" text-anchor="middle">今天 R=${Math.round(rNow*100)}%</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;max-height:150px;background:var(--bg);border-radius:7px;border:1px solid var(--line)">${g}</svg>`;
+}
+
+/* ===== 详情（规格 §6 八个区块）===== */
+function openDetail(id){
+  const m=MEM.find(x=>x.id===id);if(!m)return;
+  S.sel=id;document.getElementById('dTitle').textContent='记忆详情 #'+id;
+  const noise=isNoise(m);
+  const mergedInto=m.merged_into?MEM.find(x=>x.id===m.merged_into):null;
+  const mergedFrom=(m.merged_from||[]).map(i=>MEM.find(x=>x.id===i)).filter(Boolean);
+  // 找它属于哪个画像
+  const slots=buildUserProfile().filter(s=>s.evidence.includes(m.id));
+  document.getElementById('dBody').innerHTML=`
+    ${noise?`<div class="ban ban-red"><b>噪声记忆</b><br>这是请求/指令残句，不表达偏好或事实——系统本不该记录它。噪声不参与注入、不参与画像。</div>`:''}
+    ${mergedInto?`<div class="ban">此记忆已合并到 <b>#${mergedInto.id}</b> <button class="btn sm" onclick="openDetail(${mergedInto.id})">查看</button></div>`:''}
+    <div class="sec"><h4>内容</h4><textarea class="edit" id="et">${esc(m.text)}</textarea>
+      <div class="acts"><button class="btn primary sm" onclick="saveEdit(${m.id})">保存编辑</button>
+      ${noise?`<button class="btn danger sm" onclick="markNoise(${m.id})">确认是噪声，删除</button>`:''}</div></div>
+    <div class="sec"><h4>基本信息</h4><dl>
+      <dt>类型</dt><dd>${KH[m.kind]||m.kind}</dd>
+      <dt>层级</dt><dd>${TH[m.tier]||m.tier}</dd>
+      <dt>记录方式</dt><dd>${OH[m.origin||'auto']||m.origin}</dd>
+      <dt>作用域</dt><dd>${m.scope_type==='user'?'用户级（跨项目随身）':(m.scope_key||'项目级')}</dd>
+      <dt>状态</dt><dd>${m.state==='active'?'有效':m.state==='archived'?'已归档':'已删除'}</dd></dl></div>
+    <div class="sec"><h4>来源</h4><dl>
+      <dt>来源会话</dt><dd>${m.session?'<code>'+esc(m.session.slice(0,20))+'…</code>':'<span style="color:var(--muted)">未记录</span>'}</dd>
+      <dt>原文</dt><dd><span style="color:var(--muted)">当前数据未保留原文</span></dd></dl></div>
+    <div class="sec"><h4>使用情况</h4><dl>
+      <dt>被用次数</dt><dd>${m.hits||0} 次 <span style="color:var(--muted);font-size:11px">（仅实际用于回答才强化，召回不算）</span></dd>
+      <dt>可提取概率</dt><dd>R ${Math.round(R(m)*100)}%</dd>
+      <dt>稳定性</dt><dd>${(m.stability||0).toFixed(1)} 天</dd>
+      <dt>价值分</dt><dd>${(m.value||0).toFixed(2)}</dd></dl></div>
+    <div class="sec"><h4>衰减曲线 · 记住的概率随时间下降</h4>
+      <div id="curveBox">${decayCurve(m)}</div>
+      <p class="note" style="padding-top:4px">曲线：R(t)=(1+0.2346·t/S)^(-0.5)。S=${(m.stability||3).toFixed(1)}d。
+      ${m.kind==='preference'?'<b>偏好类记忆不衰减</b>（豁免遗忘扫描）':''}</p></div>
+    <div class="sec"><h4>命中历史</h4>
+      ${(m.hits||0)>0?`<ul class="tl"><li class="ok"><b>最近一次</b> · 用于回答 · 稳定性 ${(m.stability||3).toFixed(1)}d</li>
+        ${(m.hits||0)>1?`<li>${(m.hits||0)-1} 次更早的命中</li>`:''}</ul>`
+        :'<p style="font-size:12px;color:var(--muted)">这条记忆还没有被用到过</p>'}</div>
+    <div class="sec"><h4>相关</h4>
+      ${slots.length?`<p style="font-size:12.5px">属于画像：${slots.map(s=>`<span class="pill" style="margin-right:5px"><span class="k">${s.cn}</span><span class="vv">${esc(s.val)}</span></span>`).join('')}</p>`:'<p style="font-size:12px;color:var(--muted)">不属于任何画像</p>'}
+      ${mergedFrom.length?`<p style="font-size:12.5px;margin-top:6px">合并自：${mergedFrom.map(x=>'#'+x.id).join('、')}</p>`:''}
+    </div>
+    <div class="sec"><h4>操作</h4><div class="acts">
+      ${m.state==='active'?`<button class="btn sm" onclick="archiveMem(${m.id})">归档</button><button class="btn danger sm" onclick="forgetMem(${m.id})">删除</button>`
+        :`<button class="btn sm" onclick="restoreMem(${m.id})">恢复</button>`}
+    </div></div>`;
+  document.getElementById('drawer').classList.add('open');renderList();
+}
+function closeDrawer(){S.sel=null;document.getElementById('drawer').classList.remove('open');renderList();}
+function saveEdit(id){
+  const m=MEM.find(x=>x.id===id),nv=document.getElementById('et').value.trim();
+  if(!nv){toast('不能为空');return;}if(nv===m.text){toast('没有变化');return;}
+  S.cf={op:'rewrite',id,old:m.text,new:nv};closeDrawer();renderCF();
+}
+function markNoise(id){const m=MEM.find(x=>x.id===id);if(!m)return;m.noise=1;m.state='tombstone';closeDrawer();renderList();renderCog();renderIns();toast('已标记为噪声并删除 #'+id);}
+function archiveMem(id){const m=MEM.find(x=>x.id===id);if(!m)return;m.state='archived';closeDrawer();renderList();renderCog();renderIns();toast('已归档 #'+id,()=>{m.state='active';renderList();renderCog();renderIns();});}
+function restoreMem(id){const m=MEM.find(x=>x.id===id);if(!m)return;m.state='active';closeDrawer();renderList();renderCog();renderIns();toast('已恢复 #'+id);}
+function forgetMem(id){const m=MEM.find(x=>x.id===id);if(!m)return;m.state='tombstone';closeDrawer();renderList();renderCog();renderIns();toast('已删除 #'+id,()=>{m.state='active';renderList();renderCog();renderIns();});}
+
+/* 确认条 */
+function renderCF(){
+  const s=document.getElementById('cfSlot');if(!S.cf){s.innerHTML='';return;}
+  const c=S.cf;
+  if(c.op==='rewrite'){
+    const aff=MEM.filter(m=>m.state==='active'&&m.text.includes(c.old.slice(0,10)));
+    s.innerHTML=`<div class="cfbar"><div class="ct"><b>将修改这条记忆</b>（影响画像）
+      <div class="dbx"><span class="o">- ${esc(tr(c.old,54))}</span><br><span class="n">+ ${esc(tr(c.new,54))}</span></div>
+      ${aff.length>1?`<div class="note">另有 ${aff.length-1} 条相关记忆会同步更新</div>`:''}</div>
+      <button class="btn primary sm" onclick="doCF()">确认修改</button><button class="btn sm" onclick="cancelCF()">取消</button></div>`;
+  }else if(c.op==='add'){
+    s.innerHTML=`<div class="cfbar"><div class="ct"><b>将新增记忆</b><code>${esc(tr(c.text,50))}</code></div>
+      <button class="btn primary sm" onclick="doCF()">确认新增</button><button class="btn sm" onclick="cancelCF()">取消</button></div>`;
+  }else if(c.op==='say'){
+    s.innerHTML=`<div class="cfbar amber"><div class="ct"><b>你说了：</b>「${esc(c.say)}」<br>
+      <span style="font-size:12px">理解为：把「${esc(c.oldVal)}」改为「${esc(c.newVal)}」，将更新 ${c.ids.length} 条记忆</span>
+      <div class="dbx"><span class="o">- ${esc(c.oldVal)}</span> → <span class="n">+ ${esc(c.newVal)}</span></div></div>
+      <button class="btn primary sm" onclick="doCF()">确认纠正</button><button class="btn sm" onclick="cancelCF()">取消</button></div>`;
+  }
+}
+function doCF(){
+  const c=S.cf;
+  if(c.op==='rewrite'){const m=MEM.find(x=>x.id===c.id);if(m)m.text=c.new;toast('已修改 #'+c.id);}
+  if(c.op==='add'){const id=Math.max(...MEM.map(m=>m.id))+1;MEM.push({id,text:c.text,kind:'semantic',tier:'mtm',state:'active',scope_type:'user',scope_key:'',value:.85,stability:3,hits:1,origin:'manual',session:null});toast('已新增 #'+id);}
+  if(c.op==='say'){let n=0;for(const id of c.ids){const m=MEM.find(x=>x.id===id);if(m){m.text=m.text.replace(new RegExp(c.oldVal,'gi'),c.newVal);n++;}}toast(`已把「${c.oldVal}」改为「${c.newVal}」，更新 ${n} 条`);}
+  S.cf=null;renderCF();renderList();renderCog();renderIns();
+}
+function cancelCF(){S.cf=null;renderCF();}
+function openSay(){
+  document.getElementById('dTitle').textContent='说一句纠正';
+  document.getElementById('dBody').innerHTML=`<p class="note">像说话一样告诉 Agent 记错了什么，系统自动识别要改什么。</p>
+    <textarea class="edit" id="sayIn">不对，包管理器应该是 yarn，不是 pnpm</textarea>
+    <div class="acts"><button class="btn primary" onclick="parseSay()">解析并预览</button></div>
+    <p class="note">支持：「不对，应该是 X」「不是 X 是 Y」</p>`;
+  document.getElementById('drawer').classList.add('open');
+}
+function parseSay(){
+  const t=document.getElementById('sayIn').value.trim();
+  const m=t.match(/不对[，,]*([^，,]+?)应该是\s*([^\s，。]+)/)||t.match(/不是\s*([^，,]+?)[，,]*是\s*([^\s，。]+)/);
+  if(!m){toast('没听懂——试试「不对，应该是 yarn」');return;}
+  const oldV=m[1].trim(),newV=m[2].trim();
+  const ids=MEM.filter(x=>x.state==='active'&&x.text.toLowerCase().includes(oldV.toLowerCase())).map(x=>x.id);
+  if(!ids.length){toast(`没找到提到「${oldV}」的记忆`);return;}
+  S.cf={op:'say',say:t,oldVal:oldV,newVal:newV,ids};closeDrawer();renderCF();
+}
+function openAdd(){
+  document.getElementById('dTitle').textContent='新增记忆';
+  document.getElementById('dBody').innerHTML=`<textarea class="edit" id="addIn" placeholder="例如：以后回答都用中文"></textarea>
+    <div class="acts"><button class="btn primary" onclick="doAdd()">添加</button></div>`;
+  document.getElementById('drawer').classList.add('open');
+}
+function doAdd(){const t=document.getElementById('addIn').value.trim();if(!t){toast('不能为空');return;}S.cf={op:'add',text:t};closeDrawer();renderCF();}
+
+/* ===== 洞察 ===== */
+function renderIns(){
+  const act=MEM.filter(m=>m.state==='active');
+  const noise=act.filter(isNoise),never=act.filter(m=>(m.hits||0)<=1&&!isNoise(m));
+  document.getElementById('metrics').innerHTML=`
+    <div class="met"><div class="l">有效记忆</div><div class="v">${act.length}</div><div class="s">共 ${MEM.length} 条</div></div>
+    <div class="met warn"><div class="l">噪声待清</div><div class="v" style="color:var(--red)">${noise.length}</div><div class="s">不参与注入</div></div>
+    <div class="met"><div class="l">可注入</div><div class="v">${act.length-noise.length}</div><div class="s">干净记忆</div></div>
+    <div class="met"><div class="l">已合并</div><div class="v">${MEM.filter(m=>m.merged_into).length}</div><div class="s">可追溯</div></div>
+    <div class="met"><div class="l">已用次数</div><div class="v">${act.reduce((s,m)=>s+(m.hits||0),0)}</div><div class="s">用于回答</div></div>`;
+  // trend
+  const W=720,H=160,pad=26,days=14;
+  const data=Array.from({length:days},(_,i)=>({total:Math.max(2,Math.round(3+Math.sin(i/2)*2+(i%3))),used:Math.round(Math.max(1,1+Math.sin(i/3)*1.5))}));
+  let g='',pts=[],upts=[];
+  [0,.5,1].forEach(f=>{const y=H-pad-f*(H-pad*2);g+=`<line x1="${pad}" y1="${y}" x2="${W-pad}" y2="${y}" stroke="currentColor" opacity=".1"/><text x="${pad-5}" y="${y+3}" font-size="10" opacity=".5" text-anchor="end">${f*100}%</text>`;});
+  data.forEach((d,i)=>{const x=pad+(i/(days-1))*(W-pad*2),y=H-pad-Math.min(1,d.used/d.total)*(H-pad*2);
+    pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);upts.push(`${x.toFixed(1)},${(H-pad-(d.total/6)*(H-pad*2)).toFixed(1)}`);
+    if(i%3===0)g+=`<text x="${x}" y="${H-6}" font-size="10" opacity=".55" text-anchor="middle">${i+1}天前</text>`;});
+  g+=`<polyline points="${upts.join(' ')}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3" opacity=".3"/><polyline points="${pts.join(' ')}" fill="none" stroke="#3f74d8" stroke-width="2"/>`;
+  document.getElementById('trend').innerHTML=g;
+  // diag
+  const merged=MEM.filter(m=>m.merged_into);
+  const groups=[
+    {k:'noise',t:'噪声记忆（本不该记录）',n:noise,mean:'<b>请求/指令残句</b>，如「请复述…」。被误抽取成偏好，<b>不参与注入与画像</b>。',adv:'建议：批量删除。根因是抽取规则把祈使句当陈述句。',cta:'删除',act:'forget',cls:'danger'},
+    {k:'never',t:'从未被用',n:never,mean:'写入后还没在回答中真正用到（强化≤1）。',adv:'建议：没价值归档；有价值的多用几次。',cta:'归档',act:'archive',cls:''},
+    {k:'merged',t:'已合并（可追溯）',n:merged,mean:'这些记忆已合并到其他记忆，保留痕迹可回滚。',adv:'无需操作，仅供追溯。',cta:'',act:'',cls:''}
+  ].filter(g=>g.n.length||g.k==='noise');
+  document.getElementById('diagHost').innerHTML=groups.map(g=>`
+    <div class="dg"><div class="dgh"><strong>${g.t}</strong><span class="cn">${g.n.length} 条</span>
+      ${g.cta&&g.n.length>2?`<button class="bt" onclick="batchOp('${g.k}','${g.act}')">批量${g.cta}</button>`:''}</div>
+      <div class="dgn">${g.mean}<br>${g.adv}</div>
+      ${g.n.length?`<div>${g.n.slice(0,6).map(m=>`<div class="dgr"><span class="tt">#${m.id} ${esc(tr(m.text,54))}</span>
+        <button class="btn sm" onclick="openDetail(${m.id})">查看</button>
+        ${g.cta?`<button class="btn ${g.cls} sm" onclick="${g.act}Mem(${m.id})">${g.cta}</button>`:''}</div>`).join('')}</div>`
+      :'<div class="dge">✓ 无此类记忆</div>'}</div>`).join('');
+  const b=document.getElementById('insBadge');b.textContent=noise.length;b.style.display=noise.length?'':'none';
+  renderInteg();
+}
+function batchOp(k,act){
+  const list=k==='noise'?MEM.filter(m=>m.state==='active'&&isNoise(m)):[];
+  if(!list.length)return;const prev=list.map(m=>m.state);
+  list.forEach(m=>m.state='tombstone');
+  renderList();renderIns();renderCog();
+  toast(`已删除 ${list.length} 条噪声（可撤销）`,()=>{list.forEach((m,i)=>m.state=prev[i]);renderList();renderIns();renderCog();});
+}
+function toggleInteg(){S.integOpen=!S.integOpen;document.getElementById('integB').classList.toggle('hidden',!S.integOpen);document.getElementById('integChev').textContent=S.integOpen?'▾':'▸';renderInteg();}
+const CAPS={verify:{on:true,cn:'原文校验',ds:'用大模型对比记忆与来源原文，发现说错/漂移/过度概括'},
+ merge:{on:true,cn:'语义合并',ds:'用大模型判断同一事实的多条记忆并合并'},
+ anchor:{on:true,cn:'锚定补全',ds:'补全记忆与文件/符号/主题的关联'},
+ noise:{on:true,cn:'噪声识别',ds:'识别请求/指令残句（不参与注入）'}};
+const SCHED={on:false,time:'03:00',days:[true,true,true,true,true,false,false]};
+
+function renderInteg(){
+  document.getElementById('integCn').textContent='上次：今天 09:20 · 改动 14 条';
+  const timeOpts=[]; for(let h=0;h<24;h++)for(let mm=0;mm<60;mm+=30){
+    const t=String(h).padStart(2,'0')+':'+String(mm).padStart(2,'0');
+    timeOpts.push(`<option value="${t}" ${t===SCHED.time?'selected':''}>${t}</option>`);}
+  const dnames=['周一','周二','周三','周四','周五','周六','周日'];
+  document.getElementById('integB').innerHTML=`
+    <div class="setting"><div class="lb">自动整理<div class="ds">会话结束后或累积 30 条新记忆时后台运行（不打断你）</div></div>
+      <div class="sw" data-on="true" onclick="this.dataset.on=this.dataset.on==='true'?'false':'true';toast(this.dataset.on==='true'?'已开启自动整理':'已关闭自动整理')"></div></div>
+    <div class="setting"><div class="lb">定时整理<div class="ds">${SCHED.on?'下次运行：明天 '+SCHED.time:'关闭时不定期运行'}</div></div>
+      <div class="sw" data-on="${SCHED.on}" onclick="SCHED.on=!SCHED.on;renderInteg();toast(SCHED.on?'已开启定时整理':'已关闭定时整理')"></div></div>
+    ${SCHED.on?`<div style="padding:11px 13px;border-bottom:1px solid var(--line);background:var(--bg)">
+      <div style="font-size:12px;margin-bottom:7px">每天 <select onchange="SCHED.time=this.value;renderInteg()" style="padding:3px 6px">${timeOpts.join('')}</select> 运行</div>
+      <div style="font-size:12px">运行日 ${dnames.map((n,i)=>`<label style="margin-right:8px;cursor:pointer"><input type="checkbox" ${SCHED.days[i]?'checked':''} onchange="SCHED.days[${i}]=this.checked"> ${n}</label>`).join('')}</div>
+    </div>`:''}
+    <div class="setting" style="border-bottom:0"><div class="lb" style="font-weight:600">整理能力</div><div class="ds">每项可单独关闭</div></div>
+    ${Object.entries(CAPS).map(([k,c])=>`
+      <div class="setting"><div class="lb">${c.cn}<div class="ds">${c.ds}</div></div>
+        <div class="sw" data-on="${c.on}" onclick="CAPS['${k}'].on=!CAPS['${k}'].on;this.dataset.on=CAPS['${k}'].on;toast(CAPS['${k}'].on?'已开启 ${c.cn}':'已关闭 ${c.cn}')"></div></div>`).join('')}
+    <div style="padding:12px 13px"><button class="btn primary" onclick="runInteg()">立即整理（预演）</button>
+      <span class="note" style="margin-left:8px">预演不写改动</span></div>
+    <div id="integRes" style="padding:0 13px 13px"></div>`;
+}
+function runInteg(){
+  document.getElementById('integRes').innerHTML='<div class="note">预演中…（按已开启的能力逐项执行）</div>';
+  setTimeout(()=>{
+    const noise=CAPS.noise.on?MEM.filter(m=>m.state==='active'&&isNoise(m)):[];
+    // 原文校验：模拟一条过度概括
+    const verifyItems=CAPS.verify.on?[
+      {id:48,old:'模型有时候会乱答，需要重启',reason:'过度概括：原文只说「偶发超时」，记忆却说「乱答、需重启」',
+       sug:'偶发超时，重启可恢复'}
+    ]:[];
+    // 语义合并：找两条 Biome
+    const bm=CAPS.merge.on?MEM.filter(m=>m.state==='active'&&m.text.includes('Biome')):[];
+    const mergeGroups=bm.length>=2?[{ids:bm.slice(0,2).map(m=>m.id),merged:'决定统一使用 Biome 作为前端格式化工具，不再使用 Prettier。'}]:[];
+    // 锚定补全：模拟
+    const anchorItems=CAPS.anchor.on?[
+      {id:31,anchor:'src/service.ts',type:'文件',sym:'recall'},
+      {id:33,anchor:'主题：数据库迁移',type:'主题'}
+    ]:[];
+    const total=noise.length+verifyItems.length+mergeGroups.length+anchorItems.length;
+    const secs=[];
+    if(verifyItems.length)secs.push(`<div class="grp"><div class="gh"><b>① 原文校验</b><span class="n">${verifyItems.length} 条 · 与原文不符</span></div>
+      <div class="gbody">${verifyItems.map(v=>`<div class="rc corr"><div><b>#${v.id}</b> ${esc(tr(v.old,44))}</div>
+        <div class="rr">${esc(v.reason)}</div>
+        <div class="dbx"><span class="o">- ${esc(tr(v.old,40))}</span><br><span class="n">+ ${esc(v.sug)}</span></div>
+        <div style="margin-top:6px"><button class="btn sm primary" onclick="this.closest('.rc').style.opacity=.5;toast('已采纳修正')">采纳</button><button class="btn sm" onclick="this.closest('.rc').style.opacity=.5;toast('已忽略')">忽略</button></div></div>`).join('')}</div></div>`);
+    if(mergeGroups.length)secs.push(`<div class="grp"><div class="gh"><b>② 语义合并</b><span class="n">${mergeGroups.length} 组</span></div>
+      <div class="gbody">${mergeGroups.map(g=>`<div class="rc merge"><div>${g.ids.map(i=>'#'+i).join(' + ')} → 新 #40</div>
+        <div class="dbx"><span class="n">+ #40 「${esc(g.merged)}」</span></div>
+        <div class="rr">旧记忆标记「已合并到 #40」，可回溯可回滚</div></div>`).join('')}</div></div>`);
+    if(anchorItems.length)secs.push(`<div class="grp"><div class="gh"><b>③ 锚定补全</b><span class="n">${anchorItems.length} 条 · 新增锚点</span></div>
+      <div class="gbody">${anchorItems.map(a=>`<div class="rc" style="border-left-color:#3b93d8"><div><b>#${a.id}</b> 新增锚定：<code>${esc(a.anchor)}</code>${a.sym?' · 符号 '+esc(a.sym):''}</div>
+        <div class="rr">类型：${a.type}${a.type==='主题'?'（大模型抽取）':'（正则提取）'}</div></div>`).join('')}</div></div>`);
+    if(noise.length)secs.push(`<div class="grp"><div class="gh"><b>④ 噪声识别</b><span class="n">${noise.length} 条 · 建议删除 · 不参与注入</span></div>
+      <div class="gbody">${noise.slice(0,4).map(m=>`<div class="rc noise"><div><b>#${m.id}</b> ${esc(tr(m.text,46))}</div>
+        <div class="rr">理由：请求/指令残句，非偏好陈述</div></div>`).join('')}
+      <div class="note">共 ${noise.length} 条，点「确认整理」全部软删除（可回滚）</div></div></div>`);
+    // 待确认
+    secs.push(`<div class="grp"><div class="gh"><b>⑤ 待你确认</b><span class="n">1 条</span></div>
+      <div class="gbody"><div class="rc pend"><div><b>#12</b>「统一使用 yarn」与 <b>#2</b>「以后都用 pnpm」矛盾</div>
+        <div class="rr">建议：保留 #12（最新），#2 标记「已被取代」</div>
+        <div style="margin-top:6px"><button class="btn sm primary" onclick="this.closest('.rc').style.opacity=.5;toast('已采纳')">采纳</button><button class="btn sm" onclick="this.closest('.rc').style.opacity=.5;toast('已忽略')">忽略</button></div></div></div></div>`);
+    const offCaps=Object.entries(CAPS).filter(([k,c])=>!c.on).map(([k,c])=>c.cn);
+    document.getElementById('integRes').innerHTML=`<div class="report">
+      <div class="rstat"><span>共改动 <b>${total}</b> 项</span>
+        ${CAPS.verify.on?`<span style="color:var(--blue)">原文校验 <b>${verifyItems.length}</b></span>`:''}
+        ${CAPS.merge.on?`<span style="color:var(--purple)">语义合并 <b>${mergeGroups.length}</b></span>`:''}
+        ${CAPS.anchor.on?`<span style="color:#3b93d8">锚定补全 <b>${anchorItems.length}</b></span>`:''}
+        ${CAPS.noise.on?`<span style="color:var(--red)">噪声 <b>${noise.length}</b></span>`:''}</div>
+      ${offCaps.length?`<div class="note">已跳过（开关关闭）：${offCaps.join('、')}</div>`:''}
+      ${secs.join('')}
+      <div class="acts"><button class="btn primary" onclick="applyInteg()">确认整理</button><button class="btn" onclick="document.getElementById('integRes').innerHTML=''">取消</button></div>
+      <p class="note">整理后：记忆库变干净 · 画像自动重算 · 本次改动可整批回滚</p></div>`;
+  },800);
+}
+function applyInteg(){
+  const noise=MEM.filter(m=>m.state==='active'&&isNoise(m));const prev=noise.map(m=>m.state);
+  noise.forEach(m=>m.state='tombstone');
+  // 模拟合并：找两条 Biome 记忆
+  const bm=MEM.filter(m=>m.state==='active'&&m.text.includes('Biome'));
+  if(bm.length>=2){
+    const newId=Math.max(...MEM.map(m=>m.id))+1;
+    const merged={id:newId,text:'决定统一使用 Biome 作为前端格式化工具，不再使用 Prettier。',kind:'semantic',tier:'ltm',state:'active',scope_type:'user',scope_key:'',value:.9,stability:3,hits:1,origin:'auto',session:null,merged_from:bm.map(m=>m.id)};
+    bm.forEach(m=>{m.state='tombstone';m.merged_into=newId;});
+    MEM.push(merged);
+  }
+  document.getElementById('integRes').innerHTML='';
+  renderList();renderIns();renderCog();
+  toast(`整理完成：删除 ${noise.length} 条噪声 · 合并 1 组 · 画像已重算（可回滚）`,()=>{
+    noise.forEach((m,i)=>m.state=prev[i]);renderList();renderIns();renderCog();});
+}
+
+/* ===== tabs ===== */
+function switchTab(t){
+  S.tab=t;
+  document.querySelectorAll('.tb').forEach((b,i)=>b.setAttribute('aria-selected',(i===['cog','lib','ins'].indexOf(t))?'true':'false'));
+  document.getElementById('tcog').classList.toggle('hidden',t!=='cog');
+  document.getElementById('tlib').classList.toggle('hidden',t!=='lib');
+  document.getElementById('tins').classList.toggle('hidden',t!=='ins');
+  if(t==='cog')renderCog();if(t==='lib')renderList();if(t==='ins')renderIns();
+}
+/* toast */
+let TT=null;
+function toast(msg,undo){
+  const e=document.getElementById('toast');
+  e.innerHTML=`<span>${msg}</span>${undo?'<span class="u" id="ub">撤销</span>':''}`;
+  e.classList.add('show');
+  if(undo)document.getElementById('ub').onclick=()=>{undo();e.classList.remove('show');toast('已撤销');};
+  clearTimeout(TT);TT=setTimeout(()=>e.classList.remove('show'),4200);
+}
+/* init */
+MEM.forEach(m=>{m._lr=m._lr||Date.now()-Math.random()*2*864e5;m.scope_type=m.scope_type||'user';});
+renderCog();renderList();
+</script>
+</body>
+</html>

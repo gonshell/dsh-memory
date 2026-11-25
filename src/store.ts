@@ -34,6 +34,12 @@ export interface MemoryRow {
   scope_key: string
   source_session: string | null
   source_event_seq: number | null
+  anchor_file: string | null
+  anchor_topic: string | null
+  noise: number
+  merged_from: string | null
+  merged_into: number | null
+  source_snippet: string | null
   stability: number
   difficulty: number
   last_review_at: number
@@ -78,6 +84,10 @@ CREATE TABLE IF NOT EXISTS memories (
   source_event_seq INTEGER,
   anchor_file TEXT,
   anchor_topic TEXT,
+  noise INTEGER NOT NULL DEFAULT 0,
+  merged_from TEXT,
+  merged_into INTEGER,
+  source_snippet TEXT,
   stability REAL NOT NULL,
   difficulty REAL NOT NULL DEFAULT 5,
   last_review_at INTEGER NOT NULL,
@@ -163,6 +173,23 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
     db.exec("ALTER TABLE memories ADD COLUMN anchor_file TEXT")
     db.exec("ALTER TABLE memories ADD COLUMN anchor_topic TEXT")
   }
+  if (!cols.some((c) => c.name === 'noise')) {
+    db.exec("ALTER TABLE memories ADD COLUMN noise INTEGER NOT NULL DEFAULT 0")
+  }
+  // T47 (SPEC §4.3): noise samples queue for layer-1 rule tuning.
+  db.exec('CREATE TABLE IF NOT EXISTS noise_samples (id INTEGER PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL)')
+  // T48 (SPEC §2.5): ignored profile slots.
+  db.exec('CREATE TABLE IF NOT EXISTS profile_ignored (slot_key TEXT PRIMARY KEY, at INTEGER NOT NULL)')
+  // T53 (SPEC §5.1): merge provenance columns.
+  if (!cols.some((c) => c.name === 'merged_from')) {
+    db.exec("ALTER TABLE memories ADD COLUMN merged_from TEXT")
+  }
+  if (!cols.some((c) => c.name === 'merged_into')) {
+    db.exec("ALTER TABLE memories ADD COLUMN merged_into INTEGER")
+  }
+  if (!cols.some((c) => c.name === 'source_snippet')) {
+    db.exec("ALTER TABLE memories ADD COLUMN source_snippet TEXT")
+  }
   // BUG #9 follow-up: rebuild the FTS index so existing memories get the
   // CJK-presegmented index text (older rows were indexed as whole sentences
   // and were unmatchable by Chinese queries).
@@ -182,28 +209,35 @@ export class MemoryStore {
     const info = this.db.prepare(`
       INSERT INTO memories
         (text, kind, tier, scope_type, scope_key, source_session, source_event_seq,
-         anchor_file, anchor_topic,
+         anchor_file, anchor_topic, noise,
          stability, difficulty, last_review_at, reinforcement_count, lapse_count,
-         value_score, valid_from, valid_to, state, origin, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, NULL, 'active', ?, ?, ?)
+         value_score, valid_from, valid_to, state, origin, created_at, updated_at,
+         source_snippet)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 1, 0, ?, ?, NULL, 'active', ?, ?, ?, ?)
     `).run(
-      m.text,
-      m.kind ?? 'semantic',
-      m.tier ?? ((m.kind ?? 'semantic') === 'preference' ? 'ltm' : 'mtm'),
-      m.scope_type ?? 'user',
-      m.scope_key ?? '',
-      m.source_session ?? null,
-      m.source_event_seq ?? null,
-      m.anchor_file ?? null,
-      m.anchor_topic ?? null,
-      m.stability ?? 3,
-      m.difficulty ?? 5,
-      now,                // last_review_at
-      m.value_score ?? 0.5,
-      now,  // valid_from
-      m.origin ?? 'auto',  // origin (T26)
-      now,  // created_at
-      now,  // updated_at
+      m.text,                                   // 1 text
+      m.kind ?? 'semantic',                     // 2 kind
+      m.tier ?? ((m.kind ?? 'semantic') === 'preference' ? 'ltm' : 'mtm'),  // 3 tier
+      m.scope_type ?? 'user',                   // 4 scope_type
+      m.scope_key ?? '',                        // 5 scope_key
+      m.source_session ?? null,                 // 6 source_session
+      m.source_event_seq ?? null,               // 7 source_event_seq
+      m.anchor_file ?? null,                    // 8 anchor_file
+      m.anchor_topic ?? null,                   // 9 anchor_topic
+      // 10 noise: SQL literal 0 (layer-1 gate blocks before write — 约束①)
+      m.stability ?? 3,                         // 11 stability
+      m.difficulty ?? 5,                        // 12 difficulty
+      now,                                      // 13 last_review_at
+      // 14 reinforcement_count: SQL literal 1
+      // 15 lapse_count: SQL literal 0
+      m.value_score ?? 0.5,                     // 16 value_score
+      now,                                      // 17 valid_from
+      // 18 valid_to: SQL literal NULL
+      // 19 state: SQL literal 'active'
+      m.origin ?? 'auto',                       // 20 origin
+      now,                                      // 21 created_at
+      now,                                      // 22 updated_at
+      (m as { source_snippet?: string }).source_snippet ?? m.text.slice(0, 500),  // 23 source_snippet
     )
     const id = Number(info.lastInsertRowid)
     this.db.prepare('INSERT INTO memories_fts(rowid, text) VALUES (?, ?)').run(id, ftsIndexText(m.text))
@@ -330,7 +364,8 @@ export class MemoryStore {
 
   /** All active memories (used by decay sweep). */
   activeMemories(): MemoryRow[] {
-    return this.db.prepare("SELECT * FROM memories WHERE state = 'active' AND valid_to IS NULL").all() as unknown as MemoryRow[]
+    // T47 (SPEC §4.4 约束②): noise memories never enter recall candidates.
+    return this.db.prepare("SELECT * FROM memories WHERE state = 'active' AND valid_to IS NULL AND noise = 0").all() as unknown as MemoryRow[]
   }
 
   /** Append a review/hit log entry. */
@@ -522,6 +557,33 @@ export class MemoryStore {
   }
 
   /** Diagnostics: never-hit / long-unused / low-value active memories. */
+  /** T47 (SPEC §4.3): mark noise + queue sample for rule tuning. */
+  markNoise(id: number, now = Date.now()): boolean {
+    const row = this.get(id)
+    if (!row) return false
+    this.db.prepare('UPDATE memories SET noise = 1, updated_at = ? WHERE id = ?').run(now, id)
+    this.db.prepare('INSERT INTO noise_samples (text, at) VALUES (?, ?)').run(row.text, now)
+    return true
+  }
+
+  /** T48 (SPEC §2.5): ignored profile slots. */
+  ignoredSlots(): string[] {
+    return (this.db.prepare('SELECT slot_key FROM profile_ignored').all() as { slot_key: string }[]).map((r) => r.slot_key)
+  }
+
+  ignoreSlot(slotKey: string, now = Date.now()): void {
+    this.db.prepare('INSERT OR IGNORE INTO profile_ignored (slot_key, at) VALUES (?, ?)').run(slotKey, now)
+  }
+
+  /** T53 (SPEC §5.1): merge provenance setters. */
+  setMergedFrom(id: number, fromIds: number[], now = Date.now()): void {
+    this.db.prepare('UPDATE memories SET merged_from = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(fromIds), now, id)
+  }
+
+  setMergedInto(id: number, intoId: number, now = Date.now()): void {
+    this.db.prepare('UPDATE memories SET merged_into = ?, updated_at = ? WHERE id = ?').run(intoId, now, id) // state 由 forget(tombstone) 设置，不覆盖
+  }
+
   /** T41 (story #40): all active memories anchored to a file or topic. */
   memoriesByAnchor(anchor: { file?: string; topic?: string }): MemoryRow[] {
     if (anchor.file) {

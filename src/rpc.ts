@@ -11,6 +11,7 @@ import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-
 import type { MemoryStore, MemoryRow } from './store.ts'
 import { diag } from './diag.ts'
 import { runConsolidation, type SessionLookup } from './consolidate.ts'
+import { aggregateProfile, renderProfileParagraph, type Profile } from './profile.ts'
 import { readFileSync } from 'node:fs'
 
 const PLUGIN_VERSION_REMOTE: string = (() => {
@@ -81,8 +82,13 @@ export class MemoryRemote extends TypertRemoteService {
   getVersion() { return { version: PLUGIN_VERSION_REMOTE } }
 
   /** T42~T45 (R6): run one offline consolidation batch (panel-triggered). */
-  consolidate() {
-    return runConsolidation(this.store, this.sessions)
+  consolidate() { return runConsolidation(this.store, this.sessions) }
+
+  /** T48 (SPEC §2.2~2.5): aggregate user+project profile from active memories. */
+  getProfile(): Profile & { paragraph: string } {
+    const rows = this.store.activeMemories().filter((m) => !m.noise) // 约束②
+    const profile = aggregateProfile(rows, (slotKey) => this.store.ignoredSlots().includes(slotKey))
+    return { ...profile, paragraph: renderProfileParagraph(profile.user) }
   }
 
   getDiagnostics() {

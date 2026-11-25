@@ -285,10 +285,16 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
           // BUG #12: semantic-equivalent merge instead of duplicate insert.
           const dup = mem.store.findDuplicate(c.text)
           if (dup) { mem.store.mergeDuplicate(dup.id); continue }
+          // T63 (SPEC §3.1): project = DSH workspace. cwd 落在项目目录的记忆
+          // 归 scope_type='project'，scope_key=workspace 根路径（子目录归一化
+          // 到根：取 basename 作为显示名）；无 cwd 时保持 user scope。
+          const cwd = turn.cwd
+          const isProject = cwd != null && cwd !== '/' && cwd.length > 1
           mem.store.add({
             text: c.text,
             kind: c.kind,
-            scope_type: 'user',
+            scope_type: isProject ? 'project' : 'user',
+            scope_key: isProject ? cwd : undefined,
             value_score: c.valueScore,
             source_session: turn.sessionId,
             // BUG #38: record the turn number as the source event ordinal.
@@ -345,6 +351,7 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
 // apply/name/inject on the namespace, so inject metadata stays intact).
 export { sanitizeText, blocksToText } from './capture.ts'
 export { extractCandidates, scoreValue, reconstructabilityReason } from './extract.ts'
+export { noiseGate } from './noise.ts'
 export { wrapUntrusted, wrapUntrustedIndex } from './service.ts'
 export { extractFileAnchors, deriveTopicAnchor } from './capture.ts'
 export { runConsolidation } from './consolidate.ts'

@@ -5,6 +5,7 @@
  */
 import { extractFileAnchors, deriveTopicAnchor } from './capture.ts'
 import type { CapturedTurn } from './capture.ts'
+import { noiseGate } from './noise.ts'
 import type { MemoryKind } from './store.ts'
 
 export interface Candidate {
@@ -103,8 +104,14 @@ export function extractCandidates(turn: CapturedTurn, threshold = DEFAULT_VALUE_
     }
   }
   // T38 (story #27 AC2): reconstructable content never enters memory.
-  const result = filterReconstructable(found, (text, reason) => {
+  let result = filterReconstructable(found, (text, reason) => {
     console.error(`[dsh-memory] 重建性过滤: "${text.slice(0, 40)}" — ${reason}`)
+  })
+  // T46 (SPEC §4.1): noise gate BEFORE write (约束① 入库前拦截).
+  result = result.filter((c) => {
+    const gate = noiseGate(c.text)
+    if (!gate.ok) console.error(`[dsh-memory] 噪声拦截(${gate.rule}): "${c.text.slice(0, 40)}" — ${gate.reason}`)
+    return gate.ok
   })
   // T41 (story #40): attach navigation anchors (file > topic priority).
   const files = extractFileAnchors(turn.human)

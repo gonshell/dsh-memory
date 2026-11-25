@@ -1,0 +1,120 @@
+/**
+ * T48 (SPEC §2.2~§2.5): user/project profile aggregation.
+ * SIX fixed slots (不可自由扩展，新增槽位必须改 SPEC 并评审)。
+ * 约束②：noise 记忆不参与画像聚合。
+ */
+import type { MemoryRow } from './store.ts'
+
+export interface SlotDef {
+  slot_key: string
+  name: string
+  re: RegExp
+  /** 从匹配中提取值（默认取第一个捕获组或整段匹配）。 */
+  extract?: (m: RegExpMatchArray) => string
+}
+
+/** SPEC §2.2 固定槽位（正则与文档逐字一致）。 */
+export const SLOTS: SlotDef[] = [
+  { slot_key: 'lang', name: '语言偏好', re: /(中文|英文|English|Chinese)/i },
+  { slot_key: 'pkg_mgr', name: '包管理器', re: /(pnpm|yarn|npm|cargo|pip|poetry)/i },
+  { slot_key: 'test_fw', name: '测试框架', re: /(vitest|jest|pytest|mocha)/i },
+  { slot_key: 'formatter', name: '格式化工具', re: /(biome|prettier|eslint|ruff|black)/i },
+  { slot_key: 'style', name: '回答风格', re: /(简洁|详细|简短|展开|直接)/ },
+  { slot_key: 'avoid', name: '禁忌项', re: /(?:不要|别用|禁止|避免)[^\n。；]{1,30}/ },
+]
+
+/** SPEC §3.3: project-only slots（在 6 槽位基础上） */
+export const PROJECT_SLOTS: SlotDef[] = [
+  { slot_key: 'tech_stack', name: '技术栈', re: /(SQLite|Node(?:\\.js)?|React|Vite|TypeScript|esbuild|pnpm|Vitest)/i },
+  { slot_key: 'known_pit', name: '已知陷阱', re: /.*/ }, // kind='lesson' 的记忆
+]
+
+export interface ProfileSlot {
+  slot_key: string
+  name: string
+  value: string
+  evidence: number[]
+  sessionCount: number
+  latestAt: number
+  confidence: 'strong' | 'weak'
+  conflicts: string[]
+}
+
+export interface Profile {
+  user: ProfileSlot[]
+  projects: { scopeKey: string; name: string; slots: ProfileSlot[]; memories: number; anchoredFiles: number }[]
+}
+
+const IGNORED_KEY = 'profile_ignored'
+
+/** SPEC §2.3: aggregate preference memories into the 6 fixed slots. */
+export function aggregateProfile(
+  rows: MemoryRow[],
+  ignored: (slotKey: string) => boolean,
+): Profile {
+  const bySlot = new Map<string, Map<string, { evidence: Set<number>; sessions: Set<string>; latestAt: number }>>()
+  for (const m of rows) {
+    if (m.state !== 'active' || (m as { noise?: number }).noise) continue // 约束②：噪声不参与画像
+    for (const slot of SLOTS) {
+      if (ignored(slot.slot_key)) continue
+      const match = m.text.match(slot.re)
+      if (!match) continue
+      const value = (slot.extract ? slot.extract(match) : match[1] ?? match[0]).trim()
+      const values = bySlot.get(slot.slot_key) ?? new Map()
+      const cur = values.get(value) ?? { evidence: new Set<number>(), sessions: new Set<string>(), latestAt: 0 }
+      cur.evidence.add(m.id)
+      if (m.source_session) cur.sessions.add(m.source_session)
+      cur.latestAt = Math.max(cur.latestAt, m.updated_at)
+      values.set(value, cur)
+      bySlot.set(slot.slot_key, values)
+    }
+  }
+
+  const user: ProfileSlot[] = []
+  for (const slot of SLOTS) {
+    if (ignored(slot.slot_key)) continue
+    const values = bySlot.get(slot.slot_key)
+    if (!values || values.size === 0) continue // SPEC §2.3.4：无值不显示
+    const entries = [...values.entries()].map(([value, v]) => ({ value, ...v, sessionCount: v.sessions.size }))
+    // SPEC §2.3.3：session_count>=2 → strong；多值矛盾取 latest；单值单会话 → weak
+    entries.sort((a, b) => (b.sessionCount - a.sessionCount) || (b.latestAt - a.latestAt))
+    const top = entries[0]
+    const conflicts = entries.slice(1).filter((e) => e.sessionCount >= 2).map((e) => e.value)
+    const strong = top.sessionCount >= 2 || conflicts.length === 0
+    user.push({
+      slot_key: slot.slot_key, name: slot.name, value: top.value,
+      evidence: [...top.evidence], sessionCount: top.sessionCount, latestAt: top.latestAt,
+      confidence: strong ? 'strong' : 'weak',
+      conflicts: conflicts.length ? conflicts : entries.length > 1 ? entries.slice(1).map((e) => e.value) : [],
+    })
+  }
+  return { user, projects: [] }
+}
+
+/** T64: 描述段生成（SPEC §2.4，给模型注入用）。 */
+export function renderProfileParagraph(profile: ProfileSlot[]): string {
+  const parts: string[] = []
+  const byKey = new Map(profile.map((p) => [p.slot_key, p]))
+  const pkg = byKey.get('pkg_mgr')
+  const avoid = byKey.get('avoid')
+  if (byKey.get('lang')) parts.push(`偏好${byKey.get('lang')!.value}回答`)
+  if (pkg) {
+    const avoidTxt = avoid?.value.match(/(npm|yarn|pnpm|cargo|pip)/i)?.[1]
+    parts.push(avoidTxt && pkg.value.toLowerCase() !== avoidTxt.toLowerCase()
+      ? `用 ${pkg.value}，不要用 ${avoidTxt}`
+      : `用 ${pkg.value} 管理依赖`)
+  }
+  if (byKey.get('test_fw')) parts.push(`测试用 ${byKey.get('test_fw')!.value}`)
+  if (byKey.get('formatter')) parts.push(`格式化用 ${byKey.get('formatter')!.value}`)
+  if (byKey.get('style')) parts.push(`回答风格：${byKey.get('style')!.value}`)
+
+  return parts.join('；').slice(0, 60)
+}
+
+/** profile_ignored 表（SPEC §2.5 忽略操作）的内存态 helper（表在 store 建）。 */
+export function ignoredFilter(rows: { slot_key: string }[]): (slotKey: string) => boolean {
+  const set = new Set(rows.map((r) => r.slot_key))
+  return (slotKey: string) => set.has(slotKey)
+}
+
+export { IGNORED_KEY }
