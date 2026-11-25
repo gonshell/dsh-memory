@@ -24,7 +24,7 @@ import { diag } from './diag.ts'
  * the namespace and drop `inject`, causing "cannot get property without inject".
  */
 export const name = 'dsh-memory'
-export const inject = ['tools', 'connection', 'typert', 'session']
+export const inject = ['tools', 'connection', 'typert', 'sessions']  // rc.1 host name is plural (dsh-api-workspace-files convention)
 
 const KINDS: MemoryKind[] = ['episodic', 'semantic', 'procedural', 'preference', 'lesson', 'summary']
 const SCOPES: ScopeType[] = ['user', 'project', 'cwd', 'repo']
@@ -46,7 +46,7 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
   // when the host does not expose it (consolidate will skip transcript checks).
   let sessionService: import('./consolidate.ts').SessionLookup | undefined
   try {
-    sessionService = (ctx as { session?: import('./consolidate.ts').SessionLookup }).session
+    sessionService = (ctx as { sessions?: import('./consolidate.ts').SessionLookup }).sessions
   } catch { /* fail-open */ }
   if (!options.enabled) return { enabled: false }
 
