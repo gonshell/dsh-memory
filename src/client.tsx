@@ -223,6 +223,12 @@ function DecayCurve({ item, history, lastReviewAt }: { item: MemoryItem; history
     const y = height - pad - retrievability(t, S) * (height - pad * 2)
     return <circle key={h.id} cx={x} cy={y} r="3" fill="#e8a33d" />
   })
+  // T57: 今天 R=x% 红点（当前时点）+ S 值标注
+  const daysSince = Math.max(0, (Date.now() - base) / 86_400_000)
+  const todayR = Math.round(retrievability(daysSince, S) * 100)
+  const todayX = pad + (Math.min(daysSince, maxT) / maxT) * (width - pad * 2)
+  const todayY = height - pad - retrievability(daysSince, S) * (height - pad * 2)
+  const exempt = item.kind === 'preference' || item.tier === 'ltm' && item.kind === 'preference'
   // T37: titled axes, Chinese ticks, legend, hover marks — no algorithm change.
   const tick0 = 0
   const tick90 = Math.min(90, maxT)
@@ -234,6 +240,9 @@ function DecayCurve({ item, history, lastReviewAt }: { item: MemoryItem; history
       <line x1={pad} y1={height - pad - (height - pad * 2) / 2} x2={width - pad} y2={height - pad - (height - pad * 2) / 2} stroke="currentColor" opacity="0.12" />
       <polyline points={pts.join(' ')} fill="none" stroke="#5b8def" strokeWidth="2" />
       {marks}
+      <circle cx={todayX} cy={todayY} r="4" fill="#e05c5c" />
+      <text x={Math.min(todayX, width - 120)} y={todayY - 8} fontSize="10" fill="#e05c5c">今天 R={todayR}%</text>
+      <text x={pad + 4} y={pad - 6} fontSize="10" opacity="0.7">S = {item.stability.toFixed(1)} 天{exempt ? ' · 不衰减（豁免遗忘扫描）' : ''}</text>
       <text x={pad} y={height - 5} fontSize="10" opacity="0.6">{tick0}天</text>
       <text x={width / 2 - 30} y={height + 10} fontSize="10" opacity="0.7">距上次复习的天数</text>
       <text x={width - pad - 40} y={height - 5} fontSize="10" opacity="0.6">{maxT.toFixed(0)}天</text>
