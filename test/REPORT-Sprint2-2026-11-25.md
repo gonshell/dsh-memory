@@ -11,7 +11,7 @@ owner: AI-测试员
 
 ## 环境
 - dsh-harness-test v0.7.1（web 正常），禅道用例 case_37~#55 挂需求 #35~#46、迭代 #5
-- 依据：docs/spec/SPEC-profile-noise.md §4.1、§7 T11~T17；docs/ux/记忆面板-原型V4.html
+- 依据：Obsidian `dsh/03-设计/DSH-18-画像与噪声规则规格.md` §4.1、§7 T11~T17（唯一权威，2026-11-25 起本地副本已删除）；docs/ux/记忆面板-原型V4.html
 
 ## 重点验证结果
 
