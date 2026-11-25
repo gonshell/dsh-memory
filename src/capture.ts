@@ -10,6 +10,25 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 
+/** T41 (story #40): navigation anchor extracted from the turn context. */
+export interface NavigationAnchor {
+  file?: string | null
+  topic?: string | null
+}
+
+/** Extract file anchors (paths with extensions) from text. */
+export function extractFileAnchors(text: string): string[] {
+  return [...new Set((text.match(/[\w./~-]+\.(?:ts|tsx|js|mjs|py|md|json|ya?ml|yml|css|html|sql|sh)\b/g) ?? []).map((p) => p.replace(/^\.\//, '')))].slice(0, 3)
+}
+
+/** Derive a topic anchor: the most frequent non-stopword noun-ish token. */
+const STOPWORDS = new Set(['决定', '统一', '使用', '以后', '总是', '不要', '问题', '需要', '我们', '这个', '那个', '还有', '并且', '因为', '所以'])
+export function deriveTopicAnchor(text: string): string | null {
+  const tokens = (text.match(/[\p{L}\p{N}_]{2,}/gu) ?? []).filter((t) => !STOPWORDS.has(t) && t.length >= 2)
+  if (!tokens.length) return null
+  return tokens.sort((a, b) => b.length - a.length)[0]
+}
+
 export interface CapturedTurn {
   sessionId: string
   turn: number

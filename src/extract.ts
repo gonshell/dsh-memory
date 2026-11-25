@@ -3,6 +3,7 @@
  * Zero LLM, zero egress by default (AGENTS.md rule 8; DSH-04 §F2).
  * Turns a captured turn into 0..n candidate memories.
  */
+import { extractFileAnchors, deriveTopicAnchor } from './capture.ts'
 import type { CapturedTurn } from './capture.ts'
 import type { MemoryKind } from './store.ts'
 
@@ -10,6 +11,9 @@ export interface Candidate {
   text: string
   kind: MemoryKind
   valueScore: number
+  /** T41 (story #40): navigation anchor captured at extraction time. */
+  anchorFile?: string | null
+  anchorTopic?: string | null
 }
 
 /** Decision / preference / lesson / correction patterns (DSH-04 §F2.1). */
@@ -99,9 +103,17 @@ export function extractCandidates(turn: CapturedTurn, threshold = DEFAULT_VALUE_
     }
   }
   // T38 (story #27 AC2): reconstructable content never enters memory.
-  return filterReconstructable(found, (text, reason) => {
+  const result = filterReconstructable(found, (text, reason) => {
     console.error(`[dsh-memory] 重建性过滤: "${text.slice(0, 40)}" — ${reason}`)
   })
+  // T41 (story #40): attach navigation anchors (file > topic priority).
+  const files = extractFileAnchors(turn.human)
+  const topic = deriveTopicAnchor(turn.human)
+  for (const c of result) {
+    c.anchorFile = files[0] ?? null
+    c.anchorTopic = topic
+  }
+  return result
 }
 
 /** Value score = type weight + explicitness + recency-ish length factor (T4). */

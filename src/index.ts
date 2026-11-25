@@ -126,6 +126,33 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
     },
   }))
 
+  // T41 (story #40 AC4): memory_getByAnchor — "全部关于这个文件/主题的记忆".
+  ctx.tools.register(defineTool({
+    name: 'memory_getByAnchor',
+    description: 'List all active memories anchored to a given file path or topic. Use it to see everything remembered about one file/theme.',
+    parameters: {
+      file: { type: 'string', description: 'File path anchor (e.g. src/store.ts).' },
+      topic: { type: 'string', description: 'Topic anchor keyword.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: false, properties: {
+        count: { type: 'integer', required: true },
+        items: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
+          id: { type: 'integer', required: true }, text: { type: 'string', required: true }, kind: { type: 'string', required: true },
+        } } },
+      } },
+      render: (_a, v) => textBlock(v.count ? `Found ${v.count} memories for this anchor.` : 'No memories for this anchor yet.'),
+    },
+    execute: async (args) => {
+      try {
+        const rows = mem.store.memoriesByAnchor({ file: args.file, topic: args.topic })
+        return { count: rows.length, items: rows.slice(0, 50).map((r) => ({ id: r.id, text: r.text.slice(0, 80), kind: r.kind })) }
+      } catch {
+        return { count: 0, items: [] }
+      }
+    },
+  }))
+
   // T12: memory_search — on-demand recall with scoring.
   ctx.tools.register(defineTool({
     name: 'memory_search',
@@ -260,6 +287,9 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
             source_session: turn.sessionId,
             // BUG #38: record the turn number as the source event ordinal.
             source_event_seq: turn.turn,
+            // T41 (story #40): navigation anchors captured at extraction.
+            anchor_file: c.anchorFile,
+            anchor_topic: c.anchorTopic,
           })
         }
       },
@@ -310,6 +340,7 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
 export { sanitizeText, blocksToText } from './capture.ts'
 export { extractCandidates, scoreValue, reconstructabilityReason } from './extract.ts'
 export { wrapUntrusted, wrapUntrustedIndex } from './service.ts'
+export { extractFileAnchors, deriveTopicAnchor } from './capture.ts'
 export { decideTier, initialTier } from './tier.ts'
 export { reinforceStability, REINFORCE_CAP } from './decay.ts'
 export { firstTurnQuery } from './inject.ts'

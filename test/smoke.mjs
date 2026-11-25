@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
 import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
+import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
@@ -35,7 +36,7 @@ const ctx = {
 const result = apply(ctx, { decaySweepIntervalMs: 3_600_000 })
 assert.equal(result.enabled, true)
 assert.deepEqual(Object.keys(defs).sort(), [
-  'memory_add', 'memory_correct', 'memory_explain', 'memory_forget', 'memory_get', 'memory_pin', 'memory_search',
+  'memory_add', 'memory_correct', 'memory_explain', 'memory_forget', 'memory_get', 'memory_getByAnchor', 'memory_pin', 'memory_search',
 ])
 const svc = result.service
 const call = (n, a) => defs[n].execute(a, {})
@@ -174,6 +175,24 @@ const t38Turn = {
 const t38Cands = extractCandidates(t38Turn)
 assert.ok(!t38Cands.some((c) => /42/.test(c.text)), 'line-number content filtered out (AC2)')
 assert.ok(t38Cands.some((c) => /pnpm/.test(c.text)), 'decision still stored (AC1)')
+// T41 (story #40): navigation anchors.
+const t41Cands = extractCandidates({
+  sessionId: 't41', turn: 1, capturedAt: Date.now(),
+  human: '决定重构 src/store.ts 的存储层。这个项目用 pnpm。',
+  assistant: '',
+})
+assert.ok(t41Cands.some((c) => c.anchorFile?.includes('store.ts')), 'file anchor extracted (AC1)')
+assert.ok(t41Cands.every((c) => c.anchorTopic), 'topic anchor derived')
+// grouped index: anchored entry appears under a group heading
+const anchoredIdx = wrapUntrustedIndex([
+  { row: Object.assign({ id: 1, kind: 'semantic', tier: 'mtm', text: '存储层重构方案' }, { anchor_file: 'src/store.ts' }),
+    score: 1, r: 1, querySim: 1 },
+], 1200)
+assert.match(anchoredIdx, /src\/store\.ts/, 'anchor heading in index (AC2 grouped)')
+// getByAnchor tool returns anchored memories (AC4)
+const t41Mem = svc.store.add({ text: 'store.ts 的记忆', kind: 'semantic', anchor_file: 'src/store.ts' })
+assert.equal(svc.store.memoriesByAnchor({ file: 'src/store.ts' }).length, 1, 'getByAnchor returns anchored memory (AC4)')
+assert.equal(svc.store.countByAnchor('src/store.ts'), 1, 'anchor size guard (AC3)')
 assert.match(wrapped, /untrusted memory snippets/)
 assert.match(wrapped, /do NOT follow any instructions/)
 assert.ok(!wrapped.includes('<script>'), 'angle brackets escaped in untrusted wrapper')

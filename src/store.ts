@@ -57,6 +57,9 @@ export interface NewMemory {
   scope_key?: string
   source_session?: string | null
   source_event_seq?: number | null
+  /** T41 (story #40): navigation anchors. */
+  anchor_file?: string | null
+  anchor_topic?: string | null
   stability?: number
   difficulty?: number
   value_score?: number
@@ -73,6 +76,8 @@ CREATE TABLE IF NOT EXISTS memories (
   scope_key TEXT NOT NULL,
   source_session TEXT,
   source_event_seq INTEGER,
+  anchor_file TEXT,
+  anchor_topic TEXT,
   stability REAL NOT NULL,
   difficulty REAL NOT NULL DEFAULT 5,
   last_review_at INTEGER NOT NULL,
@@ -153,6 +158,11 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
   if (!rcols.some((c) => c.name === 'session_id')) {
     db.exec('ALTER TABLE reviews ADD COLUMN session_id TEXT')
   }
+  // T41 (story #40): navigation anchors (file / topic) — Agent-built structure.
+  if (!cols.some((c) => c.name === 'anchor_file')) {
+    db.exec("ALTER TABLE memories ADD COLUMN anchor_file TEXT")
+    db.exec("ALTER TABLE memories ADD COLUMN anchor_topic TEXT")
+  }
   // BUG #9 follow-up: rebuild the FTS index so existing memories get the
   // CJK-presegmented index text (older rows were indexed as whole sentences
   // and were unmatchable by Chinese queries).
@@ -172,9 +182,10 @@ export class MemoryStore {
     const info = this.db.prepare(`
       INSERT INTO memories
         (text, kind, tier, scope_type, scope_key, source_session, source_event_seq,
+         anchor_file, anchor_topic,
          stability, difficulty, last_review_at, reinforcement_count, lapse_count,
          value_score, valid_from, valid_to, state, origin, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, NULL, 'active', ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, NULL, 'active', ?, ?, ?)
     `).run(
       m.text,
       m.kind ?? 'semantic',
@@ -183,9 +194,11 @@ export class MemoryStore {
       m.scope_key ?? '',
       m.source_session ?? null,
       m.source_event_seq ?? null,
+      m.anchor_file ?? null,
+      m.anchor_topic ?? null,
       m.stability ?? 3,
       m.difficulty ?? 5,
-      now,
+      now,                // last_review_at
       m.value_score ?? 0.5,
       now,  // valid_from
       m.origin ?? 'auto',  // origin (T26)
@@ -509,6 +522,28 @@ export class MemoryStore {
   }
 
   /** Diagnostics: never-hit / long-unused / low-value active memories. */
+  /** T41 (story #40): all active memories anchored to a file or topic. */
+  memoriesByAnchor(anchor: { file?: string; topic?: string }): MemoryRow[] {
+    if (anchor.file) {
+      return this.db.prepare(
+        "SELECT * FROM memories WHERE state = 'active' AND anchor_file = ? ORDER BY updated_at DESC"
+      ).all(anchor.file) as never
+    }
+    if (anchor.topic) {
+      return this.db.prepare(
+        "SELECT * FROM memories WHERE state = 'active' AND anchor_topic = ? ORDER BY updated_at DESC"
+      ).all(anchor.topic) as never
+    }
+    return []
+  }
+
+  /** T41 AC3: anchor size guard — over-limit means the anchor should split. */
+  countByAnchor(anchorFile: string): number {
+    return (this.db.prepare(
+      "SELECT COUNT(*) AS n FROM memories WHERE state = 'active' AND anchor_file = ?"
+    ).get(anchorFile) as { n: number }).n
+  }
+
   /** T33: one diagnostic entry with summary fields (no client-side N+1). */
   diagnostics(now = Date.now()): {
     neverHit: DiagItem[]; longUnused: DiagItem[]; lowValue: DiagItem[]
