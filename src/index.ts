@@ -98,6 +98,34 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
     },
   }))
 
+  // T39 (story #9 AC3): memory_get — pointer dereference for index injection.
+  ctx.tools.register(defineTool({
+    name: 'memory_get',
+    description: 'Retrieve the full text of one memory by its #id (pointers come from the injected memory index).',
+    parameters: {
+      id: { type: 'integer', required: true, description: 'Memory id from the injected index (#N).' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: false, properties: {
+        id: { type: 'integer', required: true },
+        found: { type: 'boolean', required: true },
+        text: { type: 'string' },
+        kind: { type: 'string' },
+        tier: { type: 'string' },
+      } },
+      render: (_a, v) => v.found ? textBlock(`#${v.id} [${v.kind}/${v.tier}] ${v.text}`) : textBlock(`Memory #${v.id} not found or no longer active.`),
+    },
+    execute: async (args) => {
+      try {
+        const row = mem.store.get(args.id)
+        if (!row || row.state !== 'active') return { found: false, id: args.id }
+        return { found: true, id: args.id, text: row.text, kind: row.kind, tier: row.tier }
+      } catch {
+        return { found: false, id: args.id }
+      }
+    },
+  }))
+
   // T12: memory_search — on-demand recall with scoring.
   ctx.tools.register(defineTool({
     name: 'memory_search',
@@ -281,9 +309,9 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
 // apply/name/inject on the namespace, so inject metadata stays intact).
 export { sanitizeText, blocksToText } from './capture.ts'
 export { extractCandidates, scoreValue, reconstructabilityReason } from './extract.ts'
+export { wrapUntrusted, wrapUntrustedIndex } from './service.ts'
 export { decideTier, initialTier } from './tier.ts'
 export { firstTurnQuery } from './inject.ts'
-export { wrapUntrusted } from './service.ts'
 export { MemoryRemote } from './rpc.ts'
 export { createMemoryRemoteInfo } from './typert-spec.ts'
 export { registerHttpRoutes, HTTP_ENDPOINTS } from './http.ts'

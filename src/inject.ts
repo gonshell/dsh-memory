@@ -18,7 +18,7 @@ declare module '@deepseek-ai/dsh-llm' {
         'memory-inject': { kind: 'memory-inject' };
     }
 }
-import { wrapUntrusted } from './service.ts'
+import { wrapUntrustedIndex, INDEX_INJECT_BUDGET_CHARS } from './service.ts'
 import type { MemoryService } from './service.ts'
 import type { MemoryOptions } from './config.ts'
 
@@ -124,7 +124,9 @@ export function registerFirstTurnInjection(
         mem.store.logInjection(p.id, sid, 1, 1)
         mem.noteInjection(sid, p.id, p.text)
       }
-      const wrapped = wrapUntrusted(combined as typeof scored, options.injectBudgetChars)
+      // T39 (story #9): inject INDEX SUMMARY + pointers, not full text.
+      // AC2: budget 1200 < 4000. AC1: one line per memory with #id pointer.
+      const wrapped = wrapUntrustedIndex(combined as typeof scored, options.indexInjectBudgetChars ?? INDEX_INJECT_BUDGET_CHARS)
       return {
         ...decision,
         messages: [...decision.messages, textSnapshot(wrapped)],

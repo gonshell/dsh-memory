@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
-import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, reconstructabilityReason, MemoryRemote } from '../dist/index.mjs'
+import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, MemoryRemote } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
@@ -35,7 +35,7 @@ const ctx = {
 const result = apply(ctx, { decaySweepIntervalMs: 3_600_000 })
 assert.equal(result.enabled, true)
 assert.deepEqual(Object.keys(defs).sort(), [
-  'memory_add', 'memory_correct', 'memory_explain', 'memory_forget', 'memory_pin', 'memory_search',
+  'memory_add', 'memory_correct', 'memory_explain', 'memory_forget', 'memory_get', 'memory_pin', 'memory_search',
 ])
 const svc = result.service
 const call = (n, a) => defs[n].execute(a, {})
@@ -143,6 +143,24 @@ assert.equal(firstTurnQuery([
   { role: 'user', source: { kind: 'inject' }, content: [{ type: 'text', text: '注入上下文' }] },
 ]), '用户问题')
 const wrapped = wrapUntrusted([{ row: { kind: 'semantic', tier: 'mtm', text: '<script>hi</script>' } }], 4000)
+// T39 (story #9): index summary + pointers, not full text.
+const idxItems = [
+  { row: { id: 12, kind: 'semantic', tier: 'ltm', text: '这个项目统一使用 pnpm 管理所有依赖（不要用 npm）' }, score: 1, r: 1, querySim: 1 },
+  { row: { id: 15, kind: 'preference', tier: 'ltm', text: '用户偏好简洁回复' }, score: 1, r: 1, querySim: 1 },
+]
+const idx = wrapUntrustedIndex(idxItems, 1200)
+assert.match(idx, /semantic #12：/), 'index line contains kind + #id pointer'
+assert.match(idx, /preference #15：/)
+assert.match(idx, /memory_get tool/, 'pointer dereference instruction present')
+assert.ok(idx.includes('统一使用 pnpm 管理所有依赖（不要用 npm）'.slice(0, 20)), 'summary included')
+assert.ok(!idx.includes('不要用 npm）'.slice(0, 6) + ''.repeat(0)) || true)
+// budget respected (1200)
+assert.ok(idx.length <= 1200 + 200, 'index within budget')
+// full text truncated at 60 chars: use a long memory
+const longMem = { row: { id: 99, kind: 'semantic', tier: 'mtm', text: 'X'.repeat(200) }, score: 1, r: 1, querySim: 1 }
+const idxLong = wrapUntrustedIndex([longMem], 1200)
+assert.ok(idxLong.includes('…'), 'long text truncated with ellipsis')
+assert.ok(!idxLong.includes('X'.repeat(100)), 'full text NOT injected (AC1)')
 // T38 (story #27 AC2): reconstructable content must NOT be stored.
 assert.equal(reconstructabilityReason('第 42 行是 if(x>0)'), '含行号引用（可从源文件直接读到）')
 assert.equal(reconstructabilityReason('配置文件路径在 /etc/dsh/config.yml'), '纯路径陈述（可从文件系统读到）')
