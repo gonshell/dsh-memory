@@ -24,7 +24,7 @@ import { diag } from './diag.ts'
  * the namespace and drop `inject`, causing "cannot get property without inject".
  */
 export const name = 'dsh-memory'
-export const inject = ['tools', 'connection', 'typert']
+export const inject = ['tools', 'connection', 'typert', 'session']
 
 const KINDS: MemoryKind[] = ['episodic', 'semantic', 'procedural', 'preference', 'lesson', 'summary']
 const SCOPES: ScopeType[] = ['user', 'project', 'cwd', 'repo']
@@ -42,6 +42,12 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
   diag('apply/enter', { version: PLUGIN_VERSION, capture: config.enabled ?? true })
   const options = resolveConfig(config)
   diag('apply/config', options)
+  // R6: session service for transcript verification (story #42). Fail-open
+  // when the host does not expose it (consolidate will skip transcript checks).
+  let sessionService: import('./consolidate.ts').SessionLookup | undefined
+  try {
+    sessionService = (ctx as { session?: import('./consolidate.ts').SessionLookup }).session
+  } catch { /* fail-open */ }
   if (!options.enabled) return { enabled: false }
 
   // Fail-open: if storage cannot init, register no tools and continue silently.
@@ -304,7 +310,7 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
 
   // T17: read-only visualization RPC (ctx.remote.memory.*), fail-open.
   diag('apply/remote-before')
-  try { registerMemoryRemote(ctx, mem.store, mem); diag('apply/remote-after') } catch (err) { diag('apply/remote-ERROR', err instanceof Error ? err.message : String(err)) }
+  try { registerMemoryRemote(ctx, mem.store, mem, sessionService); diag('apply/remote-after') } catch (err) { diag('apply/remote-ERROR', err instanceof Error ? err.message : String(err)) }
 
   // T18: native RPC transport for the browser panel (ctx.connection.fetch),
   // reusing the same MemoryRemote business methods. Fail-open.
@@ -341,6 +347,7 @@ export { sanitizeText, blocksToText } from './capture.ts'
 export { extractCandidates, scoreValue, reconstructabilityReason } from './extract.ts'
 export { wrapUntrusted, wrapUntrustedIndex } from './service.ts'
 export { extractFileAnchors, deriveTopicAnchor } from './capture.ts'
+export { runConsolidation } from './consolidate.ts'
 export { decideTier, initialTier } from './tier.ts'
 export { reinforceStability, REINFORCE_CAP } from './decay.ts'
 export { firstTurnQuery } from './inject.ts'

@@ -167,6 +167,17 @@ export function createMemoryRemoteInfo() {
           items: z.array(z.object({ id: z.number(), text: z.string(), source_session: z.string().nullable() })),
         }) },
       },
+      'dsh-memory/consolidate': {
+        service: 'memoryRemote', description: 'R6 offline consolidation batch (verify/merge/archive/rollback-ready).',
+        implementation: 'consolidate', invocation: { kind: 'direct' }, parameters: [],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ConsolidateResult', create: () => z.object({
+          batchId: z.string(), checked: z.number(),
+          flagged: z.array(z.object({ id: z.number(), reason: z.string() })),
+          merged: z.array(z.object({ keptId: z.number(), mergedIds: z.array(z.number()) })),
+          archived: z.array(z.number()),
+          skipped: z.array(z.object({ id: z.number(), reason: z.string() })),
+        }) },
+      },
       'dsh-memory/getVersion': {
         service: 'memoryRemote', description: 'Plugin version (read-only).',
         implementation: 'getVersion', invocation: { kind: 'direct' }, parameters: [],

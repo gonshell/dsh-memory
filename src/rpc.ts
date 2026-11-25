@@ -10,6 +10,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-info'
 import type { MemoryStore, MemoryRow } from './store.ts'
 import { diag } from './diag.ts'
+import { runConsolidation, type SessionLookup } from './consolidate.ts'
 import { readFileSync } from 'node:fs'
 
 const PLUGIN_VERSION_REMOTE: string = (() => {
@@ -30,10 +31,12 @@ import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 export class MemoryRemote extends TypertRemoteService {
   readonly store: MemoryStore
   private readonly service?: import('./service.ts').MemoryService
-  constructor(ctx: Context, store: MemoryStore, service?: import('./service.ts').MemoryService) {
+  private readonly sessions?: SessionLookup
+  constructor(ctx: Context, store: MemoryStore, service?: import('./service.ts').MemoryService, sessions?: SessionLookup) {
     super(ctx, 'memoryRemote', { namespace: 'dsh-memory' })
     this.store = store
     this.service = service
+    this.sessions = sessions
   }
 
   listMemories(input: { kind?: string; tier?: string; state?: string; query?: string; page?: number; pageSize?: number } = {}) {
@@ -76,6 +79,11 @@ export class MemoryRemote extends TypertRemoteService {
   /** T27: diagnostics for the Insights view (never-hit / long-unused / low-value ids). */
   /** T30: plugin version (read-only, no drift). */
   getVersion() { return { version: PLUGIN_VERSION_REMOTE } }
+
+  /** T42~T45 (R6): run one offline consolidation batch (panel-triggered). */
+  consolidate() {
+    return runConsolidation(this.store, this.sessions)
+  }
 
   getDiagnostics() {
     return this.store.diagnostics()
@@ -268,12 +276,12 @@ Object.defineProperty(MemoryRemote.prototype, REMOTE_METHOD_DESCRIPTOR, {
  * Register the read-only remote namespace. Returns a disposer if the context
  * supports provide; callers may ignore it (Cordis unloads services with fiber).
  */
-export function registerMemoryRemote(ctx: Context, store: MemoryStore, service?: import('./service.ts').MemoryService): () => void {
+export function registerMemoryRemote(ctx: Context, store: MemoryStore, service?: import('./service.ts').MemoryService, sessions?: SessionLookup): () => void {
   diag('remote/register-start')
   // TypertRemoteService constructor registers itself via reflect.provide AND
   // sets typertRemote = bindTypertRemote(this, 'memoryRemote',
   // {namespace:'dsh-memory'}) — consistent receiver for gateway readBinding.
-  const remote = new MemoryRemote(ctx, store, service)
+  const remote = new MemoryRemote(ctx, store, service, sessions)
   const info = createMemoryRemoteInfo()
   ;(remote as unknown as { info: unknown }).info = info
   diag('remote/provided', { name: remote.name, namespace: remote.typertRemote.namespace })

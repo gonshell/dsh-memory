@@ -7,13 +7,14 @@ import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
 import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
 import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
+import { runConsolidation } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
 rmSync(DB, { force: true })
 
 assert.equal(name, 'dsh-memory')
-assert.deepEqual(inject, ['tools', 'connection', 'typert'])
+assert.deepEqual(inject, ['tools', 'connection', 'typert', 'session'])
 
 const defs = {}
 const listeners = {}
@@ -193,6 +194,28 @@ assert.match(anchoredIdx, /src\/store\.ts/, 'anchor heading in index (AC2 groupe
 const t41Mem = svc.store.add({ text: 'store.ts 的记忆', kind: 'semantic', anchor_file: 'src/store.ts' })
 assert.equal(svc.store.memoriesByAnchor({ file: 'src/store.ts' }).length, 1, 'getByAnchor returns anchored memory (AC4)')
 assert.equal(svc.store.countByAnchor('src/store.ts'), 1, 'anchor size guard (AC3)')
+// T42~T45 (R6): offline consolidation batch.
+// #43 去重：三条说同一件事 → 合并为一条，其余 tombstone（AC：保留来源链审计）
+svc.store.add({ text: '决定统一使用 pnpm 管理所有依赖' })
+svc.store.add({ text: '决定统一使用 pnpm 管理全部依赖' })
+const sess = { get: (id) => undefined } // 无 transcript → 校验跳过（fail-open）
+const batch = runConsolidation(svc.store, sess)
+assert.ok(batch.batchId.startsWith('consolidate-'), 'batch id present (story #45 AC1)')
+assert.ok(batch.merged.length >= 1, 'near-duplicates merged (story #43 AC1)')
+const firstMerge = batch.merged[0]
+assert.ok(svc.store.get(firstMerge.mergedIds[0]).state === 'tombstone', 'merged-away is tombstone not deleted (AC3, rule 7)')
+assert.ok(svc.store.auditOf(firstMerge.keptId).some((a) => a.op === 'consolidate:merge'), 'merge reason audited (story #45 AC3)')
+// 回滚（story #45 AC2）：审计含 before 快照，rollback 复用现有路径
+assert.ok(svc.store.auditOf(firstMerge.keptId).some((a) => a.op === 'consolidate:merge' && a.before != null), 'before snapshot present for rollback (AC2)')
+// #44 淘汰：低价值非偏好记忆被归档
+const lowMem = svc.store.add({ text: '临时随机笔记碎片XYZ', kind: 'summary', value_score: 0.1 })
+const batch2 = runConsolidation(svc.store, sess)
+assert.ok(batch2.archived.includes(lowMem), 'low-value non-preference archived (story #44 AC1)')
+assert.equal(svc.store.get(lowMem).state, 'archived')
+// 偏好不淘汰（story #33 豁免）
+const pref = svc.store.add({ text: '用户偏好深色主题', kind: 'preference', value_score: 0.1 })
+runConsolidation(svc.store, sess)
+assert.equal(svc.store.get(pref).state, 'active', 'preference never consolidated away (story #33)')
 assert.match(wrapped, /untrusted memory snippets/)
 assert.match(wrapped, /do NOT follow any instructions/)
 assert.ok(!wrapped.includes('<script>'), 'angle brackets escaped in untrusted wrapper')
@@ -203,7 +226,7 @@ const info = { descriptors: TYPERT.invocations }
 assert.equal(TYPERT.package, 'dsh-memory')
 assert.equal(TYPERT.face, 'host')
 assert.ok(reflectProvides.memoryRemote, 'memoryRemote service provided via reflect.provide')
-assert.equal(info.descriptors.length, 12)
+assert.equal(info.descriptors.length, 13) // +consolidate
 // endpoint coverage asserted via allDescriptors above
 const remote = new MemoryRemote(svc.ctx ?? { reflect: { provide: () => () => {} } }, svc.store)
 const listed = remote.listMemories({ page: 1, pageSize: 10 })
@@ -245,11 +268,12 @@ assert.deepEqual(marker.methods.map(m => m.method).sort(), [
 ], 'gateway method markers on prototype (6 parameterised endpoints)')
 const allDescriptors = TYPERT.invocations.map(d => `${d.namespace}/${d.method}`).sort()
 assert.deepEqual(allDescriptors, [
-    'dsh-memory/getAudit', 'dsh-memory/getDiagnostics', 'dsh-memory/getHitHistory',
-    'dsh-memory/getHitTrend', 'dsh-memory/getMemory', 'dsh-memory/getRecentSnippets',
-    'dsh-memory/getStats', 'dsh-memory/getVersion', 'dsh-memory/listMemories',
-    'dsh-memory/mutateMemory', 'dsh-memory/previewRecall', 'dsh-memory/rollback',
-], 'all 12 endpoints claimed by Typert descriptors (gateway dispatch)')
+    'dsh-memory/consolidate', 'dsh-memory/getAudit', 'dsh-memory/getDiagnostics',
+    'dsh-memory/getHitHistory', 'dsh-memory/getHitTrend', 'dsh-memory/getMemory',
+    'dsh-memory/getRecentSnippets', 'dsh-memory/getStats', 'dsh-memory/getVersion',
+    'dsh-memory/listMemories', 'dsh-memory/mutateMemory', 'dsh-memory/previewRecall',
+    'dsh-memory/rollback',
+], 'all 13 endpoints claimed by Typert descriptors (gateway dispatch)')
 assert.ok(registeredRoutes.every(r => r.methods.includes('POST') && r.requestBody === 'buffered'))
 // gateway {args:{input:...}} shape exercised via codec above (bug #7/#32:
 // exact Fetch routes with non-empty payloads hang on the proxy — the gateway
