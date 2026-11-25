@@ -8,3 +8,11 @@
 | v0.5.14 | 2026-11-22 | #14/#17 | **docs/review/REVIEW-2026-11-22-T18-20.md**（[AI-审查] 有条件通过，门禁放行；历史 REVIEW-2026-11-21 针对 v0.4.1，不可作本 build 依据） | artifacts/dsh-memory-0.5.14.tgz | test/UI-TASKS-T30-T37-REPORT.md | tag v0.5.14 已打；bug#38/#39 修复；审查遗留 A1~A5 → bug #40/#41/#43/#44/#45 |
 | v0.5.15 | 2026-11-22 | 全部 | REVIEW-2026-11-22-T18-20 放行 + 审查问题全量修复（#40/#41/#43/#44/#45/#46/#47/#48） | artifacts/dsh-memory-0.5.15.tgz | — | tag v0.5.15 |
 | v0.5.16 | 2026-11-22 | 全部 | 同上 + getVersion 改 readFileSync 直读（修 require cache 版本漂移，门禁3） | artifacts/dsh-memory-0.5.16.tgz | testtask#1（build#2） | tag v0.5.16；**当前待测版本** |
+| v0.6.0 | 2026-11-25 | #9/#27 | TECH-R6（方案审核通过）+ smoke T38/T39 断言 | artifacts/dsh-memory-0.6.0.tgz | — | T38 可重建性判据 + T39 索引摘要注入/memory_get（批次1/2） | tag v0.6.0-beta1 |
+| v0.6.1 | 2026-11-25 | #33 | smoke T40 三级证据断言 | artifacts/dsh-memory-0.6.1.tgz | — | T40 三级证据：中证据1.15封顶/强证据重置（批次3） | tag 未打 |
+| v0.6.2 | 2026-11-25 | #40 | smoke T41 断言 | artifacts/dsh-memory-0.6.2.tgz | — | T41 导航表征（批次4） | tag v0.6.2 |
+| v0.6.3 | 2026-11-26 | #42~#45 | smoke R6 全 AC 断言 | artifacts/dsh-memory-0.6.3.tgz | — | T42~T45 R6 离线整合模块（批次5） | tag v0.6.3；禅道 build 对象已建 |
+| v0.6.4 | 2026-11-25 | #42 | 修复 inject 'session'→'sessions'（fiber FAILED 面板瘫痪回归） | artifacts/dsh-memory-0.6.4.tgz | — | tag v0.6.4 | 热修复 |
+| v0.6.5 | 2026-11-25 | — | bug#49/#54 同根因 CSS overflow | artifacts/dsh-memory-0.6.5.tgz | — | body overflow-y:auto + min-height:0 | bug#49/#54 待验证 |
+| v0.7.0 | 2026-11-25 | #30/#31 | 噪声门禁 5/5（test/noise-gate.mjs）+ 画像聚合 smoke | artifacts/dsh-memory-0.7.0.tgz | — | Sprint2 批次1：T46 门禁/T47 排除/T48 聚合/T53 合并字段 + INSERT 对齐修复 | 
+| v0.7.1 | 2026-11-25 | #30/#31 | **test/profile-aggregate.mjs PASS**（T49 单测）+ T49 证据 | artifacts/dsh-memory-0.7.1.tgz | 待提测（docker restart 后） | tag v0.7.1；**当前待测版本**；T56/T57 核对完成 + T57 补今天R红点/S值/偏好标注 | AI-审查结论待出 |
