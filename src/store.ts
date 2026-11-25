@@ -234,9 +234,11 @@ export class MemoryStore {
 
   /** Pin a memory to long-term tier. */
   pin(id: number, now = Date.now()): boolean {
+    // T40 (story #33 强证据): user-confirmed pin resets the forgetting curve
+    // (last_review_at = now = "just reviewed"), preference/ltm 豁免衰减不变。
     const info = this.db.prepare(
-      "UPDATE memories SET tier = 'ltm', updated_at = ? WHERE id = ? AND state = 'active'"
-    ).run(now, id)
+      "UPDATE memories SET tier = 'ltm', last_review_at = ?, updated_at = ? WHERE id = ? AND state = 'active'"
+    ).run(now, now, id)
     return info.changes > 0
   }
 

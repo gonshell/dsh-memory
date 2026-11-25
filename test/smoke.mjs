@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
-import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, MemoryRemote } from '../dist/index.mjs'
+import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
@@ -359,6 +359,17 @@ const bug39Mem = svc.store.add({ text: 'bug39 命中会话测试', kind: 'semant
 svc.store.logReview(bug39Mem, Date.now(), 3, true, '1.0d→1.5d', 'session-xyz789')
 const reviewRow = svc.store.reviewsOf(bug39Mem)[0]
 assert.equal(reviewRow.session_id, 'session-xyz789', 'reviews.session_id persisted')
+// T40 (story #33): three-tier evidence.
+// 中证据封顶：huge R-gap growth capped at 1.15x (grade 4, low R would exceed).
+const capped = reinforceStability(10, 5, 0.05, 4)
+assert.ok(capped <= 10 * 1.15 + 1e-9, `medium evidence capped at 1.15x (got ${capped})`)
+assert.ok(capped >= 10, 'still grows')
+// 偏好豁免衰减（回归）：decaySweep 跳过 preference —— 由既有用例覆盖。
+// 强证据：pin 重置 last_review_at。
+const t40Mem = svc.store.add({ text: 'T40 强证据重置测试', kind: 'semantic' })
+const oldReview = svc.store.get(t40Mem).last_review_at
+svc.store.pin(t40Mem, oldReview + 5 * 86_400_000)
+assert.equal(svc.store.get(t40Mem).last_review_at, oldReview + 5 * 86_400_000, 'pin resets last_review_at (strong evidence)')
 // BUG #41: overlap is a true Jaccard (denominator = dedup union, not raw count).
 // 语义回归由 querySim 数值在 previewRecall 真机验证；此处锚定 marker 语义。
 // BUG #47: single-token mention no longer reinforces (needs >=2 markers).

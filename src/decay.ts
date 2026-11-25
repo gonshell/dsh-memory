@@ -32,12 +32,16 @@ export function halfLife(stability: number): number {
  * Successful review (grade >= 2): grow stability. R lower at recall -> larger growth.
  * Only call when the memory was actually used in the answer (anti-bias, story #8).
  */
+/** T40 (story #33 中证据):增幅封顶 —— 用于回答是"小幅"强化，防跳变。 */
+export const REINFORCE_CAP = 1.15
+
 export function reinforceStability(stability: number, difficulty: number, r: number, grade: number): number {
   if (grade < 2) return stability
   const hard = grade === 2 ? 0.6 : 1   // m2 = w15 (hard 折减)
   const easy = grade === 4 ? 1.2 : 1   // m4 = w16 (easy 加成)
   const inc = 1 + Math.exp(0.8 * (11 - difficulty)) * (Math.pow(Math.max(r, 1e-6), -0.5) - 1) * 0.2 * hard * easy
-  return Math.max(stability, stability * inc)
+  // T40 中证据封顶：新稳定性不超过旧值的 1.15 倍（小幅强化）。
+  return Math.max(stability, Math.min(stability * REINFORCE_CAP, stability * inc))
 }
 
 /** Update difficulty toward the grade signal, clamped to [1, 10]. */
