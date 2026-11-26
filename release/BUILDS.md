@@ -18,3 +18,4 @@
 | v0.7.1 | 2026-11-25 | #30/#31 | **test/profile-aggregate.mjs PASS**（T49 单测）+ T49 证据 | artifacts/dsh-memory-0.7.1.tgz | 待提测（docker restart 后） | tag v0.7.1；**当前待测版本**；T56/T57 核对完成 + T57 补今天R红点/S值/偏好标注 | AI-审查结论待出 |
 | v0.7.2 | 2026-11-26 | #30~#32 | bug#49~#55 修复（7 项 UI/链路缺陷）+ 前端端点表对齐 | artifacts/dsh-memory-0.7.2.tgz | testtask#1 回归 | tag v0.7.2；**当前待测版本**（docker restart 生效） |
 | v0.9.2 | 2026-11-26 | #30~#32 | 原型V4 UI 行为基准对齐（8 类：顶部按钮/Tab徽标/toast撤销/标记噪声/整理折叠/整理筛选/表格标记/示例提示） | artifacts/dsh-memory-0.9.2.tgz | testtask#1 | tag v0.9.2；**当前待测版本**（docker restart 生效） |
+| v0.10.0 | 2026-11-26 | #30~#32 | REVIEW-2026-11-26-Sprint2 不通过→全量 14 项修复（A1~A14，bug#59~#73），**待 [AI-审查] 复审** | artifacts/dsh-memory-0.10.0.tgz | testtask#1 | tag v0.10.0；dsh-harness-test 已部署；build create 待复审放行 |
