@@ -908,8 +908,6 @@ function MemoryPanel() {
       <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
         <button type="button" className="dsh-memory__link" onClick={() => setState({ fromSay: true, sayText: '' })}>说一句纠正</button>
         <button type="button" className="dsh-memory__link" onClick={() => setState({ addOpen: true, addText: '' })}>+ 新增记忆</button>
-        {s.view === 'profile' ? <button type="button" className="dsh-memory__link"
-          onClick={() => { toast('画像已重新计算'); void loadProfile() }}>刷新</button> : null}
       </span>
     </header>
     {/* 说一句纠正（原型 openSay/parseSay）：解析「把 A 改成 B」→ correct */}
