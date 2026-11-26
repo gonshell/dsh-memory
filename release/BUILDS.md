@@ -21,3 +21,5 @@
 | v0.10.0 | 2026-11-26 | #30~#32 | REVIEW-2026-11-26-Sprint2 不通过→全量 14 项修复（A1~A14，bug#59~#73），**待 [AI-审查] 复审** | artifacts/dsh-memory-0.10.0.tgz | testtask#1 | tag v0.10.0；dsh-harness-test 已部署；build create 待复审放行 |
 | v0.10.1 | 2026-11-26 | #30~#32 | 复审修复轮：#74 summarize回归(listMemories全挂) / #76 端点单一来源 / #75 / #79 / #72 / #78 契约断言 | artifacts/dsh-memory-0.10.1.tgz | testtask#1 | tag v0.10.1；**当前待复审版本**（docker restart 生效） |
 | v0.10.2 | 2026-11-26 | #30~#32 | **REVIEW-2026-11-26-Sprint2-recheck3（approved，12/12 PASS）**；放行条件 #80/#81 落地 | artifacts/dsh-memory-0.10.2.tgz | **testtask#3（主提测）** | tag v0.10.2；**当前待测版本**（docker restart 生效） |
+| v0.11.1 | 2026-11-26 | #30~#32 | 用户反馈 4 项修复：画像按原型V4重写（card/desc/tagrow pill/slotrow/weakbox 三选一）+ ×移除 | artifacts/dsh-memory-0.11.1.tgz | — | tag v0.11.1 |
+| v0.11.2 | 2026-11-26 | #30~#32 | 默认展示认知页签 | artifacts/dsh-memory-0.11.2.tgz | — | tag v0.11.2；**当前待测版本**（docker restart 生效） |
