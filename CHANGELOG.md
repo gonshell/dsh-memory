@@ -4,7 +4,17 @@
 
 ---
 
-## v0.6.x (2026-11-25~26) — 需求变更落地（当前版本）
+## v0.9.x (2026-11-26~27) — Sprint 2 完成（当前版本）
+
+- **v0.9.1 批次4**：T62 锚定补全（consolidate 回填 anchor_file/topic）、T60 整理报告四项分区渲染、T65~T68 测试用例文档（test/CASES-sprint2.md）
+- **v0.9.0 批次3**：T51 待确定三选一（keep/switch/ignore）、T52 画像编辑（human_edited 证据追加）、RPC profileConfirmSlot/profileEdit
+- **v0.8.0 批次2**：T50 认知 Tab（用户画像+项目画像+整理配置）、T64 项目画像 UI、T55 合并 UI 三处、T58 定时整理交互、T59 四项能力开关
+- **迭代 #5 全部 20 任务处理完毕**（T54/T61 规则近似实现，LLM 增强标注为后续 story——dsh-llm 是 provider 注册框架无直接推理 API）
+- 真机：v0.9.1 已部署 profile（docker restart 生效）
+
+---
+
+## v0.6.x (2026-11-25~26) — 需求变更落地
 
 - **v0.6.3 T42~T45 R6 离线整合模块**：src/consolidate.ts（面板/RPC 显式触发，不进主循环）；#42 原文校验（inject 'session' 服务按 source_session 读 transcript，token 重叠<15% 标记漂移）；#43 去重合并（CJK 字符级 Jaccard≥0.7 聚类，保留来源链审计，重复 tombstone）；#44 淘汰（按内容质量 value_score<0.3 && 强化≤1 && 非 preference，与 decaySweep 时间维度不重叠）；#45 全部变更写 audit_log（op='consolidate:*' + 理由），回滚复用现有路径
 - **v0.6.2 T41 导航表征**（story #40）：anchor_file/anchor_topic 列（migration）+ capture 自动锚定（文件路径正则/主题词）+ memory_getByAnchor 工具 + 注入索引按锚点分组 + countByAnchor 上限护栏
