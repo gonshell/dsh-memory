@@ -74,7 +74,7 @@ interface StoreState {
 }
 const pageSize = 50
 const initialState: StoreState = {
-  view: 'library', mode: 'browse', items: [], total: 0,
+  view: 'profile', mode: 'browse', items: [], total: 0,
   filter: { kind: '', tier: '', state: '', query: '' }, page: 1, pageSize,
   selected: null, detail: null, detailLoading: false, detailError: null,
   stats: null, diagnostics: null, preview: null, previewQuery: '', previewLoading: false, previewError: null,
