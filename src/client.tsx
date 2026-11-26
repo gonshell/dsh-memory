@@ -44,6 +44,11 @@ let rpcCtx: any = null
  *   精确 Fetch 路由在真机会挂起（bugs #5/#7/#32）。
  */
 import { GATEWAY_METHODS, NO_ARG_METHODS } from './endpoints.ts'
+
+/** T88 (escapeUnsafeText): 与 service.ts 同一转义规则（client 侧独立副本，避免拉入后端依赖树）。 */
+function escapeUnsafeClient(t: string): string {
+  return t.replace(/\\/g, '\\\\').replace(/</g, '\\u003c')
+}
 // BUG #76: derive from the single source of truth (endpoints.ts) — hand-lists drifted.
 function rpc<T = any>(endpoint: string, payload: Record<string, unknown> = {}): Promise<RpcResult<T>> {
   const ctx = rpcCtx
@@ -210,6 +215,15 @@ function retrievability(tDays: number, stability: number): number {
   if (stability <= 0) return 0
   return Math.pow(1 + 0.2346 * (Math.max(0, tDays) / stability), -0.5)
 }
+/** T88 (原型 hl): 命中词内联高亮（escape 先行）。 */
+function hl(t: string, tk: string[]): string {
+  let out = escapeUnsafeClient(t)
+  for (const k of tk) {
+    if (k) out = out.replace(new RegExp(k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), (mm: string) => `<mark>${mm}</mark>`)
+  }
+  return out
+}
+
 function currentR(item: MemoryItem): number {
   const tDays = Math.max(0, (Date.now() - (item.last_review_at ?? item.created_at)) / 86_400_000)
   return Math.round(retrievability(tDays, item.stability) * 100)
@@ -431,26 +445,34 @@ function DetailDrawer() {
   </aside>
 }
 
-function MemoryTable({ rows }: { rows: MemoryItem[] }) {
-  const f = state.filter
+/** T88 (原型 V4 renderList): 浏览表 + 命中测试表（同一结构双模式）。 */
+function MemoryTable({ rows, mode, preview }: { rows: MemoryItem[]; mode: Mode; preview: any | null }) {
+  const isT = mode === 'test' && !!preview
   return <table className="dsh-memory__table">
     <thead><tr>
-      <th>内容</th><th>类型</th><th>层级</th><th>稳定性</th><th>状态</th><th>操作</th>
+      {isT ? <><th>得分</th><th>命中词</th></> : null}
+      <th>内容</th><th>类型</th><th>层级</th><th>稳定性</th><th>状态</th>
+      {!isT ? <th>操作</th> : null}
     </tr></thead>
-    <tbody>{rows.map((m) => <tr key={m.id} onClick={() => void loadDetail(m.id)}>
-      <td className="dsh-memory__text" title={m.text}>{m.text.length > 56 ? m.text.slice(0, 56) + '…' : m.text}
-        {/* 原型：噪声/合并标记跟在内容后 */}
-        {(m as any).noise ? <span className="dsh-memory__hint"> 噪声</span> : null}
-        {(m as any).merged_into ? <span className="dsh-memory__hint"> 已合并到 #{(m as any).merged_into}</span> : null}
-        {(m as any).merged_from ? <span className="dsh-memory__hint"> 合并产物</span> : null}</td>
-      <td><span className="dsh-memory__kind" style={{ color: KIND_COLORS[m.kind] ?? '#8a94a6', borderColor: `${KIND_COLORS[m.kind] ?? '#8a94a6'}55` }} title={KIND_HELP[m.kind] ?? m.kind}>{KIND_CN[m.kind] ?? m.kind}</span></td>
-      <td><span className="dsh-memory__tier" data-tier={m.tier} title={TIER_HELP[m.tier] ?? m.tier}>{TIER_CN[m.tier] ?? m.tier}</span></td>
-      <td title={STABILITY_HELP}>{m.stability.toFixed(1)}d<br /><span className="dsh-memory__r">R {currentR(m)}%</span></td>
-      <td><span className="dsh-memory__state" data-state={m.state}>{STATE_CN[m.state] ?? m.state}</span></td>
-      <td style={{ whiteSpace: 'nowrap' }}>
-        <button type="button" className="dsh-memory__link" onClick={(e) => { e.stopPropagation(); void loadDetail(m.id) }}>详情</button>
-      </td>
-    </tr>)}</tbody>
+    <tbody>{rows.map((it: any) => {
+      const m = isT ? it.m : it
+      const txt = isT ? hl(m.text, it.tk) : (m.text.length > 56 ? m.text.slice(0, 56) + '…' : m.text)
+      return <tr key={m.id} onClick={() => void loadDetail(m.id)}>
+        {isT ? <><td className="dsh-memory__sc"><b>{it.sc.toFixed(2)}</b><br />{it.inj ? <span className="dsh-memory__inj">会注入</span> : <span className="dsh-memory__out">topK外</span>}</td>
+        <td className="dsh-memory__sc">{it.tk.join('·') || '—'}</td></> : null}
+        <td className="dsh-memory__text" title={m.text}>{txt}
+          {m.noise ? <span className="dsh-memory__nf">噪声</span> : null}
+          {m.merged_into ? <span className="dsh-memory__mf">已合并到 #{m.merged_into}</span> : null}
+          {m.merged_from ? <span className="dsh-memory__mf">合并产物</span> : null}</td>
+        <td><span className="dsh-memory__kind" style={{ color: KIND_COLORS[m.kind] ?? '#8a94a6', borderColor: `${KIND_COLORS[m.kind] ?? '#8a94a6'}55` }} title={KIND_HELP[m.kind] ?? m.kind}>{KIND_CN[m.kind] ?? m.kind}</span></td>
+        <td><span className="dsh-memory__tier" data-tier={m.tier} title={TIER_HELP[m.tier] ?? m.tier}>{TIER_CN[m.tier] ?? m.tier}</span></td>
+        <td><span className="dsh-memory__sc">{(m.stability || 0).toFixed(1)}d<br />R {currentR(m)}%</span></td>
+        <td><span className={`dsh-memory__sta dsh-memory__sta-${m.state}`}>{STATE_CN[m.state] ?? m.state}</span></td>
+        {!isT ? <td style={{ whiteSpace: 'nowrap' }}>
+          <button type="button" className="dsh-memory__link" onClick={(e) => { e.stopPropagation(); void loadDetail(m.id) }}>详情</button>
+        </td> : null}
+      </tr>
+    })}</tbody>
   </table>
 }
 
@@ -545,15 +567,20 @@ function LibraryView() {
       {!s.loading && s.items.length === 0 && !s.error ? <p className="dsh-memory__empty">还没有记忆，去会话里试试 memory_add。</p> : null}
       {!s.loading && s.items.length > 0 && pageRows.length === 0 ? <p className="dsh-memory__empty">当前筛选下没有匹配的记忆。</p> : null}
       {!s.loading ? <p className="dsh-memory__hint">共 {filteredRows.length} 条 · 噪声 {s.items.filter((r: any) => r.state === 'active' && r.noise).length} 条 · 已合并 {s.items.filter((r: any) => r.merged_into).length} 条</p> : null}
-      <MemoryTable rows={pageRows} />
-      {/* BUG #54 note: body scrolls (CSS overflow-y:auto) — 50 rows stay reachable */}
-      {s.filterExtra === 'noise' ? <p className="dsh-memory__hint">噪声行会显示「噪声」标记（噪声不参与注入/画像/整理）。</p> : null}
-      {rows.length > s.pageSize ? <div className="dsh-memory__pager">
-        <button type="button" disabled={s.page <= 1} onClick={() => setState({ page: s.page - 1 })}>上一页</button>
-        <span>{s.page} / {pages}（共 {rows.length} 条）</span>
-        <button type="button" disabled={s.page >= pages} onClick={() => setState({ page: s.page + 1 })}>下一页</button>
-      </div> : null}
+    {/* BUG #54 note: body scrolls (CSS overflow-y:auto) — 50 rows stay reachable */}
+    {s.filterExtra === 'noise' ? <p className="dsh-memory__hint">噪声行会显示「噪声」标记（噪声不参与注入/画像/整理）。</p> : null}
     </>}
+    <MemoryTable
+      rows={s.mode === 'test' && s.preview
+        ? s.preview.results.map((r: any) => ({ m: { ...(s.items.find((x) => x.id === r.id) ?? r), ...r.m }, sc: r.score, tk: r.highlights ?? [], inj: r.inTopK }))
+        : pageRows}
+      mode={s.mode as Mode}
+      preview={s.mode === 'test' ? s.preview : null} />
+    {s.mode === 'browse' && filteredRows.length > s.pageSize ? <div className="dsh-memory__pager">
+      <button type="button" disabled={s.page <= 1} onClick={() => setState({ page: s.page - 1 })}>上一页</button>
+      <span>{s.page} / {pages}（共 {filteredRows.length} 条）</span>
+      <button type="button" disabled={s.page >= pages} onClick={() => setState({ page: s.page + 1 })}>下一页</button>
+    </div> : null}
     <DetailDrawer />
     <ConfirmDialog />
   </div>
