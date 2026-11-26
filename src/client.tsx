@@ -726,37 +726,26 @@ function ProfileView() {
     </div>
     <div className="dsh-memory__projlist">
       <div className="dsh-memory__card-h">项目画像
-        <span className="dsh-memory__meta">{(prof?.projects ?? []).length === 0 ? '（示例数据 · 当前记忆全为用户级）' : `共 ${(prof?.projects ?? []).length} 个项目`}</span></div>
-      {(prof?.projects ?? []).length === 0 ? <>
-        {/* T63/原型 V4: 无项目记忆时展示示例项目（说明多项目布局） */}
-        {[
-          { name: 'dsh-memory', path: '/root/dev/dsh-memory', n: 12, anchors: 6,
-            desc: '用 SQLite + FTS5 存记忆，Node 24 ESM，Cordis 插件形态；测试用 Vitest，格式化用 Biome',
-            tags: [['包管理', 'pnpm'], ['测试', 'Vitest'], ['格式化', 'Biome']], pits: ['FTS5 对版本号/路径查询会语法报错'] },
-          { name: 'zt-cli', path: '/root/dev/zt-cli', n: 8, anchors: 3,
-            desc: '禅道命令行工具；需要 XDG_CONFIG_HOME 指向工作区，no_proxy 必须设置',
-            tags: [['配置', 'XDG_CONFIG_HOME'], ['网络', 'no_proxy']], pits: ['story change 是覆盖式，必须同时传 spec 和 verify'] },
-          { name: 'deepseek-harness', path: '/root/dev/deepseek-harness', n: 5, anchors: 2,
-            desc: 'DSH 主仓库（monorepo 源码），用于对照平台扩展点',
-            tags: [['语言', 'TypeScript'], ['包管理', 'pnpm']], pits: [] },
-        ].map((p, i) => <div key={p.name} className="dsh-memory__project-card">
-          <div className="dsh-memory__card-h">📁 项目画像 · {p.name}
-            <span className="dsh-memory__meta">{p.path} · {p.n} 条记忆{p.anchors ? ` · ${p.anchors} 条锚定` : ''}</span>
-            {i >= 2 ? <span className="dsh-memory__tag">折叠</span> : null}</div>
-          <div className="dsh-memory__card-b">
-            <div className="dsh-memory__desc"><div className="dsh-memory__lb">描述段 · 注入给模型</div><div className="dsh-memory__tx">{p.desc}</div></div>
-            <div className="dsh-memory__tagrow">{p.tags.map((pair: string[]) =>
-              <span key={pair[0]} className="dsh-memory__pill"><span className="dsh-memory__pk">{pair[0]}</span><span className="dsh-memory__pv">{pair[1]}</span></span>)}</div>
-            {p.pits.length ? <div className="dsh-memory__hint">已知陷阱：{p.pits.join('；')}</div> : null}
-          </div>
-        </div>)}
-      </> : (prof?.projects ?? []).map((p: any) => <div key={p.scopeKey} className="dsh-memory__project-card">
-        <div className="dsh-memory__card-h">📁 项目画像 · {p.name}
+        <span className="dsh-memory__meta">{(prof?.projects ?? []).length ? `共 ${(prof?.projects ?? []).length} 个项目` : prof?.currentWorkspace ? '（当前工作区 · 0 条项目记忆）' : ''}</span></div>
+      {(prof?.projects ?? []).length ? (prof?.projects ?? []).map((p: any) => <div key={p.scopeKey} className="dsh-memory__project-card">
+        <div className="dsh-memory__card-h">项目画像 · {p.name}
           <span className="dsh-memory__meta">{p.scopeKey} · {p.memories} 条记忆{p.anchoredFiles ? ` · ${p.anchoredFiles} 条锚定` : ''}</span></div>
         <div className="dsh-memory__card-b">
           {p.slots?.map((sl: any, idx: number) => <p key={idx} className="dsh-memory__hint">{Object.entries(sl).map(([k2, v2]) => `${k2}：${v2}`).join('；')}</p>)}
         </div>
-      </div>)}
+      </div>) : <>
+        {prof?.currentWorkspace ? <div className="dsh-memory__project-card">
+          <div className="dsh-memory__card-h">项目画像 · {prof.currentWorkspace.name}
+            <span className="dsh-memory__meta">{prof.currentWorkspace.path} · 0 条记忆</span></div>
+          <div className="dsh-memory__card-b">
+            <div className="dsh-memory__desc"><div className="dsh-memory__lb">描述段 · 注入给模型</div>
+              <div className="dsh-memory__tx">（该项目还没有记忆。在此工作区的会话中产生的偏好、决策与经验，将自动归入本项目画像。）</div></div>
+          </div>
+        </div> : <p className="dsh-memory__empty">
+          当前还没有项目级记忆。当你在项目目录下使用 DSH 时，系统会自动把记忆归到该项目。
+        </p>}
+        <p className="dsh-memory__hint">项目 = DSH 工作区（Workspace），不是会话；支持多项目并列。</p>
+      </>}
     </div>
     <p className="dsh-memory__hint">画像由记忆自动聚合（6 个固定槽位）。「待确定」表示只有单条证据或有矛盾，点击可确认。</p>
   </div>

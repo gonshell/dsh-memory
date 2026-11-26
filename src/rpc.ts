@@ -125,7 +125,7 @@ export class MemoryRemote extends TypertRemoteService {
   }
 
   /** T48 (SPEC §2.2~2.5): aggregate user+project profile from active memories. */
-  getProfile(): Profile & { paragraph: string; noiseSamples: { id: number; text: string; at: number }[] } {
+  getProfile(): Profile & { paragraph: string; noiseSamples: { id: number; text: string; at: number }[]; currentWorkspace: { path: string; name: string } | null } {
     const rows = this.store.activeMemories().filter((m) => !m.noise) // 约束②
     const profile = aggregateProfile(rows, (slotKey) => this.store.ignoredSlots().includes(slotKey))
     // BUG #66 (SPEC §3.3): project profile from scope_type='project' memories,
@@ -155,7 +155,20 @@ export class MemoryRemote extends TypertRemoteService {
     const noiseSamples = this.store.db
       .prepare('SELECT id, text, at FROM noise_samples ORDER BY at DESC LIMIT 20')
       .all() as { id: number; text: string; at: number }[]
-    return { ...profile, projects, paragraph: renderProfileParagraph(profile.user), noiseSamples }
+    // T63 空态改进（用户反馈）：当前工作区是真实数据（最近会话的 header.cwd）——
+    // 项目记忆为 0 时，空态展示真实的工作区信息而非示例假数据。
+    let currentWorkspace: { path: string; name: string } | null = null
+    try {
+      const list = (this.sessions as unknown as { list?: () => { header?: { cwd?: string }; id?: string }[] })?.list?.() ?? []
+      for (let i = list.length - 1; i >= 0; i--) {
+        const cwd = list[i].header?.cwd
+        if (cwd) {
+          currentWorkspace = { path: cwd, name: cwd.split('/').filter(Boolean).pop() ?? cwd }
+          break
+        }
+      }
+    } catch { /* fail-open */ }
+    return { ...profile, projects, paragraph: renderProfileParagraph(profile.user), noiseSamples, currentWorkspace }
   }
 
   getDiagnostics() {
