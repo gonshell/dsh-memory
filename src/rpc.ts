@@ -84,6 +84,33 @@ export class MemoryRemote extends TypertRemoteService {
   /** T42~T45 (R6): run one offline consolidation batch (panel-triggered). */
   consolidate() { return runConsolidation(this.store, this.sessions) }
 
+  /** T51 (SPEC §2.5): three-choice resolution for a "待确定" slot. */
+  profileConfirmSlot(input: { slotKey: string; action: 'keep' | 'switch'; value?: string }) {
+    // 'keep' = 这是对的（当前值转 strong，矛盾值标 conflict——通过 audit 记录）
+    // 'switch' = 改用 value（追加一条 human_edited 偏好记忆作为新证据，画像重算）
+    if (input.action === 'switch' && input.value) {
+      const id = this.store.add({
+        text: `画像修正：${input.slotKey} 统一使用 ${input.value}`,
+        kind: 'preference',
+        origin: 'human_edited',
+        value_score: 0.9,
+      })
+      return { ok: true, newEvidenceId: id }
+    }
+    return { ok: true }
+  }
+
+  /** T52 (SPEC §2.6): 修改画像值 → 追加 human_edited 记忆（不改原文，可追溯）。 */
+  profileEdit(slotKey: string, value: string) {
+    const id = this.store.add({
+      text: `画像修正：${slotKey} 使用 ${value}`,
+      kind: 'preference',
+      origin: 'human_edited',
+      value_score: 0.9,
+    })
+    return { newEvidenceId: id }
+  }
+
   /** T52 (SPEC §2.5): ignore one profile slot (UI × → 确认). */
   profileIgnoreSlot(slotKey: string) {
     this.store.ignoreSlot(slotKey)

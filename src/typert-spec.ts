@@ -181,6 +181,22 @@ export function createMemoryRemoteInfo() {
           paragraph: z.string(),
         }) },
       },
+      'dsh-memory/profileConfirmSlot': {
+        service: 'memoryRemote', description: 'Resolve a weak/conflicting slot (keep/switch, SPEC §2.5).',
+        implementation: 'profileConfirmSlot', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ slotKey: z.string(), action: z.enum(['keep', 'switch']), value: z.string().optional() }), 'dsh-memory/types#ConfirmInput'),
+          strictCodec: codec(() => z.object({ slotKey: z.string(), action: z.enum(['keep', 'switch']), value: z.string().optional() }).strict(), 'dsh-memory/types#ConfirmInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ConfirmResult', create: () => z.object({ ok: z.boolean(), newEvidenceId: z.number().optional() }) },
+      },
+      'dsh-memory/profileEdit': {
+        service: 'memoryRemote', description: 'Edit a profile value by appending a human_edited memory (SPEC §2.6).',
+        implementation: 'profileEdit', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ slotKey: z.string(), value: z.string() }), 'dsh-memory/types#EditInput'),
+          strictCodec: codec(() => z.object({ slotKey: z.string(), value: z.string() }).strict(), 'dsh-memory/types#EditInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#EditResult', create: () => z.object({ newEvidenceId: z.number() }) },
+      },
       'dsh-memory/profileIgnoreSlot': {
         service: 'memoryRemote', description: 'Ignore one profile slot (SPEC §2.5).',
         implementation: 'profileIgnoreSlot', invocation: { kind: 'direct' },

@@ -226,7 +226,7 @@ const info = { descriptors: TYPERT.invocations }
 assert.equal(TYPERT.package, 'dsh-memory')
 assert.equal(TYPERT.face, 'host')
 assert.ok(reflectProvides.memoryRemote, 'memoryRemote service provided via reflect.provide')
-assert.equal(info.descriptors.length, 15) // +consolidate +getProfile +profileIgnoreSlot
+assert.equal(info.descriptors.length, 17) // +consolidate +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit
 // endpoint coverage asserted via allDescriptors above
 const remote = new MemoryRemote(svc.ctx ?? { reflect: { provide: () => () => {} } }, svc.store)
 const listed = remote.listMemories({ page: 1, pageSize: 10 })
@@ -272,8 +272,9 @@ assert.deepEqual(allDescriptors, [
     'dsh-memory/getHitHistory', 'dsh-memory/getHitTrend', 'dsh-memory/getMemory',
     'dsh-memory/getProfile', 'dsh-memory/getRecentSnippets', 'dsh-memory/getStats',
     'dsh-memory/getVersion', 'dsh-memory/listMemories', 'dsh-memory/mutateMemory',
-    'dsh-memory/previewRecall', 'dsh-memory/profileIgnoreSlot', 'dsh-memory/rollback',
-], 'all 15 endpoints claimed by Typert descriptors (gateway dispatch)')
+    'dsh-memory/previewRecall', 'dsh-memory/profileConfirmSlot', 'dsh-memory/profileEdit',
+    'dsh-memory/profileIgnoreSlot', 'dsh-memory/rollback',
+], 'all 17 endpoints claimed by Typert descriptors (gateway dispatch)')
 assert.ok(registeredRoutes.every(r => r.methods.includes('POST') && r.requestBody === 'buffered'))
 // gateway {args:{input:...}} shape exercised via codec above (bug #7/#32:
 // exact Fetch routes with non-empty payloads hang on the proxy — the gateway
