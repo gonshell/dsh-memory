@@ -273,6 +273,16 @@ export class MemoryRemote extends TypertRemoteService {
         this.store.logAudit(Number(input.id), 'correct', origin, before, { id, text: input.text }, now)
         return { ok: true as const, id, op }
       }
+      case 'noise': {
+        // T46 层3 (SPEC §4.3): user marks noise + queues sample
+        if (input.id == null) return fail('noise requires id')
+        const before = this.store.get(Number(input.id))
+        if (!before) return fail('not found')
+        const ok = this.store.markNoise(Number(input.id), now)
+        if (!ok) return fail('mark noise failed')
+        this.store.logAudit(Number(input.id), 'noise', origin, before, this.store.get(Number(input.id)), now)
+        return { ok: true as const, id: Number(input.id), op }
+      }
       case 'pin': case 'archive': case 'restore': case 'forget': {
         if (input.id == null) return fail(`${op} requires id`)
         const before = this.store.get(Number(input.id))

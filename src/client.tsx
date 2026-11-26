@@ -53,6 +53,8 @@ interface StoreState {
   actionError: string | null; confirm: { op: string; id?: number; text?: string; auditId?: number } | null
   hitHistory: any[]; audit: any[]; editText: string; version: string | null; fromInsights: boolean
   trend: any[]; recentSnippets: any[]; profile: any | null; consolidCfg: any | null; consolidResult: any | null
+  toast: { text: string; undo?: () => void } | null
+  filterExtra: string; fromSay: boolean; addOpen: boolean; sayText: string; addText: string
   loading: boolean; error: string | null
 }
 const pageSize = 50
@@ -63,6 +65,7 @@ const initialState: StoreState = {
   stats: null, diagnostics: null, preview: null, previewQuery: '', previewLoading: false, previewError: null,
   actionError: null, confirm: null, hitHistory: [], audit: [], editText: '', version: null, fromInsights: false,
   trend: [], recentSnippets: [], loading: false, error: null, profile: null, consolidCfg: null, consolidResult: null,
+  toast: null, filterExtra: '', fromSay: false, addOpen: false, sayText: '', addText: '',
 }
 let state = initialState
 const listeners = new Set<() => void>()
@@ -102,6 +105,11 @@ async function loadExtras() {
   if (trend.ok) setState({ trend: (trend.value as any).items ?? [] })
   if (recent.ok) setState({ recentSnippets: (recent.value as any).items ?? [] })
 }
+function toast(text: string, undo?: () => void): void {
+  setState({ toast: { text, undo } })
+  window.setTimeout(() => { if (state.toast?.text === text) setState({ toast: null }) }, 4000)
+}
+
 async function loadProfile() {
   const [prof, cfg] = await Promise.all([rpc('getProfile'), rpc('getConsolidationConfig')])
   setState({
@@ -158,6 +166,16 @@ async function doMutate(op: string, id?: number, text?: string, auditId?: number
   setState({ actionError: null, confirm: null, detail: null, selected: keepId })
   await loadList()
   if (keepId != null) await loadDetail(keepId)
+  // 原型对齐：操作 toast（归档/删除带撤销）
+  const label: Record<string, string> = { pin: '已固定为长期', archive: '已归档', restore: '已恢复', forget: '已删除', noise: '已标记为噪声并删除', rewrite: '已修订', correct: '已纠正', add: '已添加' }
+  const undoFn = ['archive', 'forget', 'noise'].includes(op) && id != null
+    ? async () => {
+        await rpc('mutateMemory', { op: op === 'noise' ? 'restore' : 'restore', id })
+        await loadList()
+        if (keepId != null) await loadDetail(keepId)
+      }
+    : undefined
+  toast(label[op] ?? op, undoFn)
 }
 function openFromDiagnostics(id: number) {
   setState({ view: 'library', mode: 'browse', fromInsights: true })
@@ -371,6 +389,9 @@ function DetailDrawer() {
         {item && item.state === 'active' ? (
           <button type="button" onClick={() => setState({ confirm: { op: 'forget', id: s.selected ?? undefined } })}>软删除</button>
         ) : null}
+        {item && item.state === 'active' ? (
+          <button type="button" onClick={() => setState({ confirm: { op: 'noise', id: s.selected ?? undefined } })}>这条是噪声</button>
+        ) : null}
       </div>
     </> : <p>未找到该记忆。</p>}
   </aside>
@@ -389,7 +410,7 @@ function MemoryTable({ rows }: { rows: MemoryItem[] }) {
       <td className="dsh-memory__text" title={m.text}>{m.text.length > 60 ? m.text.slice(0, 60) + '…' : m.text}</td>
       <td><span className="dsh-memory__kind" style={{ color: KIND_COLORS[m.kind] ?? '#8a94a6' }} title={KIND_HELP[m.kind] ?? m.kind}>{m.kind}</span></td>
       <td><span className="dsh-memory__tier" data-tier={m.tier} title={TIER_HELP[m.tier] ?? m.tier}>{m.tier.toUpperCase()}</span>{(m as any).merged_into ? <span className="dsh-memory__hint"> 已合并到 #{(m as any).merged_into}</span> : null}{(m as any).merged_from ? <span className="dsh-memory__hint"> 合并产物</span> : null}</td>
-      <td title={SCOPE_HELP[m.scope_type] ?? m.scope_type}>{m.scope_type}</td>
+      <td title={SCOPE_HELP[m.scope_type] ?? m.scope_type}>{m.scope_type}{(m as any).noise ? ' ⚠噪声' : ''}{(m as any).merged_into ? ' （已合并）' : ''}</td>
       <td title={STABILITY_HELP}>{m.stability.toFixed(1)}d <span className="dsh-memory__r">R {currentR(m)}%</span></td>
       <td>{m.value_score.toFixed(2)}</td>
       <td><span className="dsh-memory__state" data-state={m.state}>{m.state}</span></td>
@@ -447,8 +468,15 @@ function LibraryView() {
     (!f.kind || m.kind === f.kind) && (!f.tier || m.tier === f.tier) &&
     (!f.state || m.state === f.state) && (!f.query || m.text.includes(f.query))
   )
-  const pageRows = rows.slice((s.page - 1) * s.pageSize, s.page * s.pageSize)
-  const pages = Math.max(1, Math.ceil(rows.length / s.pageSize))
+  // T55/原型对齐: 整理筛选（仅噪声/已合并/隐藏噪声）
+  const filteredRows = rows.filter((r) => {
+    if (s.filterExtra === 'noise') return (r as any).noise
+    if (s.filterExtra === 'merged') return !!(r as any).merged_into || !!(r as any).merged_from
+    if (s.filterExtra === 'clean') return !(r as any).noise
+    return true
+  })
+  const pageRows = filteredRows.slice((s.page - 1) * s.pageSize, s.page * s.pageSize)
+  const pages = Math.max(1, Math.ceil(filteredRows.length / s.pageSize))
   return <div className="dsh-memory__library">
     {s.fromInsights ? <p style={{ margin: '0 0 6px' }}>
       <button type="button" className="dsh-memory__link" onClick={() => { setState({ view: 'insights', fromInsights: false }); void loadInsights() }}>←返回全局洞察</button>
@@ -471,7 +499,10 @@ function LibraryView() {
           <option value="">全部层级</option><option value="stm">S</option><option value="mtm">M</option><option value="ltm">L</option>
         </select>
         <select aria-label="状态筛选" value={f.state} onChange={(e) => setState({ filter: { ...f, state: e.target.value }, page: 1 })}>
-          <option value="">全部状态</option><option value="active">active</option><option value="archived">archived</option><option value="tombstone">tombstone</option>
+          <option value="">全部状态</option><option value="active">有效</option><option value="archived">已归档</option><option value="tombstone">已删除</option>
+        </select>
+        <select aria-label="整理筛选" value={s.filterExtra} onChange={(e) => setState({ filterExtra: e.target.value })}>
+          <option value="">全部记忆</option><option value="noise">仅噪声</option><option value="merged">已合并</option><option value="clean">隐藏噪声</option>
         </select>
         <input aria-label="搜索记忆" placeholder="搜索内容…" value={f.query} onChange={(e) => setState({ filter: { ...f, query: e.target.value }, page: 1 })} />
         <button type="button" onClick={() => void loadList()}>刷新</button>
@@ -483,6 +514,8 @@ function LibraryView() {
       {!s.loading && s.items.length === 0 && !s.error ? <p className="dsh-memory__empty">还没有记忆，去会话里试试 memory_add。</p> : null}
       {!s.loading && s.items.length > 0 && pageRows.length === 0 ? <p className="dsh-memory__empty">当前筛选下没有匹配的记忆。</p> : null}
       <MemoryTable rows={pageRows} />
+      {/* BUG #54 note: body scrolls (CSS overflow-y:auto) — 50 rows stay reachable */}
+      {s.filterExtra === 'noise' ? <p className="dsh-memory__hint">噪声行会显示 ⚠噪声 标记（噪声不参与注入/画像/整理）。</p> : null}
       {rows.length > s.pageSize ? <div className="dsh-memory__pager">
         <button type="button" disabled={s.page <= 1} onClick={() => setState({ page: s.page - 1 })}>上一页</button>
         <span>{s.page} / {pages}（共 {rows.length} 条）</span>
@@ -598,6 +631,7 @@ async function diagBatchArchive(key: 'neverHit' | 'longUnused' | 'lowValue') {
 function ProfileView() {
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   const [pendingConfirm, setPendingConfirm] = useState<string | null>(null)
+  const [integOpen, setIntegOpen] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
   const [editValue, setEditValue] = useState('')
   useEffect(() => { void loadProfile() }, [])
@@ -654,8 +688,10 @@ function ProfileView() {
       <strong>📁 {p.name}</strong>
       <p className="dsh-memory__hint">{p.scopeKey} · 基于 {p.memories} 条记忆</p>
     </div>)}
-    <h4>记忆整理</h4>
-    {cfg ? <>
+    <h4 style={{ cursor: 'pointer' }} onClick={() => setIntegOpen(!integOpen)}>
+      记忆整理 <span className="dsh-memory__hint">{integOpen ? '▾' : '▸'}（点击展开/折叠）</span>
+    </h4>
+    {integOpen && cfg ? <>
       <label className="dsh-memory__row"><input type="checkbox" checked={cfg.enabled}
         onChange={(e) => void setConsolidationConfig({ enabled: e.target.checked })} /> 定时整理</label>
       {cfg.enabled ? <>
@@ -770,6 +806,8 @@ function InsightsView() {
 
 function MemoryPanel() {
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+  const profBadge = s.profile?.user.filter((p: any) => p.confidence === 'weak' || p.conflicts.length).length ?? 0
+  const diagCount = s.diagnostics ? ((s.diagnostics.neverHit?.length ?? 0) + (s.diagnostics.longUnused?.length ?? 0) + (s.diagnostics.lowValue?.length ?? 0)) : 0
   // T31: load plugin version once; fail-open to 版本未知.
   useEffect(() => {
     rpc<{ version: string }>('getVersion').then((r) => {
@@ -784,15 +822,21 @@ function MemoryPanel() {
     </header>
     <nav className="dsh-memory__tabs" role="tablist" aria-label="一级视图">
       <button type="button" role="tab" aria-selected={s.view === 'profile'} data-active={s.view === 'profile'}
-        className="dsh-memory__tab" onClick={() => { setState({ view: 'profile', error: null }); void loadProfile() }}>认知</button>
+        className="dsh-memory__tab" onClick={() => { setState({ view: 'profile', error: null }); void loadProfile() }}>
+        认知{profBadge ? <span className="dsh-memory__badge">{profBadge}</span> : null}</button>
       <button type="button" role="tab" aria-selected={s.view === 'library'} data-active={s.view === 'library'}
         className="dsh-memory__tab" onClick={() => { setState({ view: 'library', error: null }); void loadList() }}>记忆库</button>
       <button type="button" role="tab" aria-selected={s.view === 'insights'} data-active={s.view === 'insights'}
-        className="dsh-memory__tab" onClick={() => { setState({ view: 'insights', error: null }); void loadInsights() }}>全局洞察</button>
+        className="dsh-memory__tab" onClick={() => { setState({ view: 'insights', error: null }); void loadInsights() }}>
+        全局洞察{diagCount ? <span className="dsh-memory__badge dsh-memory__badge-red">{diagCount}</span> : null}</button>
     </nav>
     <div className="dsh-memory__body" role="status" aria-live="polite">
       {s.view === 'profile' ? <ProfileView /> : s.view === 'library' ? <LibraryView /> : <InsightsView />}
     </div>
+    {s.toast ? <div className="dsh-memory__toast" role="status">
+      {s.toast.text}
+      {s.toast.undo ? <button type="button" className="dsh-memory__link" onClick={() => { s.toast!.undo?.(); setState({ toast: null }) }}>撤销</button> : null}
+    </div> : null}
     <footer className="dsh-memory__foot"><span>dsh-memory · 记忆面板</span><span className="dsh-memory__version">{s.version ?? '版本未知'}</span></footer>
   </div>
 }

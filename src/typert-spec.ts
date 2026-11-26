@@ -119,11 +119,11 @@ export function createMemoryRemoteInfo() {
         implementation: 'mutateMemory', invocation: { kind: 'direct' },
         parameters: [{ name: 'input', wire: 'input', source: 'json',
           codec: codec(() => z.object({
-            op: z.string(), id: z.number().optional(), text: z.string().optional(), kind: z.string().optional(),
+            op: z.enum(['add', 'rewrite', 'correct', 'pin', 'archive', 'restore', 'forget', 'noise']), id: z.number().optional(), text: z.string().optional(), kind: z.string().optional(),
             value_score: z.number().optional(), expected_updated_at: z.number().optional(), origin: z.string().optional(),
           }), 'dsh-memory/types#MutateInput'),
           strictCodec: codec(() => z.object({
-            op: z.string(), id: z.number().optional(), text: z.string().optional(), kind: z.string().optional(),
+            op: z.enum(['add', 'rewrite', 'correct', 'pin', 'archive', 'restore', 'forget', 'noise']), id: z.number().optional(), text: z.string().optional(), kind: z.string().optional(),
             value_score: z.number().optional(), expected_updated_at: z.number().optional(), origin: z.string().optional(),
           }).strict(), 'dsh-memory/types#MutateInputStrict') }],
         result: { mode: 'strict', typeSymbol: 'dsh-memory/types#MutateResult', create: () => z.union([
