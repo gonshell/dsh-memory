@@ -26,3 +26,4 @@
 | v0.11.5 | 2026-11-26 | #30/#31 | 项目画像空态改数据驱动（currentWorkspace 真实数据，删 demoProjects 假数据） | artifacts/dsh-memory-0.11.5.tgz | — | tag v0.11.5；**当前待测版本** |
 | v0.11.6 | 2026-11-26 | #30~#32 | toast 按原型对齐（fixed 底部居中「画像已重新计算」）+ header 三按钮恢复 | artifacts/dsh-memory-0.11.6.tgz | — | tag v0.11.6；**当前待测版本** |
 | v0.11.7 | 2026-11-26 | #30~#32 | 用户反馈：交互面板恢复（纠正/新增完整交互）+ toast 时序修复（1600ms+transition） | artifacts/dsh-memory-0.11.7.tgz | — | tag v0.11.7；**当前待测版本** |
+| v0.11.8 | 2026-11-26 | #30~#32 | header 移除重复刷新按钮（原型：刷新只在用户画像 card-h；列表筛选旁的列表刷新保留） | artifacts/dsh-memory-0.11.8.tgz | — | tag v0.11.8；**当前待测版本** |
