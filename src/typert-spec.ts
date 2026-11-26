@@ -35,6 +35,9 @@ function summarize(row: MemoryRow) {
     difficulty: row.difficulty, created_at: row.created_at, last_review_at: row.last_review_at,
     updated_at: row.updated_at, origin: row.origin,
     valid_from: row.valid_from, valid_to: row.valid_to,
+    // BUG #74: schema declares these as required — summarize must output them
+    // (strict codec strips undeclared AND rejects missing → listMemories died).
+    noise: row.noise, merged_from: row.merged_from, merged_into: row.merged_into,
   }
 }
 

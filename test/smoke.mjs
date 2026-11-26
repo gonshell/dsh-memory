@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
 import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
 import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
-import { runConsolidation } from '../dist/index.mjs'
+import { runConsolidation, GATEWAY_METHODS, NO_ARG_METHODS } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
@@ -266,6 +266,28 @@ assert.equal(marker?.version, 1)
 assert.deepEqual(marker.methods.map(m => m.method).sort(), [
   'getAudit', 'getHitHistory', 'getMemory', 'mutateMemory', 'previewRecall', 'rollback',
 ], 'gateway method markers on prototype (6 parameterised endpoints)')
+// BUG #78: strict codec CONTRACT — every descriptor's result.create().parse()
+// must accept the actual RPC return (this is what let #74 slip through CI).
+const svcForContract = reflectProvides.memoryRemote
+const contractChecks = [
+  ['listMemories', svcForContract.listMemories({ page: 1, pageSize: 5 })],
+  ['getProfile', svcForContract.getProfile()],
+  ['getStats', svcForContract.getStats()],
+  ['getDiagnostics', svcForContract.getDiagnostics()],
+  ['getVersion', svcForContract.getVersion()],
+  ['getHitTrend', svcForContract.getHitTrend()],
+  ['getRecentSnippets', svcForContract.getRecentSnippets()],
+]
+for (const [ep, value] of contractChecks) {
+  const desc = TYPERT.invocations.find((d) => d.method === ep)
+  assert.ok(desc?.result?.create, `descriptor for ${ep}`)
+  const parsed = desc.result.create().parse(value) // throws on contract mismatch
+  assert.ok(parsed != null, `${ep} result parses against strict codec`)
+}
+// BUG #74 regression: noise/merged fields survive the strict codec.
+const listed0 = contractChecks[0][1].items[0]
+assert.ok('noise' in listed0 && 'merged_from' in listed0 && 'merged_into' in listed0,
+  'noise/merged provenance survive strict codec (bug #74)')
 const allDescriptors = TYPERT.invocations.map(d => `${d.namespace}/${d.method}`).sort()
 assert.deepEqual(allDescriptors, [
     'dsh-memory/consolidate', 'dsh-memory/getAudit', 'dsh-memory/getConsolidationConfig', 'dsh-memory/getDiagnostics',
@@ -275,6 +297,9 @@ assert.deepEqual(allDescriptors, [
     'dsh-memory/previewRecall', 'dsh-memory/profileConfirmSlot', 'dsh-memory/profileEdit',
     'dsh-memory/profileIgnoreSlot', 'dsh-memory/rollback', 'dsh-memory/setConsolidationConfig',
 ], 'all 19 endpoints claimed by Typert descriptors (gateway dispatch)')
+// BUG #76: single source of truth — client routing sets must equal descriptors.
+assert.deepEqual([...GATEWAY_METHODS].sort(), TYPERT.invocations.map(d => d.method).sort(), 'GATEWAY_METHODS === typert descriptors')
+assert.deepEqual([...NO_ARG_METHODS].sort(), TYPERT.invocations.filter(d => d.parameters.length === 0).map(d => d.method).sort(), 'NO_ARG_METHODS === zero-param descriptors')
 assert.ok(registeredRoutes.every(r => r.methods.includes('POST') && r.requestBody === 'buffered'))
 // gateway {args:{input:...}} shape exercised via codec above (bug #7/#32:
 // exact Fetch routes with non-empty payloads hang on the proxy — the gateway

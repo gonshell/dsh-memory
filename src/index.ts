@@ -354,6 +354,7 @@ export { extractCandidates, scoreValue, reconstructabilityReason } from './extra
 export { noiseGate } from './noise.ts'
 export { wrapUntrusted, wrapUntrustedIndex } from './service.ts'
 export { extractFileAnchors, deriveTopicAnchor } from './capture.ts'
+export { GATEWAY_METHODS, NO_ARG_METHODS } from './endpoints.ts'
 export { runConsolidation } from './consolidate.ts'
 export { aggregateProfile, renderProfileParagraph, SLOTS } from './profile.ts'
 export { decideTier, initialTier } from './tier.ts'

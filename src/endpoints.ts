@@ -1,0 +1,36 @@
+/**
+ * Single source of truth for panel RPC endpoints (BUG #76 root cause fix):
+ * client routing (GATEWAY/NO_ARG sets) and typert-spec method keys both derive
+ * from this file — adding an endpoint here and forgetting the client is what
+ * made the schedule config unusable (#76) and listMemories break (#74 family).
+ * `noArgs` endpoints require exactly {args:{}}; all others take {args:{input}}.
+ */
+export interface EndpointDef {
+  method: string
+  noArgs: boolean
+}
+
+export const ENDPOINTS: EndpointDef[] = [
+  { method: 'listMemories', noArgs: false },
+  { method: 'getMemory', noArgs: false },
+  { method: 'getHitHistory', noArgs: false },
+  { method: 'getStats', noArgs: true },
+  { method: 'previewRecall', noArgs: false },
+  { method: 'mutateMemory', noArgs: false },
+  { method: 'getDiagnostics', noArgs: true },
+  { method: 'getAudit', noArgs: false },
+  { method: 'getHitTrend', noArgs: true },
+  { method: 'getRecentSnippets', noArgs: true },
+  { method: 'rollback', noArgs: false },
+  { method: 'getProfile', noArgs: true },
+  { method: 'consolidate', noArgs: true },
+  { method: 'getVersion', noArgs: true },
+  { method: 'profileIgnoreSlot', noArgs: false },
+  { method: 'profileConfirmSlot', noArgs: false },
+  { method: 'profileEdit', noArgs: false },
+  { method: 'getConsolidationConfig', noArgs: true },
+  { method: 'setConsolidationConfig', noArgs: false },
+]
+
+export const GATEWAY_METHODS = ENDPOINTS.map((e) => e.method)
+export const NO_ARG_METHODS = ENDPOINTS.filter((e) => e.noArgs).map((e) => e.method)

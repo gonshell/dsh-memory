@@ -7,6 +7,9 @@ import React, { useSyncExternalStore, useEffect, useState } from 'react'
 
 export const inject = ['connection']
 const PANEL_ID = 'dsh-memory'
+// BUG #76: derived from the single source of truth (endpoints.ts).
+const GATEWAY_ENDPOINTS = new Set(GATEWAY_METHODS)
+const NO_ARG_ENDPOINTS = new Set(NO_ARG_METHODS)
 const LABEL = '记忆'
 
 type RpcResult<T = any> = { ok: boolean; value?: T; error?: { message: string } }
@@ -28,7 +31,8 @@ let rpcCtx: any = null
  *   （gateway remoteRequest 强校验恰好一个 args 键）；非空 payload 打到
  *   精确 Fetch 路由在真机会挂起（bugs #5/#7/#32）。
  */
-const GATEWAY_ENDPOINTS = new Set(['listMemories', 'getMemory', 'getHitHistory', 'getStats', 'previewRecall', 'mutateMemory', 'getDiagnostics', 'getAudit', 'getHitTrend', 'getRecentSnippets', 'rollback', 'getProfile', 'consolidate', 'profileIgnoreSlot', 'profileConfirmSlot', 'profileEdit'])
+import { GATEWAY_METHODS, NO_ARG_METHODS } from './endpoints.ts'
+// BUG #76: derive from the single source of truth (endpoints.ts) — hand-lists drifted.
 function rpc<T = any>(endpoint: string, payload: Record<string, unknown> = {}): Promise<RpcResult<T>> {
   const ctx = rpcCtx
   if (!ctx?.connection?.rpc?.call) return Promise.resolve({ ok: false, error: { message: 'connection unavailable' } })
@@ -37,7 +41,6 @@ function rpc<T = any>(endpoint: string, payload: Record<string, unknown> = {}): 
   // all endpoints have an `input` parameter (or accept {} input) — wrap uniformly
   // endpoints with no declared parameters require exactly {args:{}}; the rest
   // take {args:{input:{...}}} (descriptor parameters[0].wire = "input")
-  const NO_ARG_ENDPOINTS = new Set(['getStats', 'getDiagnostics', 'getHitTrend', 'getRecentSnippets', 'getVersion', 'getProfile', 'consolidate'])
   const wire = NO_ARG_ENDPOINTS.has(endpoint) ? { args: {} } : { args: { input: clean } }
   return ctx.connection.rpc.call('/api', `${PANEL_ID}/${endpoint}`, wire)
 }
@@ -427,7 +430,7 @@ function MemoryTable({ rows }: { rows: MemoryItem[] }) {
       <td className="dsh-memory__text" title={m.text}>{m.text.length > 60 ? m.text.slice(0, 60) + '…' : m.text}</td>
       <td><span className="dsh-memory__kind" style={{ color: KIND_COLORS[m.kind] ?? '#8a94a6' }} title={KIND_HELP[m.kind] ?? m.kind}>{m.kind}</span></td>
       <td><span className="dsh-memory__tier" data-tier={m.tier} title={TIER_HELP[m.tier] ?? m.tier}>{m.tier.toUpperCase()}</span>{(m as any).merged_into ? <span className="dsh-memory__hint"> 已合并到 #{(m as any).merged_into}</span> : null}{(m as any).merged_from ? <span className="dsh-memory__hint"> 合并产物</span> : null}</td>
-      <td title={SCOPE_HELP[m.scope_type] ?? m.scope_type}>{m.scope_type}{(m as any).noise ? ' ⚠噪声' : ''}{(m as any).merged_into ? ' （已合并）' : ''}</td>
+      <td title={SCOPE_HELP[m.scope_type] ?? m.scope_type}>{m.scope_type}{(m as any).noise ? '（噪声）' : ''}{(m as any).merged_into ? ' （已合并）' : ''}</td>
       <td title={STABILITY_HELP}>{m.stability.toFixed(1)}d <span className="dsh-memory__r">R {currentR(m)}%</span></td>
       <td>{m.value_score.toFixed(2)}</td>
       <td><span className="dsh-memory__state" data-state={m.state}>{m.state}</span></td>
@@ -664,7 +667,8 @@ function ProfileView() {
   }
   const projects = prof?.projects ?? []
   return <div className="dsh-memory__insights">
-    <h4>用户画像（跨项目随身）</h4>
+    <h4>用户画像（跨项目随身） <button type="button" className="dsh-memory__link"
+      onClick={() => { void loadProfile(); toast('画像已刷新') }}>刷新</button></h4>
     {!prof ? <p className="dsh-memory__empty">画像加载中…</p>
       : prof.user.length === 0 ? <p className="dsh-memory__empty">
         暂无偏好记忆。当你在会话里表达偏好（如"以后都用 pnpm"），系统会自动生成画像。
@@ -736,6 +740,13 @@ function ProfileView() {
             onChange={(e) => void setConsolidationConfig({ switches: { ...cfg.switches, [key]: e.target.checked } })} />
           {label} <span className="dsh-memory__hint">{desc}</span>
         </label>))}
+      {/* BUG #79: layer-3 feedback loop — user-marked samples visible for tuning */}
+      {prof?.noiseSamples?.length ? <>
+        <h4>噪声样本（人工标记，供规则调优）</h4>
+        <ul className="dsh-memory__timeline">{prof.noiseSamples.map((n: any) => <li key={n.id}>
+          {new Date(n.at).toLocaleString()} · <code>{n.text.slice(0, 40)}</code>
+        </li>)}</ul>
+      </> : null}
       <button type="button" className="dsh-memory__link" onClick={() => void consolidateRun()}>立即整理</button>
       {s.actionError ? <p className="dsh-memory__error" role="alert">{s.actionError}</p> : null}
       {s.consolidResult ? <div className="dsh-memory__report">
