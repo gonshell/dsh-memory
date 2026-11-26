@@ -52,7 +52,7 @@ interface StoreState {
   preview: any | null; previewQuery: string; previewLoading: boolean; previewError: string | null
   actionError: string | null; confirm: { op: string; id?: number; text?: string; auditId?: number } | null
   hitHistory: any[]; audit: any[]; editText: string; version: string | null; fromInsights: boolean
-  trend: any[]; recentSnippets: any[]; profile: any | null; consolidCfg: any | null
+  trend: any[]; recentSnippets: any[]; profile: any | null; consolidCfg: any | null; consolidResult: any | null
   loading: boolean; error: string | null
 }
 const pageSize = 50
@@ -62,7 +62,7 @@ const initialState: StoreState = {
   selected: null, detail: null, detailLoading: false, detailError: null,
   stats: null, diagnostics: null, preview: null, previewQuery: '', previewLoading: false, previewError: null,
   actionError: null, confirm: null, hitHistory: [], audit: [], editText: '', version: null, fromInsights: false,
-  trend: [], recentSnippets: [], loading: false, error: null, profile: null, consolidCfg: null,
+  trend: [], recentSnippets: [], loading: false, error: null, profile: null, consolidCfg: null, consolidResult: null,
 }
 let state = initialState
 const listeners = new Set<() => void>()
@@ -119,7 +119,10 @@ async function setConsolidationConfig(cfg: Record<string, unknown>) {
 }
 async function consolidateRun() {
   const r = await rpc('consolidate')
-  if (r.ok) { setState({ actionError: null }); await loadProfile() } else setState({ actionError: r.error?.message ?? '整理失败' })
+  if (r.ok) {
+    setState({ actionError: null, consolidResult: r.value }) // T60: report covers all four
+    await loadProfile()
+  } else setState({ actionError: r.error?.message ?? '整理失败' })
 }
 async function loadInsights() {
   setState({ loading: true, error: null })
@@ -682,6 +685,31 @@ function ProfileView() {
         </label>))}
       <button type="button" className="dsh-memory__link" onClick={() => void consolidateRun()}>立即整理</button>
       {s.actionError ? <p className="dsh-memory__error" role="alert">{s.actionError}</p> : null}
+      {s.consolidResult ? <div className="dsh-memory__report">
+        <strong>整理报告（{s.consolidResult.batchId.slice(0, 24)}…）</strong>
+        <p className="dsh-memory__hint">共检查 {s.consolidResult.checked} 条 · 改动 {s.consolidResult.flagged.length + s.consolidResult.merged.length + s.consolidResult.archived.length} 条
+          · 校验 {s.consolidResult.flagged.length} · 合并 {s.consolidResult.merged.length} 组 · 锚定补全 {s.consolidResult.anchored.length} · 淘汰 {s.consolidResult.archived.length}</p>
+        {s.consolidResult.flagged.length ? <>
+          <h4>① 原文校验（{s.consolidResult.flagged.length} 条）</h4>
+          {s.consolidResult.flagged.map((f: any) => <p key={f.id} className="dsh-memory__hint">#{f.id} {f.reason}</p>)}
+        </> : null}
+        {s.consolidResult.merged.length ? <>
+          <h4>② 语义合并（{s.consolidResult.merged.length} 组）</h4>
+          {s.consolidResult.merged.map((m: any) => <p key={m.keptId} className="dsh-memory__hint">
+            #{m.mergedIds.join(' + #')} → 保留 #{m.keptId}
+          </p>)}
+        </> : null}
+        {s.consolidResult.anchored.length ? <>
+          <h4>③ 锚定补全（{s.consolidResult.anchored.length} 条）</h4>
+          {s.consolidResult.anchored.map((a: any) => <p key={a.id} className="dsh-memory__hint">
+            #{a.id} 锚定：{a.file ?? a.topic}
+          </p>)}
+        </> : null}
+        {s.consolidResult.archived.length ? <>
+          <h4>④ 淘汰（{s.consolidResult.archived.length} 条）</h4>
+          <p className="dsh-memory__hint">已归档（可从审计回滚恢复）：#{s.consolidResult.archived.join(' #')}</p>
+        </> : null}
+      </div> : null}
     </> : <p className="dsh-memory__empty">配置加载中…</p>}
   </div>
 }

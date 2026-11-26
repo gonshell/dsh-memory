@@ -612,6 +612,21 @@ export class MemoryStore {
     this.db.prepare('UPDATE memories SET merged_into = ?, updated_at = ? WHERE id = ?').run(intoId, now, id) // state 由 forget(tombstone) 设置，不覆盖
   }
 
+  /** T62 (story #40 锚定补全): set anchors on an existing memory. */
+  setAnchor(id: number, anchor: { file?: string | null; topic?: string | null }, now = Date.now()): boolean {
+    const info = this.db.prepare(
+      'UPDATE memories SET anchor_file = ?, anchor_topic = ?, updated_at = ? WHERE id = ?'
+    ).run(anchor.file ?? null, anchor.topic ?? null, now, id)
+    return info.changes > 0
+  }
+
+  /** T62: memories without any anchor (consolidation targets). */
+  memoriesWithoutAnchor(): MemoryRow[] {
+    return this.db.prepare(
+      "SELECT * FROM memories WHERE state = 'active' AND noise = 0 AND anchor_file IS NULL AND anchor_topic IS NULL"
+    ).all() as never
+  }
+
   /** T41 (story #40): all active memories anchored to a file or topic. */
   memoriesByAnchor(anchor: { file?: string; topic?: string }): MemoryRow[] {
     if (anchor.file) {

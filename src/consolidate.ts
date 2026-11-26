@@ -10,6 +10,7 @@
  * no longer resolve are skipped (fail-open).
  */
 import type { MemoryStore, MemoryRow } from './store.ts'
+import { extractFileAnchors, deriveTopicAnchor } from './capture.ts'
 import { escapeUnsafeText } from './service.ts'
 
 /** Session lookup contract (satisfied by the dsh-session service). */
@@ -30,6 +31,8 @@ export interface ConsolidateResult {
   merged: { keptId: number; mergedIds: number[] }[]
   /** #44: low-value memories archived. */
   archived: number[]
+  /** T62: anchor backfills (file/topic). */
+  anchored: { id: number; file: string | null; topic: string | null }[]
   skipped: { id: number; reason: string }[]
 }
 
@@ -69,7 +72,7 @@ function humanTextOf(events: readonly { type: string; data?: { source?: { kind?:
  */
 export function runConsolidation(store: MemoryStore, sessions: SessionLookup | undefined, now = Date.now()): ConsolidateResult {
   const batchId = `consolidate-${now}`
-  const result: ConsolidateResult = { batchId, checked: 0, flagged: [], merged: [], archived: [], skipped: [] }
+  const result: ConsolidateResult = { batchId, checked: 0, flagged: [], merged: [], archived: [], anchored: [], skipped: [] }
   const audit = (id: number, action: string, reason: string, before: unknown, after: unknown) =>
     store.logAudit(id, `consolidate:${action}`, 'auto', before, after, now)
 
@@ -116,6 +119,16 @@ export function runConsolidation(store: MemoryStore, sessions: SessionLookup | u
       result.merged.push({ keptId: keep.id, mergedIds: [away.id] })
       consumed.add(away.id)
       break // a is settled; move to next a
+    }
+  }
+
+  // ---- T62 (story #40 锚定补全): backfill anchors on unanchored memories ----
+  for (const m of store.memoriesWithoutAnchor()) {
+    const files = extractFileAnchors(m.text)
+    const topic = deriveTopicAnchor(m.text)
+    if (files.length || topic) {
+      store.setAnchor(m.id, { file: files[0] ?? null, topic })
+      result.anchored.push({ id: m.id, file: files[0] ?? null, topic })
     }
   }
 

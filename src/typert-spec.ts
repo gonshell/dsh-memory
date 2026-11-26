@@ -213,6 +213,7 @@ export function createMemoryRemoteInfo() {
           flagged: z.array(z.object({ id: z.number(), reason: z.string() })),
           merged: z.array(z.object({ keptId: z.number(), mergedIds: z.array(z.number()) })),
           archived: z.array(z.number()),
+          anchored: z.array(z.object({ id: z.number(), file: z.string().nullable(), topic: z.string().nullable() })),
           skipped: z.array(z.object({ id: z.number(), reason: z.string() })),
         }) },
       },
