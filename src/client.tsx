@@ -121,8 +121,9 @@ async function loadExtras() {
   if (recent.ok) setState({ recentSnippets: (recent.value as any).items ?? [] })
 }
 function toast(text: string, undo?: () => void): void {
+  // 原型对齐：toast 独立于数据加载（避免 loadProfile 同帧重渲染造成卡顿感）。
   setState({ toast: { text, undo } })
-  window.setTimeout(() => { if (state.toast?.text === text) setState({ toast: null }) }, 4000)
+  window.setTimeout(() => { if (state.toast?.text === text) setState({ toast: null }) }, 1600)
 }
 
 async function loadProfile() {
@@ -908,9 +909,36 @@ function MemoryPanel() {
         <button type="button" className="dsh-memory__link" onClick={() => setState({ fromSay: true, sayText: '' })}>说一句纠正</button>
         <button type="button" className="dsh-memory__link" onClick={() => setState({ addOpen: true, addText: '' })}>+ 新增记忆</button>
         {s.view === 'profile' ? <button type="button" className="dsh-memory__link"
-          onClick={() => { void loadProfile(); toast('画像已重新计算') }}>刷新</button> : null}
+          onClick={() => { toast('画像已重新计算'); void loadProfile() }}>刷新</button> : null}
       </span>
     </header>
+    {/* 说一句纠正（原型 openSay/parseSay）：解析「把 A 改成 B」→ correct */}
+    {s.fromSay ? <div className="dsh-memory__saybox">
+      <input type="text" value={s.sayText} placeholder="例如：把「决定改用 pnpm」改成「决定改用 bun」" style={{ flex: 1 }}
+        onChange={(e) => setState({ sayText: e.target.value })} />
+      <button type="button" className="dsh-memory__link" onClick={async () => {
+        const m = s.sayText.match(/把\s*[「「]?([^」」]+)[」」]?\s*改成\s*[「「]?([^」」]+)[」」]?/)
+        if (!m) { setState({ actionError: '格式：把「A」改成「B」' }); return }
+        const src = state.items.find((x) => x.text.includes(m[1]))
+        if (!src) { setState({ actionError: `未找到包含「${m[1]}」的记忆` }); return }
+        const r = await rpc('mutateMemory', { op: 'correct', id: src.id, text: m[2] })
+        if (r.ok && (r.value as any)?.ok) { toast(`已纠正 #${src.id}`); setState({ fromSay: false, sayText: '' }); void loadList() }
+        else setState({ actionError: (r as any).error?.message ?? '纠正失败' })
+      }}>纠正</button>
+      <button type="button" className="dsh-memory__link" onClick={() => setState({ fromSay: false })}>取消</button>
+    </div> : null}
+    {/* + 新增记忆（原型 openAdd/doAdd） */}
+    {s.addOpen ? <div className="dsh-memory__saybox">
+      <input type="text" value={s.addText} placeholder="记忆内容（脱敏事实陈述）" style={{ flex: 1 }}
+        onChange={(e) => setState({ addText: e.target.value })} />
+      <button type="button" className="dsh-memory__link" onClick={async () => {
+        if (!s.addText.trim()) { setState({ actionError: '不能为空' }); return }
+        const r = await rpc('mutateMemory', { op: 'add', text: s.addText, origin: 'manual' })
+        if (r.ok && (r.value as any)?.ok) { toast(`已添加 #${(r.value as any).id}`); setState({ addOpen: false, addText: '' }); void loadList() }
+        else setState({ actionError: (r as any).error?.message ?? '添加失败' })
+      }}>添加</button>
+      <button type="button" className="dsh-memory__link" onClick={() => setState({ addOpen: false })}>取消</button>
+    </div> : null}
     <nav className="dsh-memory__tabs" role="tablist" aria-label="一级视图">
       <button type="button" role="tab" aria-selected={s.view === 'profile'} data-active={s.view === 'profile'}
         className="dsh-memory__tab" onClick={() => { setState({ view: 'profile', error: null }); void loadProfile() }}>

@@ -28,8 +28,6 @@ body{font:14px/1.6 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans
 .tabs{display:flex;gap:2px;padding:0 18px;border-bottom:1px solid var(--line)}
 .tb{appearance:none;border:0;background:transparent;color:var(--text);font:inherit;font-size:14px;padding:11px 15px;cursor:pointer;border-bottom:2px solid transparent;opacity:.6;transition:.15s;display:flex;align-items:center;gap:6px}
 .tb[aria-selected="true"]{opacity:1;border-bottom-color:var(--blue);font-weight:600}
-.bg-red{min-width:16px;height:16px;line-height:16px;padding:0 5px;border-radius:8px;background:var(--red);color:#fff;font-size:11px;font-weight:650;text-align:center}
-.bg-amber{min-width:16px;height:16px;line-height:16px;padding:0 5px;border-radius:8px;background:var(--amber);color:#fff;font-size:11px;font-weight:650;text-align:center}
 .body{flex:1;overflow-y:auto;padding:16px 18px}
 .hidden{display:none!important}
 /* ===== 认知Tab ===== */
@@ -189,14 +187,13 @@ textarea.edit{width:100%;min-height:64px;font:inherit;font-size:13px;padding:9px
     </div>
     <span class="v">v0.6.4</span>
     <span class="sp"></span>
-    <button class="btn" onclick="openSay()">说一句纠正</button>
     <button class="btn primary" onclick="openAdd()">+ 新增记忆</button>
   </div>
 
   <div class="tabs">
-    <button class="tb" aria-selected="true" onclick="switchTab('cog')">认知<span class="bg-amber" id="cogBadge" style="display:none">0</span></button>
+    <button class="tb" aria-selected="true" onclick="switchTab('cog')">认知</button>
     <button class="tb" aria-selected="false" onclick="switchTab('lib')">记忆库</button>
-    <button class="tb" aria-selected="false" onclick="switchTab('ins')">全局洞察<span class="bg-red" id="insBadge">0</span></button>
+    <button class="tb" aria-selected="false" onclick="switchTab('ins')">全局洞察</button>
   </div>
 
   <div class="body">
@@ -778,7 +775,7 @@ function renderCog(){
   // 元信息
   const total=slots.reduce((n,s)=>n+s.evidence.length,0);
   document.getElementById('userMeta').textContent=`基于 ${total} 条记忆 · ${strong} 项高可信${weak?` · ${weak} 项待确定`:''}`;
-  const b=document.getElementById('cogBadge');b.textContent=weak;b.style.display=weak?'':'none';
+
   // ===== 项目画像（多项目，依次向下排列）=====
   renderProjects();
 }
@@ -1039,6 +1036,7 @@ function renderCF(){
   }else if(c.op==='say'){
     s.innerHTML=`<div class="cfbar amber"><div class="ct"><b>你说了：</b>「${esc(c.say)}」<br>
       <span style="font-size:12px">理解为：把「${esc(c.oldVal)}」改为「${esc(c.newVal)}」，将更新 ${c.ids.length} 条记忆</span>
+      <div class="note" style="padding:2px 0 0">原型用简单规则解析；真实产品由 Agent（大模型）理解你的话</div>
       <div class="dbx"><span class="o">- ${esc(c.oldVal)}</span> → <span class="n">+ ${esc(c.newVal)}</span></div></div>
       <button class="btn primary sm" onclick="doCF()">确认纠正</button><button class="btn sm" onclick="cancelCF()">取消</button></div>`;
   }
@@ -1051,23 +1049,6 @@ function doCF(){
   S.cf=null;renderCF();renderList();renderCog();renderIns();
 }
 function cancelCF(){S.cf=null;renderCF();}
-function openSay(){
-  document.getElementById('dTitle').textContent='说一句纠正';
-  document.getElementById('dBody').innerHTML=`<p class="note">像说话一样告诉 Agent 记错了什么，系统自动识别要改什么。</p>
-    <textarea class="edit" id="sayIn">不对，包管理器应该是 yarn，不是 pnpm</textarea>
-    <div class="acts"><button class="btn primary" onclick="parseSay()">解析并预览</button></div>
-    <p class="note">支持：「不对，应该是 X」「不是 X 是 Y」</p>`;
-  document.getElementById('drawer').classList.add('open');
-}
-function parseSay(){
-  const t=document.getElementById('sayIn').value.trim();
-  const m=t.match(/不对[，,]*([^，,]+?)应该是\s*([^\s，。]+)/)||t.match(/不是\s*([^，,]+?)[，,]*是\s*([^\s，。]+)/);
-  if(!m){toast('没听懂——试试「不对，应该是 yarn」');return;}
-  const oldV=m[1].trim(),newV=m[2].trim();
-  const ids=MEM.filter(x=>x.state==='active'&&x.text.toLowerCase().includes(oldV.toLowerCase())).map(x=>x.id);
-  if(!ids.length){toast(`没找到提到「${oldV}」的记忆`);return;}
-  S.cf={op:'say',say:t,oldVal:oldV,newVal:newV,ids};closeDrawer();renderCF();
-}
 function openAdd(){
   document.getElementById('dTitle').textContent='新增记忆';
   document.getElementById('dBody').innerHTML=`<textarea class="edit" id="addIn" placeholder="例如：以后回答都用中文"></textarea>
@@ -1111,7 +1092,7 @@ function renderIns(){
         <button class="btn sm" onclick="openDetail(${m.id})">查看</button>
         ${g.cta?`<button class="btn ${g.cls} sm" onclick="${g.act}Mem(${m.id})">${g.cta}</button>`:''}</div>`).join('')}</div>`
       :'<div class="dge">✓ 无此类记忆</div>'}</div>`).join('');
-  const b=document.getElementById('insBadge');b.textContent=noise.length;b.style.display=noise.length?'':'none';
+
   renderInteg();
 }
 function batchOp(k,act){
