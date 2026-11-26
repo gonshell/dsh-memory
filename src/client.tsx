@@ -28,7 +28,7 @@ let rpcCtx: any = null
  *   （gateway remoteRequest 强校验恰好一个 args 键）；非空 payload 打到
  *   精确 Fetch 路由在真机会挂起（bugs #5/#7/#32）。
  */
-const GATEWAY_ENDPOINTS = new Set(['listMemories', 'getMemory', 'getHitHistory', 'getStats', 'previewRecall', 'mutateMemory', 'getDiagnostics', 'getAudit', 'getHitTrend', 'getRecentSnippets', 'rollback', 'getProfile', 'consolidate'])
+const GATEWAY_ENDPOINTS = new Set(['listMemories', 'getMemory', 'getHitHistory', 'getStats', 'previewRecall', 'mutateMemory', 'getDiagnostics', 'getAudit', 'getHitTrend', 'getRecentSnippets', 'rollback', 'getProfile', 'consolidate', 'profileIgnoreSlot', 'profileConfirmSlot', 'profileEdit'])
 function rpc<T = any>(endpoint: string, payload: Record<string, unknown> = {}): Promise<RpcResult<T>> {
   const ctx = rpcCtx
   if (!ctx?.connection?.rpc?.call) return Promise.resolve({ ok: false, error: { message: 'connection unavailable' } })
@@ -293,7 +293,9 @@ function DecayCurve({ item, history, lastReviewAt }: { item: MemoryItem; history
       <text x={width - pad - 40} y={height + 10} fontSize="10" opacity="0.7">记住的概率→</text>
     </svg>
     <p className="dsh-memory__hint" style={{ margin: '2px 0 0' }}>
-      <span style={{ color: '#5b8def' }}>━</span> 预计记忆强度（随天数下降） · <span style={{ color: '#e8a33d' }}>●</span> 实际命中（命中后曲线抬升）
+      {item && item.state !== 'active'
+        ? '该记忆已失效——以下为历史命中记录，曲线仅供回溯（失效后不再参与召回）。'
+        : <><span style={{ color: '#5b8def' }}>━</span> 预计记忆强度（随天数下降） · <span style={{ color: '#e8a33d' }}>●</span> 实际命中（命中后曲线抬升）</>}
     </p>
   </div>
 }
@@ -374,6 +376,21 @@ function DetailDrawer() {
           {a.op !== 'rollback' && a.before ? <button type="button" className="dsh-memory__link"
             onClick={() => setState({ confirm: { op: 'rollback', id: s.selected ?? undefined, auditId: a.id } })}>回滚至此</button> : null}
         </li>)}</ul>}
+      {/* A12/#71 (SPEC §6.8): 相关区块 —— 所属画像槽位 + 合并关系 */}
+      <h4>相关</h4>
+      <dl>
+        <dt>所属画像</dt><dd>{(() => {
+          const prof = state.profile?.user ?? []
+          const hit = prof.filter((p: any) => p.evidence.includes(s.selected ?? -1))
+          return hit.length ? hit.map((p: any) => `${p.name}=${p.value}`).join('、') : '不属于任何画像槽位'
+        })()}</dd>
+        <dt>合并关系</dt><dd>
+          {(item as any)?.merged_into ? <>已合并到 #{(item as any).merged_into}</> : null}
+          {(item as any)?.merged_from ? <>合并自 {JSON.parse((item as any).merged_from).map((x: number) => `#${x}`).join('、')}</> : null}
+          {!(item as any)?.merged_into && !(item as any)?.merged_from ? '无合并记录' : null}
+        </dd>
+        <dt>锚点</dt><dd>{(item as any)?.anchor_file ? `文件 ${(item as any).anchor_file}` : (item as any)?.anchor_topic ? `主题 ${(item as any).anchor_topic}` : '未锚定'}</dd>
+      </dl>
       <h4>操作</h4>
       <div className="dsh-memory__drawer-actions">
         {/* BUG #35: buttons reflect current tier/state instead of showing unconditionally */}
@@ -685,7 +702,7 @@ function ProfileView() {
     {projects.length === 0 ? <p className="dsh-memory__empty">
       （当前还没有项目级记忆。当你在项目目录下使用 DSH 时，系统会自动把记忆归到该项目。）
     </p> : projects.map((p: any) => <div key={p.scopeKey} className="dsh-memory__project-card">
-      <strong>📁 {p.name}</strong>
+      <strong>{p.name}</strong>
       <p className="dsh-memory__hint">{p.scopeKey} · 基于 {p.memories} 条记忆</p>
     </div>)}
     <h4 style={{ cursor: 'pointer' }} onClick={() => setIntegOpen(!integOpen)}>

@@ -42,7 +42,7 @@ export interface ProfileSlot {
 
 export interface Profile {
   user: ProfileSlot[]
-  projects: { scopeKey: string; name: string; slots: ProfileSlot[]; memories: number; anchoredFiles: number }[]
+  projects: { scopeKey: string; name: string; slots: Record<string, string>[]; memories: number; anchoredFiles: number }[]
 }
 
 const IGNORED_KEY = 'profile_ignored'
@@ -80,7 +80,10 @@ export function aggregateProfile(
     entries.sort((a, b) => (b.sessionCount - a.sessionCount) || (b.latestAt - a.latestAt))
     const top = entries[0]
     const conflicts = entries.slice(1).filter((e) => e.sessionCount >= 2).map((e) => e.value)
-    const strong = top.sessionCount >= 2 || conflicts.length === 0
+    // BUG #61: 两个值都各在 2 个会话出现 = 真矛盾 → weak（触发待确定抽屉），
+    // 不能取 latest 标 strong（用户会以为已确定）。
+    const topConflict = conflicts.length >= 1
+    const strong = top.sessionCount >= 2 && !topConflict
     user.push({
       slot_key: slot.slot_key, name: slot.name, value: top.value,
       evidence: [...top.evidence], sessionCount: top.sessionCount, latestAt: top.latestAt,

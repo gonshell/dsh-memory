@@ -522,7 +522,9 @@ export class MemoryStore {
     const args: (string | number | null)[] = []
     for (const key of ['text', 'kind', 'tier', 'scope_type', 'scope_key', 'stability',
       'difficulty', 'last_review_at', 'reinforcement_count', 'lapse_count', 'value_score',
-      'valid_from', 'valid_to', 'state', 'origin'] as const) {
+      'valid_from', 'valid_to', 'state', 'origin',
+      // BUG #60: merge provenance is part of the rollback snapshot too
+      'noise', 'merged_from', 'merged_into', 'source_snippet', 'anchor_file', 'anchor_topic'] as const) {
       if (key in snap && (snap as never)[key] !== undefined) {
         fields.push(`${key} = ?`)
         args.push((snap as never)[key] as string | number | null)

@@ -15,6 +15,9 @@ const memorySchema = z.object({
   state: z.string(), reinforcement_count: z.number(), lapse_count: z.number(),
   created_at: z.number(), updated_at: z.number(), origin: z.string(),
   valid_from: z.number(), valid_to: z.number().nullable(),
+  // BUG #59: expose noise/merge provenance to the panel (strict codec strips
+  // undeclared keys — the merge UI and noise filters depend on them).
+  noise: z.number(), merged_from: z.string().nullable(), merged_into: z.number().nullable(),
 })
 
 /** Wrap a lazily-built zod schema into a Typert strict codec spec. */
@@ -57,7 +60,9 @@ export function createMemoryRemoteInfo() {
         result: {
           mode: 'strict', typeSymbol: 'dsh-memory/types#MemoryListResult',
           create: () => z.object({
-            items: z.array(memorySchema), total: z.number(), page: z.number(), pageSize: z.number(),
+            items: z.array(memorySchema.extend({
+              noise: z.number(), merged_from: z.string().nullable(), merged_into: z.number().nullable(),
+            })), total: z.number(), page: z.number(), pageSize: z.number(),
           }),
           description: 'Paginated memory summaries',
         },
@@ -215,6 +220,27 @@ export function createMemoryRemoteInfo() {
           archived: z.array(z.number()),
           anchored: z.array(z.object({ id: z.number(), file: z.string().nullable(), topic: z.string().nullable() })),
           skipped: z.array(z.object({ id: z.number(), reason: z.string() })),
+        }) },
+      },
+      'dsh-memory/getConsolidationConfig': {
+        service: 'memoryRemote', description: 'Consolidation schedule config (SPEC §6.5.2).',
+        implementation: 'getConsolidationConfig', invocation: { kind: 'direct' }, parameters: [],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ConsolidConfig', create: () => z.object({
+          enabled: z.boolean(), hour: z.number(), weekdays: z.array(z.number()),
+          switches: z.record(z.string(), z.boolean()),
+        }) },
+      },
+      'dsh-memory/setConsolidationConfig': {
+        service: 'memoryRemote', description: 'Set consolidation schedule config.',
+        implementation: 'setConsolidationConfig', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ enabled: z.boolean().optional(), hour: z.number().optional(),
+            weekdays: z.array(z.number()).optional(), switches: z.record(z.string(), z.boolean()).optional() }), 'dsh-memory/types#ConsolidCfgInput'),
+          strictCodec: codec(() => z.object({ enabled: z.boolean().optional(), hour: z.number().optional(),
+            weekdays: z.array(z.number()).optional(), switches: z.record(z.string(), z.boolean()).optional() }).strict(), 'dsh-memory/types#ConsolidCfgInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ConsolidConfig', create: () => z.object({
+          enabled: z.boolean(), hour: z.number(), weekdays: z.array(z.number()),
+          switches: z.record(z.string(), z.boolean()),
         }) },
       },
       'dsh-memory/getVersion': {

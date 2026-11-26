@@ -10,14 +10,14 @@
 
 /** SPEC §4.1 rule 1: imperative opener. */
 const NOISE_IMPERATIVE_RE = /^(请|帮我|麻烦|务必|记得|帮忙)/
-/** SPEC §4.1 rule 2: request verbs anywhere. */
-const NOISE_REQUEST_RE = /(复述|说出|明确(?:说|复述)|检查|测试|调用|保存|原样|能否|可否)/
-/** SPEC §4.1 rule 3: question sentence without decision/preference intent. */
-const NOISE_QUESTION_RE = /[?？]$|吗[?？]?$|呢[?？]?$|如何|怎么|什么|为什么/
-/** Decision/preference intent words override the question rule. */
+// SPEC §4.1 rule 3 (BUG #73: 吗/呢 限定句尾；规则文本与 SPEC 逐字对齐).
+const NOISE_QUESTION_RE = /[?？]\s*$|(?:吗|呢)[?？]?\s*$|如何|怎么|什么|为什么/
+/** Decision/preference intent words override the question/request rules. */
 const INTENT_RE = /(决定|以后|总是|统一|从现在起|偏好|不要再用)/
-/** SPEC §4.1 rule 4: dangling-quote fragments. */
-const NOISE_DANGLE_RE = /"之类|",'\s*$|"，|"\s*$/
+// SPEC §4.1 rule 4 (BUG #73: 原实现过宽——限制到 SPEC 举出的残句特征).
+const NOISE_DANGLE_RE = /"[^"]*$|之类"/
+/** SPEC §4.1 rule 2 的动词表（逐字）。 */
+const NOISE_REQUEST_RE = /(复述|说出|明确(?:说|复述)|检查|测试|调用|保存|原样|能否|可否)/
 
 export interface NoiseGateResult {
   /** true = pass (store it); false = noise (discard BEFORE write). */

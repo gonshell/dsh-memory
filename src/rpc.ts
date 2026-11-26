@@ -125,10 +125,37 @@ export class MemoryRemote extends TypertRemoteService {
   }
 
   /** T48 (SPEC §2.2~2.5): aggregate user+project profile from active memories. */
-  getProfile(): Profile & { paragraph: string } {
+  getProfile(): Profile & { paragraph: string; noiseSamples: { id: number; text: string; at: number }[] } {
     const rows = this.store.activeMemories().filter((m) => !m.noise) // 约束②
     const profile = aggregateProfile(rows, (slotKey) => this.store.ignoredSlots().includes(slotKey))
-    return { ...profile, paragraph: renderProfileParagraph(profile.user) }
+    // BUG #66 (SPEC §3.3): project profile from scope_type='project' memories,
+    // grouped by workspace root (scope_key), latest first.
+    const projRows = rows.filter((m) => m.scope_type === 'project' && m.scope_key)
+    const byWs = new Map<string, typeof projRows>()
+    for (const r of projRows) {
+      const list = byWs.get(r.scope_key) ?? []
+      list.push(r)
+      byWs.set(r.scope_key, list)
+    }
+    const projects = [...byWs.entries()]
+      .sort((a, b) => Math.max(...b[1].map((x) => x.updated_at)) - Math.max(...a[1].map((x) => x.updated_at)))
+      .map(([scopeKey, list]) => {
+        const name = scopeKey.split('/').filter(Boolean).pop() ?? scopeKey
+        const anchored = list.filter((r) => r.anchor_file).length
+        // project slots: tech_stack/known_pit over project rows
+        const slots: Record<string, string> = {}
+        for (const r of list) {
+          if (r.kind === 'lesson') slots.known_pit = r.text.slice(0, 40)
+          const tech = r.text.match(/(SQLite|Node(?:\.js)?|React|Vite|TypeScript|esbuild|pnpm|Vitest)/i)
+          if (tech) slots.tech_stack = slots.tech_stack ? slots.tech_stack : tech[1]
+        }
+        return { scopeKey, name, slots: [slots], memories: list.length, anchoredFiles: anchored }
+      })
+    // BUG #69: expose noise samples (layer-3 feedback loop — tuning source).
+    const noiseSamples = this.store.db
+      .prepare('SELECT id, text, at FROM noise_samples ORDER BY at DESC LIMIT 20')
+      .all() as { id: number; text: string; at: number }[]
+    return { ...profile, projects, paragraph: renderProfileParagraph(profile.user), noiseSamples }
   }
 
   getDiagnostics() {
@@ -170,6 +197,25 @@ export class MemoryRemote extends TypertRemoteService {
       } catch { /* fail-open on malformed audit */ }
     }
 
+    // BUG #60 (story #45 AC2): merging is reversible —
+    //   consolidate:merge-away 的回滚 = 恢复被并行（取消 tombstone、清 merged_into）
+    //   consolidate:merge 的回滚 = 清主条的 merged_from
+    if (audit.op === 'consolidate:merge-away') {
+      this.store.restoreSnapshot(audit.memory_id, { state: 'active', valid_to: null, merged_into: null }, Date.now())
+      this.store.logAudit(audit.memory_id, 'rollback', 'manual', current, this.store.get(audit.memory_id), Date.now())
+      return { ok: true as const, id: audit.memory_id }
+    }
+    if (audit.op === 'consolidate:merge' && audit.after) {
+      try {
+        const after = JSON.parse(audit.after) as { mergedFrom?: number }
+        if (after.mergedFrom) {
+          this.store.restoreSnapshot(after.mergedFrom, { state: 'active', valid_to: null, merged_into: null }, Date.now())
+        }
+      } catch { /* fail-open */ }
+      this.store.restoreSnapshot(audit.memory_id, { merged_from: null }, Date.now())
+      this.store.logAudit(audit.memory_id, 'rollback', 'manual', current, this.store.get(audit.memory_id), Date.now())
+      return { ok: true as const, id: audit.memory_id }
+    }
     // BUG #14: rolling back an `add` (no "before" state) means the row should
     // never have existed -> tombstone it.
     if (audit.op === 'add' || !audit.before) {
