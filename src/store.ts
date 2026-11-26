@@ -333,7 +333,7 @@ export class MemoryStore {
     const rows = this.db.prepare(`
       SELECT m.* FROM memories_fts f
       JOIN memories m ON m.id = f.rowid
-      WHERE memories_fts MATCH ? AND m.state = 'active' AND m.valid_to IS NULL
+      WHERE memories_fts MATCH ? AND m.state = 'active' AND m.valid_to IS NULL AND m.noise = 0
       ORDER BY bm25(memories_fts) LIMIT ?
     `).all(expr, limit) as unknown as MemoryRow[]
     return rows

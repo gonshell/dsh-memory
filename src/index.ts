@@ -96,7 +96,7 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
           value_score: args.value_score,
         })
         // BUG #46: audit the tool-added row (origin 'manual' per tool contract).
-        mem.store.logAudit(id, 'add', 'manual', null, mem.store.get(id))
+        mem.store.logAudit(id, 'add', 'auto', null, mem.store.get(id))  // BUG #51: 与数据行 origin='auto' 一致
         return { id, stored: true }
       } catch {
         return { id: -1, stored: false }

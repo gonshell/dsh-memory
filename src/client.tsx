@@ -27,7 +27,7 @@ let rpcCtx: any = null
  *   （gateway remoteRequest 强校验恰好一个 args 键）；非空 payload 打到
  *   精确 Fetch 路由在真机会挂起（bugs #5/#7/#32）。
  */
-const GATEWAY_ENDPOINTS = new Set(['listMemories', 'getMemory', 'getHitHistory', 'getStats', 'previewRecall', 'mutateMemory', 'getDiagnostics', 'getAudit', 'getHitTrend', 'getRecentSnippets', 'rollback'])
+const GATEWAY_ENDPOINTS = new Set(['listMemories', 'getMemory', 'getHitHistory', 'getStats', 'previewRecall', 'mutateMemory', 'getDiagnostics', 'getAudit', 'getHitTrend', 'getRecentSnippets', 'rollback', 'getProfile', 'consolidate'])
 function rpc<T = any>(endpoint: string, payload: Record<string, unknown> = {}): Promise<RpcResult<T>> {
   const ctx = rpcCtx
   if (!ctx?.connection?.rpc?.call) return Promise.resolve({ ok: false, error: { message: 'connection unavailable' } })
@@ -36,7 +36,7 @@ function rpc<T = any>(endpoint: string, payload: Record<string, unknown> = {}): 
   // all endpoints have an `input` parameter (or accept {} input) — wrap uniformly
   // endpoints with no declared parameters require exactly {args:{}}; the rest
   // take {args:{input:{...}}} (descriptor parameters[0].wire = "input")
-  const NO_ARG_ENDPOINTS = new Set(['getStats', 'getDiagnostics', 'getHitTrend', 'getRecentSnippets', 'getVersion'])
+  const NO_ARG_ENDPOINTS = new Set(['getStats', 'getDiagnostics', 'getHitTrend', 'getRecentSnippets', 'getVersion', 'getProfile', 'consolidate'])
   const wire = NO_ARG_ENDPOINTS.has(endpoint) ? { args: {} } : { args: { input: clean } }
   return ctx.connection.rpc.call('/api', `${PANEL_ID}/${endpoint}`, wire)
 }
@@ -245,10 +245,10 @@ function DecayCurve({ item, history, lastReviewAt }: { item: MemoryItem; history
       <text x={pad + 4} y={pad - 6} fontSize="10" opacity="0.7">S = {item.stability.toFixed(1)} 天{exempt ? ' · 不衰减（豁免遗忘扫描）' : ''}</text>
       <text x={pad} y={height - 5} fontSize="10" opacity="0.6">{tick0}天</text>
       <text x={width / 2 - 30} y={height + 10} fontSize="10" opacity="0.7">距上次复习的天数</text>
-      <text x={width - pad - 40} y={height - 5} fontSize="10" opacity="0.6">{maxT.toFixed(0)}天</text>
-      <text x={width - pad - 44} y={height - 5 - (height - pad * 2)} fontSize="10" opacity="0.6">100%</text>
-      <text x={width - pad - 44} y={height - 5 - (height - pad * 2) / 2} fontSize="10" opacity="0.6">50%</text>
-      <text x={width - pad - 44} y={height - 5} fontSize="10" opacity="0.6">0%</text>
+      <text x={width - pad} y={height - 5} textAnchor="end" fontSize="10" opacity="0.6">{maxT.toFixed(0)}天</text>
+      <text x={pad - 4} y={height - pad - (height - pad * 2) + 3} textAnchor="end" fontSize="9" opacity="0.6">100%</text>
+      <text x={pad - 4} y={height - pad - (height - pad * 2) / 2 + 3} textAnchor="end" fontSize="9" opacity="0.6">50%</text>
+      <text x={pad - 4} y={height - pad + 3} textAnchor="end" fontSize="9" opacity="0.6">0%</text>
       <text x={width - pad - 40} y={height + 10} fontSize="10" opacity="0.7">记住的概率→</text>
     </svg>
     <p className="dsh-memory__hint" style={{ margin: '2px 0 0' }}>
@@ -289,8 +289,8 @@ function DetailDrawer() {
             ? <>已失效（{new Date(d.valid_to).toLocaleDateString()} 起，{item?.state === 'archived' ? '因归档' : item?.state === 'tombstone' ? '因软删除' : '因过期'}）</>
             : <>当前有效（自 {d.valid_from ? new Date(d.valid_from).toLocaleDateString() : '—'} 起）</>}
         </dd>
-        <dt>被使用</dt><dd>{item?.reinforcement_count ?? 0} 次（跨 {(d.hit_sessions || '').split(',').filter(Boolean).length || 0} 个会话）</dd>
-        <dt>跨会话</dt><dd>{d.hit_sessions || '暂无记录'}</dd>
+        <dt>被使用</dt><dd>{item?.reinforcement_count ?? 0} 次（跨 {(d.hit_sessions || '').split(',').filter(Boolean).length || 0} 个不同会话）</dd>
+        <dt>会话明细</dt><dd>{d.hit_sessions ? `${(d.hit_sessions.split(',').filter(Boolean)).length ? d.hit_sessions.split(',').filter(Boolean).map((s: string, i: number) => `会话${i + 1}（${s.slice(0, 8)}…）`).join('、') : '暂无记录'}` : '暂无记录'}</dd>
         <dt>记录方式</dt><dd title="自动记录：会话中自动捕获；你手动添加：面板新增；你编辑过：人工修订">{ORIGIN_HELP[item?.origin ?? d.origin ?? ''] ?? item?.origin ?? d.origin ?? '—'}</dd>
       </dl>
       <details className="dsh-memory__advanced">
@@ -588,7 +588,7 @@ function InsightsView() {
     {groups.map((g) => <div key={g.key} className="dsh-memory__diag-group">
       <strong>{g.title}</strong>
       <p className="dsh-memory__hint" style={{ margin: '2px 0 6px' }}>{g.meaning}。{g.advice}</p>
-      {g.items.length === 0 ? <p className="dsh-memory__empty">✅ 无此类记忆</p> : (
+      {g.items.length === 0 ? <p className="dsh-memory__empty">无此类记忆</p> : (
         <table className="dsh-memory__diag-table">
           <thead><tr><th>ID</th><th>内容摘要</th><th>类型</th><th>更新时间</th><th>操作</th></tr></thead>
           <tbody>
