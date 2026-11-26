@@ -659,68 +659,82 @@ async function diagBatchArchive(key: string) {
 }
 
 
-/** T50/T64/T58/T59: 认知 Tab —— 用户画像 + 项目画像 + 整理配置。 */
+/** T50/T64/T51/T52: 认知 Tab —— 严格按原型 V4 renderCog 结构实现。 */
 function ProfileView() {
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
-  const [pendingConfirm, setPendingConfirm] = useState<string | null>(null)
-  const [integOpen, setIntegOpen] = useState(false)
+  const [openWeakSlot, setOpenWeakSlot] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const [editValue, setEditValue] = useState('')
   useEffect(() => { void loadProfile() }, [])
   const prof = s.profile
-  const cfg = s.consolidCfg
-  async function confirmSlot(slotKey: string, action: 'keep' | 'switch', value?: string) {
-    const r = await rpc('profileConfirmSlot', { slotKey, action, value })
-    if (r.ok) await loadProfile()
+  const slots = prof?.user ?? []
+  const strongCount = slots.filter((p: any) => p.confidence === 'strong').length
+  const weakCount = slots.filter((p: any) => p.confidence === 'weak').length
+  const totalEvidence = slots.reduce((n: number, p: any) => n + p.evidence.length, 0)
+  async function confirmSlot(slotKey: string, action: 'keep' | 'switch' | 'ignore', value?: string) {
+    if (action === 'ignore') { await ignoreSlot(slotKey) }
+    else {
+      const r = await rpc('profileConfirmSlot', { slotKey, action, value })
+      if (r.ok) await loadProfile()
+    }
+    setOpenWeakSlot(null)
   }
   async function editSlot(slotKey: string, value: string) {
     const r = await rpc('profileEdit', { slotKey, value })
     if (r.ok) { setEditing(null); await loadProfile() }
   }
-  const projects = prof?.projects ?? []
-  return <div className="dsh-memory__insights">
-    <h4>用户画像（跨项目随身） <button type="button" className="dsh-memory__link"
-      onClick={() => { void loadProfile(); toast('画像已刷新') }}>刷新</button></h4>
-    {!prof ? <p className="dsh-memory__empty">画像加载中…</p>
-      : prof.user.length === 0 ? <p className="dsh-memory__empty">
-        暂无偏好记忆。当你在会话里表达偏好（如"以后都用 pnpm"），系统会自动生成画像。
-      </p> : <>
-        <p className="dsh-memory__profile-para">【用户画像】{prof.paragraph}</p>
-        <div className="dsh-memory__slots">
-          {prof.user.map((p: any) => <span key={p.slot_key} className="dsh-memory__slot"
-            title={`证据 #${p.evidence.join(' #')} · ${p.confidence === 'strong' ? '已确认' : '待确定'}`}>
-            [{p.name}:{p.value}]{p.confidence === 'weak' || p.conflicts.length ? <b className="dsh-memory__weak"> 待确定</b> : null}
-            {editing === p.slot_key ? <span>
-              <input type="text" value={editValue} onChange={(e) => setEditValue(e.target.value)}
-                placeholder="新值" className="dsh-memory__edit-inline" />
-              <button type="button" className="dsh-memory__link" onClick={() => void editSlot(p.slot_key, editValue)}>确认</button>
-              <button type="button" className="dsh-memory__link" onClick={() => setEditing(null)}>取消</button>
-            </span> : <>
-              <button type="button" className="dsh-memory__link" aria-label={`修改${p.name}`}
-                onClick={() => { setEditing(p.slot_key); setEditValue(p.value) }}>修改</button>
-              <button type="button" className="dsh-memory__link" aria-label={`忽略${p.name}`}
-                onClick={() => void ignoreSlot(p.slot_key)}>×</button>
-            </>}
-            {pendingConfirm === p.slot_key ? <span className="dsh-memory__confirm">
-              {p.conflicts.map((c: string) => <button key={c} type="button" className="dsh-memory__link"
-                onClick={() => { void confirmSlot(p.slot_key, 'switch', c); setPendingConfirm(null) }}>改用 {c}</button>)}
-              <button type="button" className="dsh-memory__link" onClick={() => { void confirmSlot(p.slot_key, 'keep'); setPendingConfirm(null) }}>这是对的</button>
-              <button type="button" className="dsh-memory__link" onClick={() => { void ignoreSlot(p.slot_key); setPendingConfirm(null) }}>都不对，忽略</button>
-            </span> : (p.confidence === 'weak' || p.conflicts.length) && !p.conflicts.length
-              ? <button type="button" className="dsh-memory__link" onClick={() => setPendingConfirm(p.slot_key)}>确认</button>
-              : (p.confidence === 'weak' || p.conflicts.length) ? <button type="button" className="dsh-memory__link" onClick={() => setPendingConfirm(p.slot_key)}>待确定</button> : null}
-          </span>)}
+  return <div className="dsh-memory__cogv">
+    <div className="dsh-memory__card">
+      <div className="dsh-memory__card-h">👤 用户画像 <span className="dsh-memory__tag">跨项目随身</span>
+        <span className="dsh-memory__meta">基于 {totalEvidence} 条记忆 · {strongCount} 项高可信{weakCount ? ` · ${weakCount} 项待确定` : ''}</span>
+        <button type="button" className="dsh-memory__link" style={{ marginLeft: 8 }} title="重新聚合画像"
+          onClick={() => { void loadProfile(); toast('画像已刷新') }}>刷新</button></div>
+      <div className="dsh-memory__card-b">
+        <div className="dsh-memory__desc"><div className="dsh-memory__lb">描述段 · 注入给模型</div>
+          <div className="dsh-memory__tx">{prof?.paragraph ?? '—'}</div></div>
+        <div className="dsh-memory__tagrow">
+          {slots.length === 0 ? <span className="dsh-memory__hint">暂无标签</span> : slots.map((p: any) =>
+            <span key={p.slot_key} className={`dsh-memory__pill${p.confidence === 'weak' ? ' dsh-memory__pill-weak' : ''}`}>
+              <span className="dsh-memory__pk">{p.name}</span><span className="dsh-memory__pv">{p.value}</span>
+              {p.confidence === 'weak' ? <span className="dsh-memory__wt" onClick={() => setOpenWeakSlot(openWeakSlot === p.slot_key ? null : p.slot_key)}>待确定</span> : null}
+            </span>)}
         </div>
-        <p className="dsh-memory__hint">基于 {prof.user.reduce((n: number, p: any) => n + p.evidence.length, 0)} 条记忆 ·
-          最近更新 {new Date(Math.max(...prof.user.map((p: any) => p.latestAt))).toLocaleString()}</p>
-      </>}
-    <h4>项目画像</h4>
-    {projects.length === 0 ? <p className="dsh-memory__empty">
-      （当前还没有项目级记忆。当你在项目目录下使用 DSH 时，系统会自动把记忆归到该项目。）
-    </p> : projects.map((p: any) => <div key={p.scopeKey} className="dsh-memory__project-card">
-      <strong>{p.name}</strong>
-      <p className="dsh-memory__hint">{p.scopeKey} · 基于 {p.memories} 条记忆</p>
-    </div>)}
+        <div className="dsh-memory__slotlist">
+          {slots.length === 0 ? <div className="dsh-memory__hint">还没有足够证据形成画像</div> : slots.map((p: any) =>
+            <div key={p.slot_key} className="dsh-memory__slotrow">
+              <span className="dsh-memory__sk">{p.name}</span>
+              <span className={`dsh-memory__sv${p.confidence === 'weak' ? ' dsh-memory__sv-weak' : ''}`}>{p.value}</span>
+              <span className={`dsh-memory__cst ${p.confidence}`}>{p.confidence === 'strong' ? '高可信' : '待确定'}</span>
+              <span className="dsh-memory__ev" onClick={() => setOpenWeakSlot(openWeakSlot === p.slot_key ? null : p.slot_key)}>证据 {p.evidence.length} 条</span>
+              {editing === p.slot_key ? <>
+                <input type="text" value={editValue} onChange={(e) => setEditValue(e.target.value)} placeholder="新值" />
+                <button type="button" className="dsh-memory__link" onClick={() => void editSlot(p.slot_key, editValue)}>确认</button>
+                <button type="button" className="dsh-memory__link" onClick={() => setEditing(null)}>取消</button>
+              </> : <button type="button" className="dsh-memory__link" onClick={() => { setEditing(p.slot_key); setEditValue(p.value) }}>修改</button>}
+              {openWeakSlot === p.slot_key ? <div className="dsh-memory__weakbox">
+                证据：{p.evidence.map((e: number) => `#${e}`).join(' ')}
+                {p.conflicts.length ? <> ⚠ 矛盾：{p.conflicts.join('、')}</> : null}
+                <div className="dsh-memory__weakbtns">
+                  <button type="button" className="dsh-memory__link" onClick={() => void confirmSlot(p.slot_key, 'keep')}>这是对的</button>
+                  {p.conflicts.map((c: string) => <button key={c} type="button" className="dsh-memory__link" onClick={() => void confirmSlot(p.slot_key, 'switch', c)}>改用 {c}</button>)}
+                  <button type="button" className="dsh-memory__link" onClick={() => void confirmSlot(p.slot_key, 'ignore')}>都不对，忽略此画像</button>
+                </div>
+              </div> : null}
+            </div>)}
+        </div>
+      </div>
+    </div>
+    <div className="dsh-memory__projlist">
+      <h4>项目画像</h4>
+      {(prof?.projects ?? []).length === 0 ? <p className="dsh-memory__empty">
+        （当前还没有项目级记忆。当你在项目目录下使用 DSH 时，系统会自动把记忆归到该项目。）
+      </p> : (prof?.projects ?? []).map((p: any) => <div key={p.scopeKey} className="dsh-memory__project-card">
+        <strong>{p.name}</strong>
+        <p className="dsh-memory__hint">{p.scopeKey} · 基于 {p.memories} 条记忆 · {p.anchoredFiles} 条锚定文件</p>
+        {p.slots?.map((sl: any, idx: number) => <p key={idx} className="dsh-memory__hint">{Object.entries(sl).map(([k2, v2]) => `${k2}：${v2}`).join('；')}</p>)}
+      </div>)}
+    </div>
+    <p className="dsh-memory__hint">画像由记忆自动聚合（6 个固定槽位）。「待确定」表示只有单条证据或有矛盾，点击可确认。</p>
   </div>
 }
 

@@ -100,3 +100,33 @@
 .dsh-memory__project-card { border: 1px solid color-mix(in srgb, currentColor 15%, transparent); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
 .dsh-memory__row { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
 .dsh-memory__weekday { margin-right: 6px; }
+
+/* T50 原型 V4: 认知 Tab 画像结构 */
+.dsh-memory__cogv { display: flex; flex-direction: column; gap: 14px; }
+.dsh-memory__card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 10px; overflow: hidden; }
+.dsh-memory__card-h { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: color-mix(in srgb, currentColor 5%, transparent); }
+.dsh-memory__tag { font-size: 11px; opacity: 0.65; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 8px; padding: 1px 8px; }
+.dsh-memory__meta { margin-left: auto; font-size: 11px; opacity: 0.6; }
+.dsh-memory__card-b { padding: 12px 14px; }
+.dsh-memory__desc { margin-bottom: 10px; }
+.dsh-memory__lb { font-size: 11px; opacity: 0.55; margin-bottom: 4px; }
+.dsh-memory__tx { font-size: 14px; }
+.dsh-memory__tagrow { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.dsh-memory__pill { display: inline-flex; align-items: center; gap: 4px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 12px; padding: 3px 10px; font-size: 12px; }
+.dsh-memory__pill-weak { border-color: #d9a441; }
+.dsh-memory__pk { opacity: 0.6; }
+.dsh-memory__pv { font-weight: 600; }
+.dsh-memory__wt { color: #d9a441; font-size: 11px; cursor: pointer; }
+.dsh-memory__slotlist { display: flex; flex-direction: column; gap: 4px; }
+.dsh-memory__slotrow { display: flex; align-items: center; gap: 8px; font-size: 13px; flex-wrap: wrap; }
+.dsh-memory__sk { opacity: 0.6; min-width: 72px; }
+.dsh-memory__sv { font-weight: 600; }
+.dsh-memory__sv-weak { color: #d9a441; }
+.dsh-memory__cst { font-size: 11px; padding: 1px 6px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
+.dsh-memory__cst.strong { color: #4caf7d; }
+.dsh-memory__cst.weak { color: #d9a441; }
+.dsh-memory__ev { font-size: 11px; opacity: 0.6; cursor: pointer; text-decoration: underline; }
+.dsh-memory__weakbox { width: 100%; background: color-mix(in srgb, #d9a441 8%, transparent); border-radius: 6px; padding: 8px 10px; font-size: 12px; }
+.dsh-memory__weakbtns { display: flex; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
+.dsh-memory__projlist { display: flex; flex-direction: column; gap: 8px; }
+.dsh-memory__edit-inline { flex: 1; }
