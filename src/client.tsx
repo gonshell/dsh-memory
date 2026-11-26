@@ -535,7 +535,7 @@ function LibraryView() {
       {!s.loading && s.items.length > 0 && pageRows.length === 0 ? <p className="dsh-memory__empty">当前筛选下没有匹配的记忆。</p> : null}
       <MemoryTable rows={pageRows} />
       {/* BUG #54 note: body scrolls (CSS overflow-y:auto) — 50 rows stay reachable */}
-      {s.filterExtra === 'noise' ? <p className="dsh-memory__hint">噪声行会显示 ⚠噪声 标记（噪声不参与注入/画像/整理）。</p> : null}
+      {s.filterExtra === 'noise' ? <p className="dsh-memory__hint">噪声行会显示「噪声」标记（噪声不参与注入/画像/整理）。</p> : null}
       {rows.length > s.pageSize ? <div className="dsh-memory__pager">
         <button type="button" disabled={s.page <= 1} onClick={() => setState({ page: s.page - 1 })}>上一页</button>
         <span>{s.page} / {pages}（共 {rows.length} 条）</span>
