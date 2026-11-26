@@ -228,9 +228,10 @@ const SCOPE_HELP: Record<string, string> = {
   cwd: 'cwd：工作目录级', repo: 'repo：仓库级',
 }
 const STABILITY_HELP = '稳定性 S（FSRS）：R 从 100% 衰减到 90% 所需天数；越大衰减越慢。R% 是当前可提取概率。'
+// 原型 V4 KC 色板（BUG 对齐：preference 紫、semantic 蓝、lesson 橙）
 const KIND_COLORS: Record<string, string> = {
-  preference: '#7c5cff', lesson: '#e8a33d', semantic: '#3c9d7a',
-  episodic: '#5b8def', procedural: '#c05fc0', summary: '#8a94a6',
+  preference: '#7357c4', semantic: '#3f74d8', lesson: '#dd8438',
+  episodic: '#3b93d8', procedural: '#b95cb8', summary: '#868d98',
 }
 
 function MemoryIcon() {
@@ -434,19 +435,21 @@ function MemoryTable({ rows }: { rows: MemoryItem[] }) {
   const f = state.filter
   return <table className="dsh-memory__table">
     <thead><tr>
-      <th title="记忆内容，悬浮看全文">内容</th>
-      <th title="认知分类">类型</th><th title="S/M/L 层级">层级</th>
-      <th title="归属范围">作用域</th><th title="稳定性 S 与当前 R">稳定性</th>
-      <th title="价值分 0~1">价值</th><th title="状态">状态</th>
+      <th>内容</th><th>类型</th><th>层级</th><th>稳定性</th><th>状态</th><th>操作</th>
     </tr></thead>
     <tbody>{rows.map((m) => <tr key={m.id} onClick={() => void loadDetail(m.id)}>
-      <td className="dsh-memory__text" title={m.text}>{m.text.length > 60 ? m.text.slice(0, 60) + '…' : m.text}</td>
-      <td><span className="dsh-memory__kind" style={{ color: KIND_COLORS[m.kind] ?? '#8a94a6' }} title={KIND_HELP[m.kind] ?? m.kind}>{KIND_CN[m.kind] ?? m.kind}</span></td>
-      <td><span className="dsh-memory__tier" data-tier={m.tier} title={TIER_HELP[m.tier] ?? m.tier}>{TIER_CN[m.tier] ?? m.tier}</span>{(m as any).merged_into ? <span className="dsh-memory__hint"> 已合并到 #{(m as any).merged_into}</span> : null}{(m as any).merged_from ? <span className="dsh-memory__hint"> 合并产物</span> : null}</td>
-      <td title={SCOPE_HELP[m.scope_type] ?? m.scope_type}>{m.scope_type}{(m as any).noise ? '（噪声）' : ''}{(m as any).merged_into ? ' （已合并）' : ''}</td>
-      <td title={STABILITY_HELP}>{m.stability.toFixed(1)}d <span className="dsh-memory__r">R {currentR(m)}%</span></td>
-      <td>{m.value_score.toFixed(2)}</td>
+      <td className="dsh-memory__text" title={m.text}>{m.text.length > 56 ? m.text.slice(0, 56) + '…' : m.text}
+        {/* 原型：噪声/合并标记跟在内容后 */}
+        {(m as any).noise ? <span className="dsh-memory__hint"> 噪声</span> : null}
+        {(m as any).merged_into ? <span className="dsh-memory__hint"> 已合并到 #{(m as any).merged_into}</span> : null}
+        {(m as any).merged_from ? <span className="dsh-memory__hint"> 合并产物</span> : null}</td>
+      <td><span className="dsh-memory__kind" style={{ color: KIND_COLORS[m.kind] ?? '#8a94a6', borderColor: `${KIND_COLORS[m.kind] ?? '#8a94a6'}55` }} title={KIND_HELP[m.kind] ?? m.kind}>{KIND_CN[m.kind] ?? m.kind}</span></td>
+      <td><span className="dsh-memory__tier" data-tier={m.tier} title={TIER_HELP[m.tier] ?? m.tier}>{TIER_CN[m.tier] ?? m.tier}</span></td>
+      <td title={STABILITY_HELP}>{m.stability.toFixed(1)}d<br /><span className="dsh-memory__r">R {currentR(m)}%</span></td>
       <td><span className="dsh-memory__state" data-state={m.state}>{STATE_CN[m.state] ?? m.state}</span></td>
+      <td style={{ whiteSpace: 'nowrap' }}>
+        <button type="button" className="dsh-memory__link" onClick={(e) => { e.stopPropagation(); void loadDetail(m.id) }}>详情</button>
+      </td>
     </tr>)}</tbody>
   </table>
 }
@@ -521,15 +524,10 @@ function LibraryView() {
         <button type="button" role="tab" aria-selected={s.mode === 'test'} data-active={s.mode === 'test'}
           onClick={() => { setState({ mode: 'test' }); void loadExtras() }}>命中测试</button>
       </div>
-      <button type="button" className="dsh-memory__add" title="新增一条记忆"
-        onClick={() => setState({ confirm: { op: 'add', text: '' } })}>+ 新增</button>
       {s.mode === 'browse' ? <>
         <select aria-label="类型筛选" value={f.kind} onChange={(e) => setState({ filter: { ...f, kind: e.target.value }, page: 1 })}>
           <option value="">全部类型</option>
-          {Object.keys(KIND_HELP).map((k) => <option key={k} value={k}>{k}</option>)}
-        </select>
-        <select aria-label="层级筛选" value={f.tier} onChange={(e) => setState({ filter: { ...f, tier: e.target.value }, page: 1 })}>
-          <option value="">全部层级</option><option value="stm">S</option><option value="mtm">M</option><option value="ltm">L</option>
+          {Object.keys(KIND_HELP).map((k) => <option key={k} value={k}>{KIND_CN[k] ?? k}</option>)}
         </select>
         <select aria-label="状态筛选" value={f.state} onChange={(e) => setState({ filter: { ...f, state: e.target.value }, page: 1 })}>
           <option value="">全部状态</option><option value="active">有效</option><option value="archived">已归档</option><option value="tombstone">已删除</option>
@@ -546,6 +544,7 @@ function LibraryView() {
       {s.loading ? <p>正在读取记忆…</p> : null}
       {!s.loading && s.items.length === 0 && !s.error ? <p className="dsh-memory__empty">还没有记忆，去会话里试试 memory_add。</p> : null}
       {!s.loading && s.items.length > 0 && pageRows.length === 0 ? <p className="dsh-memory__empty">当前筛选下没有匹配的记忆。</p> : null}
+      {!s.loading ? <p className="dsh-memory__hint">共 {filteredRows.length} 条 · 噪声 {s.items.filter((r: any) => r.state === 'active' && r.noise).length} 条 · 已合并 {s.items.filter((r: any) => r.merged_into).length} 条</p> : null}
       <MemoryTable rows={pageRows} />
       {/* BUG #54 note: body scrolls (CSS overflow-y:auto) — 50 rows stay reachable */}
       {s.filterExtra === 'noise' ? <p className="dsh-memory__hint">噪声行会显示「噪声」标记（噪声不参与注入/画像/整理）。</p> : null}
