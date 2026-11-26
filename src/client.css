@@ -191,3 +191,9 @@
 .dsh-memory__weakbtns { display: flex; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
 .dsh-memory__projlist { display: flex; flex-direction: column; gap: 8px; }
 .dsh-memory__edit-inline { flex: 1; }
+
+/* toast（原型 V4 对齐：fixed 底部居中、深底白字 13px） */
+.dsh-memory__toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(10px); background: #1b1d21; color: #fff; padding: 10px 17px; border-radius: 9px; font-size: 13px; z-index: 100; display: flex; gap: 12px; align-items: center; max-width: 90vw; box-shadow: 0 4px 20px rgba(0,0,0,0.3); animation: dsh-memory-toast-in 0.2s; }
+@keyframes dsh-memory-toast-in { from { opacity: 0; transform: translateX(-50%) translateY(10px); } to { opacity: 1; transform: translateX(-50%) translateY(0); } }
+.dsh-memory__toast-u { color: #8ab4ff; cursor: pointer; font-weight: 600; }
+.dsh-memory__saybox { display: flex; gap: 8px; align-items: center; padding: 8px 14px; border-bottom: 1px solid #e4e6eb; }

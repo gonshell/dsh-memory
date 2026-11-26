@@ -688,7 +688,7 @@ function ProfileView() {
       <div className="dsh-memory__card-h">👤 用户画像 <span className="dsh-memory__tag">跨项目随身</span>
         <span className="dsh-memory__meta">基于 {totalEvidence} 条记忆 · {strongCount} 项高可信{weakCount ? ` · ${weakCount} 项待确定` : ''}</span>
         <button type="button" className="dsh-memory__link" style={{ marginLeft: 8 }} title="重新聚合画像"
-          onClick={() => { void loadProfile(); toast('画像已刷新') }}>刷新</button></div>
+          onClick={() => { void loadProfile(); toast('画像已重新计算') }}>刷新</button></div>
       <div className="dsh-memory__card-b">
         <div className="dsh-memory__desc"><div className="dsh-memory__lb">描述段 · 注入给模型</div>
           <div className="dsh-memory__tx">{prof?.paragraph ?? '—'}</div></div>
@@ -903,7 +903,13 @@ function MemoryPanel() {
     <header className="dsh-memory__head">
       <span className="dsh-memory__head-icon"><MemoryIcon /></span>
       <strong>记忆</strong>
-      <span className="dsh-memory__subtitle">记忆库 · 全局洞察</span>
+      <span className="dsh-memory__subtitle">认知 · 记忆库 · 全局洞察</span>
+      <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+        <button type="button" className="dsh-memory__link" onClick={() => setState({ fromSay: true, sayText: '' })}>说一句纠正</button>
+        <button type="button" className="dsh-memory__link" onClick={() => setState({ addOpen: true, addText: '' })}>+ 新增记忆</button>
+        {s.view === 'profile' ? <button type="button" className="dsh-memory__link"
+          onClick={() => { void loadProfile(); toast('画像已重新计算') }}>刷新</button> : null}
+      </span>
     </header>
     <nav className="dsh-memory__tabs" role="tablist" aria-label="一级视图">
       <button type="button" role="tab" aria-selected={s.view === 'profile'} data-active={s.view === 'profile'}
@@ -920,7 +926,7 @@ function MemoryPanel() {
     </div>
     {s.toast ? <div className="dsh-memory__toast" role="status">
       {s.toast.text}
-      {s.toast.undo ? <button type="button" className="dsh-memory__link" onClick={() => { s.toast!.undo?.(); setState({ toast: null }) }}>撤销</button> : null}
+      {s.toast.undo ? <span className="dsh-memory__toast-u" onClick={() => { s.toast!.undo?.(); setState({ toast: null }) }}>撤销</span> : null}
     </div> : null}
     <footer className="dsh-memory__foot"><span>dsh-memory · 记忆面板</span><span className="dsh-memory__version">{s.version ?? '版本未知'}</span></footer>
   </div>
