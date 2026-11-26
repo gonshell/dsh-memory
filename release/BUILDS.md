@@ -24,3 +24,4 @@
 | v0.11.1 | 2026-11-26 | #30~#32 | 用户反馈 4 项修复：画像按原型V4重写（card/desc/tagrow pill/slotrow/weakbox 三选一）+ ×移除 | artifacts/dsh-memory-0.11.1.tgz | — | tag v0.11.1 |
 | v0.11.2 | 2026-11-26 | #30~#32 | 默认展示认知页签 | artifacts/dsh-memory-0.11.2.tgz | — | tag v0.11.2；**当前待测版本**（docker restart 生效） |
 | v0.11.5 | 2026-11-26 | #30/#31 | 项目画像空态改数据驱动（currentWorkspace 真实数据，删 demoProjects 假数据） | artifacts/dsh-memory-0.11.5.tgz | — | tag v0.11.5；**当前待测版本** |
+| v0.11.6 | 2026-11-26 | #30~#32 | toast 按原型对齐（fixed 底部居中「画像已重新计算」）+ header 三按钮恢复 | artifacts/dsh-memory-0.11.6.tgz | — | tag v0.11.6；**当前待测版本** |
