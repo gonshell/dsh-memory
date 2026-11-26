@@ -17,3 +17,4 @@
 | v0.7.0 | 2026-11-25 | #30/#31 | 噪声门禁 5/5（test/noise-gate.mjs）+ 画像聚合 smoke | artifacts/dsh-memory-0.7.0.tgz | — | Sprint2 批次1：T46 门禁/T47 排除/T48 聚合/T53 合并字段 + INSERT 对齐修复 | 
 | v0.7.1 | 2026-11-25 | #30/#31 | **test/profile-aggregate.mjs PASS**（T49 单测）+ T49 证据 | artifacts/dsh-memory-0.7.1.tgz | 待提测（docker restart 后） | tag v0.7.1；**当前待测版本**；T56/T57 核对完成 + T57 补今天R红点/S值/偏好标注 | AI-审查结论待出 |
 | v0.7.2 | 2026-11-26 | #30~#32 | bug#49~#55 修复（7 项 UI/链路缺陷）+ 前端端点表对齐 | artifacts/dsh-memory-0.7.2.tgz | testtask#1 回归 | tag v0.7.2；**当前待测版本**（docker restart 生效） |
+| v0.9.2 | 2026-11-26 | #30~#32 | 原型V4 UI 行为基准对齐（8 类：顶部按钮/Tab徽标/toast撤销/标记噪声/整理折叠/整理筛选/表格标记/示例提示） | artifacts/dsh-memory-0.9.2.tgz | testtask#1 | tag v0.9.2；**当前待测版本**（docker restart 生效） |
