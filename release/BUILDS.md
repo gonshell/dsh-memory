@@ -20,4 +20,4 @@
 | v0.9.2 | 2026-11-26 | #30~#32 | 原型V4 UI 行为基准对齐（8 类：顶部按钮/Tab徽标/toast撤销/标记噪声/整理折叠/整理筛选/表格标记/示例提示） | artifacts/dsh-memory-0.9.2.tgz | testtask#1 | tag v0.9.2；**当前待测版本**（docker restart 生效） |
 | v0.10.0 | 2026-11-26 | #30~#32 | REVIEW-2026-11-26-Sprint2 不通过→全量 14 项修复（A1~A14，bug#59~#73），**待 [AI-审查] 复审** | artifacts/dsh-memory-0.10.0.tgz | testtask#1 | tag v0.10.0；dsh-harness-test 已部署；build create 待复审放行 |
 | v0.10.1 | 2026-11-26 | #30~#32 | 复审修复轮：#74 summarize回归(listMemories全挂) / #76 端点单一来源 / #75 / #79 / #72 / #78 契约断言 | artifacts/dsh-memory-0.10.1.tgz | testtask#1 | tag v0.10.1；**当前待复审版本**（docker restart 生效） |
-| v0.10.2 | 2026-11-26 | #30~#32 | 复审放行条件落地：#80 tsconfig 重复键清理 / #81 残留 ⚠ 去除 | artifacts/dsh-memory-0.10.2.tgz | testtask#2（build#3 v0.10.1 全量测试） | tag v0.10.2；**当前待测版本**（docker restart 生效） |
+| v0.10.2 | 2026-11-26 | #30~#32 | **REVIEW-2026-11-26-Sprint2-recheck3（approved，12/12 PASS）**；放行条件 #80/#81 落地 | artifacts/dsh-memory-0.10.2.tgz | **testtask#3（主提测）** | tag v0.10.2；**当前待测版本**（docker restart 生效） |
