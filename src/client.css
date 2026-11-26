@@ -101,6 +101,67 @@
 .dsh-memory__row { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
 .dsh-memory__weekday { margin-right: 6px; }
 
+/* T50 原型 V4: 认知 Tab 画像结构（色值对齐原型 :root，含深色模式） */
+.dsh-memory__cogv { display: flex; flex-direction: column; gap: 14px; }
+.dsh-memory__card { border: 1px solid #e4e6eb; border-radius: 11px; overflow: hidden; display: flex; flex-direction: column; }
+.dsh-memory__card-h { padding: 11px 14px; background: #f5f6f8; border-bottom: 1px solid #e4e6eb; font-size: 13px; font-weight: 650; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.dsh-memory__card-h .dsh-memory__tag { font-size: 11px; font-weight: 400; color: #868d98; background: #fff; padding: 1px 7px; border-radius: 9px; border: 1px solid #e4e6eb; }
+.dsh-memory__meta { margin-left: auto; font-size: 11px; font-weight: 400; color: #868d98; }
+.dsh-memory__card-b { padding: 14px; flex: 1; }
+.dsh-memory__desc { background: #edf2fd; border: 1px solid #d6e2fa; border-radius: 8px; padding: 11px 13px; font-size: 13.5px; line-height: 1.65; margin-bottom: 13px; }
+.dsh-memory__lb { font-size: 10px; color: #868d98; font-weight: 650; letter-spacing: 0.5px; margin-bottom: 5px; text-transform: uppercase; }
+.dsh-memory__tx { font-weight: 500; }
+.dsh-memory__tagrow { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 13px; }
+.dsh-memory__pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 3px 9px; border-radius: 13px; background: #fff; border: 1px solid #e4e6eb; }
+.dsh-memory__pk { color: #868d98; font-size: 11px; }
+.dsh-memory__pv { font-weight: 600; }
+.dsh-memory__pill.dsh-memory__pill-weak { border-color: #f0d9ac; background: #fdf5e6; }
+.dsh-memory__pill.dsh-memory__pill-weak .dsh-memory__pv { color: #d9932a; }
+.dsh-memory__wt { font-size: 10px; color: #d9932a; cursor: pointer; font-weight: 650; }
+.dsh-memory__wt:hover { text-decoration: underline; }
+.dsh-memory__slotlist { font-size: 12px; }
+.dsh-memory__slotrow { display: flex; align-items: baseline; gap: 8px; padding: 6px 0; border-bottom: 1px dashed #e4e6eb; flex-wrap: wrap; }
+.dsh-memory__slotrow:last-child { border-bottom: 0; }
+.dsh-memory__sk { color: #868d98; min-width: 66px; font-size: 12px; }
+.dsh-memory__sv { font-weight: 600; font-size: 13px; }
+.dsh-memory__sv.dsh-memory__sv-weak { color: #d9932a; }
+.dsh-memory__ev { font-size: 11px; color: #868d98; cursor: pointer; border-bottom: 1px dotted #868d98; margin-left: auto; }
+.dsh-memory__ev:hover { color: #3f74d8; }
+.dsh-memory__cst { font-size: 10px; padding: 1px 6px; border-radius: 5px; white-space: nowrap; }
+.dsh-memory__cst.strong { background: #e8f6ee; color: #1b9450; }
+.dsh-memory__cst.weak { background: #fdf5e6; color: #d9932a; }
+.dsh-memory__weakbox { width: 100%; background: #fdf5e6; border-radius: 6px; padding: 8px 10px; font-size: 12px; }
+.dsh-memory__weakbtns { display: flex; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
+.dsh-memory__projlist { display: flex; flex-direction: column; gap: 8px; }
+.dsh-memory__project-card { border: 1px solid #e4e6eb; border-radius: 11px; overflow: hidden; }
+.dsh-memory__project-card .dsh-memory__card-h { background: #f5f6f8; }
+@media (prefers-color-scheme: dark) {
+  .dsh-memory__card, .dsh-memory__pill { border-color: #282b31; background: #1b1d21; }
+  .dsh-memory__card-h { background: #121316; }
+  .dsh-memory__desc { background: #182336; border-color: #282b31; }
+  .dsh-memory__pill.dsh-memory__pill-weak { background: #261f14; border-color: #4a3b1a; }
+  .dsh-memory__cst.strong { background: #14251a; }
+  .dsh-memory__cst.weak { background: #261f14; }
+  .dsh-memory__weakbox { background: #261f14; }
+  .dsh-memory__slotrow { border-bottom-color: #282b31; }
+}
+
+/* T33/T34: diagnostics table */
+.dsh-memory__diag-table { table-layout: fixed; }
+.dsh-memory__diag-table td { word-break: break-word; }
+.dsh-memory__diag-table { width: 100%; border-collapse: collapse; font-size: 12px; margin: 4px 0 8px; }
+.dsh-memory__diag-table th, .dsh-memory__diag-table td { padding: 4px 6px; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); text-align: left; vertical-align: top; }
+.dsh-memory__diag-table th { opacity: 0.6; font-weight: 500; }
+
+/* T50: profile slots / project cards / schedule rows */
+.dsh-memory__profile-para { background: color-mix(in srgb, currentColor 6%, transparent); padding: 8px 10px; border-radius: 6px; }
+.dsh-memory__slots { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.dsh-memory__slot { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 10px; padding: 2px 8px; font-size: 12px; }
+.dsh-memory__weak { color: #d9a441; font-weight: 600; }
+.dsh-memory__project-card { border: 1px solid color-mix(in srgb, currentColor 15%, transparent); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+.dsh-memory__row { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.dsh-memory__weekday { margin-right: 6px; }
+
 /* T50 原型 V4: 认知 Tab 画像结构 */
 .dsh-memory__cogv { display: flex; flex-direction: column; gap: 14px; }
 .dsh-memory__card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 10px; overflow: hidden; }
