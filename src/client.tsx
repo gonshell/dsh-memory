@@ -15,8 +15,9 @@ interface MemoryItem {
   source_session: string | null; source_event_seq: number | null; stability: number
   value_score: number; state: string; reinforcement_count: number; created_at: number
   last_review_at?: number; difficulty?: number; lapse_count?: number; origin?: string; updated_at?: number
+  merged_from?: string | null; merged_into?: number | null; noise?: number
 }
-type View = 'library' | 'insights'
+type View = 'profile' | 'library' | 'insights'
 type Mode = 'browse' | 'test'
 
 let rpcCtx: any = null
@@ -51,7 +52,7 @@ interface StoreState {
   preview: any | null; previewQuery: string; previewLoading: boolean; previewError: string | null
   actionError: string | null; confirm: { op: string; id?: number; text?: string; auditId?: number } | null
   hitHistory: any[]; audit: any[]; editText: string; version: string | null; fromInsights: boolean
-  trend: any[]; recentSnippets: any[]
+  trend: any[]; recentSnippets: any[]; profile: any | null; consolidCfg: any | null
   loading: boolean; error: string | null
 }
 const pageSize = 50
@@ -61,7 +62,7 @@ const initialState: StoreState = {
   selected: null, detail: null, detailLoading: false, detailError: null,
   stats: null, diagnostics: null, preview: null, previewQuery: '', previewLoading: false, previewError: null,
   actionError: null, confirm: null, hitHistory: [], audit: [], editText: '', version: null, fromInsights: false,
-  trend: [], recentSnippets: [], loading: false, error: null,
+  trend: [], recentSnippets: [], loading: false, error: null, profile: null, consolidCfg: null,
 }
 let state = initialState
 const listeners = new Set<() => void>()
@@ -100,6 +101,25 @@ async function loadExtras() {
   const [trend, recent] = await Promise.all([rpc('getHitTrend'), rpc('getRecentSnippets')])
   if (trend.ok) setState({ trend: (trend.value as any).items ?? [] })
   if (recent.ok) setState({ recentSnippets: (recent.value as any).items ?? [] })
+}
+async function loadProfile() {
+  const [prof, cfg] = await Promise.all([rpc('getProfile'), rpc('getConsolidationConfig')])
+  setState({
+    profile: prof.ok ? prof.value : null,
+    consolidCfg: cfg.ok ? cfg.value : null,
+  })
+}
+async function ignoreSlot(slotKey: string) {
+  const r = await rpc('profileIgnoreSlot', { slotKey })
+  if (r.ok) await loadProfile()
+}
+async function setConsolidationConfig(cfg: Record<string, unknown>) {
+  const r = await rpc('setConsolidationConfig', cfg)
+  if (r.ok) setState({ consolidCfg: r.value })
+}
+async function consolidateRun() {
+  const r = await rpc('consolidate')
+  if (r.ok) { setState({ actionError: null }); await loadProfile() } else setState({ actionError: r.error?.message ?? '整理失败' })
 }
 async function loadInsights() {
   setState({ loading: true, error: null })
@@ -268,6 +288,13 @@ function DetailDrawer() {
       <button type="button" aria-label="关闭详情" onClick={() => setState({ selected: null, detail: null, audit: [], hitHistory: [] })}>×</button>
     </header>
     {s.actionError ? <p className="dsh-memory__error" role="alert">操作失败：{s.actionError}（若是冲突提示，请关闭详情重新打开后再试）</p> : null}
+    {/* T55 (SPEC §5.3): merge provenance banners */}
+    {item && (item as any).merged_into ? <p className="dsh-memory__hint" style={{ background: 'color-mix(in srgb, #d9a441 12%, transparent)', padding: '4px 8px' }}>
+      此记忆已合并到 #{item.merged_into} <button type="button" className="dsh-memory__link" onClick={() => void loadDetail((item as any).merged_into!)}>查看</button>
+    </p> : null}
+    {item && (item as any).merged_from ? <p className="dsh-memory__hint" style={{ background: 'color-mix(in srgb, #5b8def 10%, transparent)', padding: '4px 8px' }}>
+      合并自 {JSON.parse((item as any).merged_from).map((x: number) => `#${x}`).join('、')}（展开审计历史可看原文）
+    </p> : null}
     {s.detailLoading ? <p>正在读取详情…</p> : s.detailError ? <p className="dsh-memory__error" role="alert">读取详情失败：{s.detailError}</p> : d ? <>
       <div className="dsh-memory__edit">
         <label htmlFor="dsh-memory-edit-text">编辑内容：</label>
@@ -358,7 +385,7 @@ function MemoryTable({ rows }: { rows: MemoryItem[] }) {
     <tbody>{rows.map((m) => <tr key={m.id} onClick={() => void loadDetail(m.id)}>
       <td className="dsh-memory__text" title={m.text}>{m.text.length > 60 ? m.text.slice(0, 60) + '…' : m.text}</td>
       <td><span className="dsh-memory__kind" style={{ color: KIND_COLORS[m.kind] ?? '#8a94a6' }} title={KIND_HELP[m.kind] ?? m.kind}>{m.kind}</span></td>
-      <td><span className="dsh-memory__tier" data-tier={m.tier} title={TIER_HELP[m.tier] ?? m.tier}>{m.tier.toUpperCase()}</span></td>
+      <td><span className="dsh-memory__tier" data-tier={m.tier} title={TIER_HELP[m.tier] ?? m.tier}>{m.tier.toUpperCase()}</span>{(m as any).merged_into ? <span className="dsh-memory__hint"> 已合并到 #{(m as any).merged_into}</span> : null}{(m as any).merged_from ? <span className="dsh-memory__hint"> 合并产物</span> : null}</td>
       <td title={SCOPE_HELP[m.scope_type] ?? m.scope_type}>{m.scope_type}</td>
       <td title={STABILITY_HELP}>{m.stability.toFixed(1)}d <span className="dsh-memory__r">R {currentR(m)}%</span></td>
       <td>{m.value_score.toFixed(2)}</td>
@@ -563,6 +590,74 @@ async function diagBatchArchive(key: 'neverHit' | 'longUnused' | 'lowValue') {
   await loadInsights()
 }
 
+
+/** T50/T64/T58/T59: 认知 Tab —— 用户画像 + 项目画像 + 整理配置。 */
+function ProfileView() {
+  const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+  useEffect(() => { void loadProfile() }, [])
+  const prof = s.profile
+  const cfg = s.consolidCfg
+  const projects = prof?.projects ?? []
+  return <div className="dsh-memory__insights">
+    <h4>用户画像（跨项目随身）</h4>
+    {!prof ? <p className="dsh-memory__empty">画像加载中…</p>
+      : prof.user.length === 0 ? <p className="dsh-memory__empty">
+        暂无偏好记忆。当你在会话里表达偏好（如"以后都用 pnpm"），系统会自动生成画像。
+      </p> : <>
+        <p className="dsh-memory__profile-para">【用户画像】{prof.paragraph}</p>
+        <div className="dsh-memory__slots">
+          {prof.user.map((p: any) => <span key={p.slot_key} className="dsh-memory__slot"
+            title={`证据 #${p.evidence.join(' #')} · ${p.confidence === 'strong' ? '已确认' : '待确定'}`}>
+            [{p.name}:{p.value}]{p.confidence === 'weak' || p.conflicts.length ? <b className="dsh-memory__weak"> 待确定</b> : null}
+            <button type="button" className="dsh-memory__link" aria-label={`忽略${p.name}`}
+              onClick={() => void ignoreSlot(p.slot_key)}>×</button>
+          </span>)}
+        </div>
+        <p className="dsh-memory__hint">基于 {prof.user.reduce((n: number, p: any) => n + p.evidence.length, 0)} 条记忆 ·
+          最近更新 {new Date(Math.max(...prof.user.map((p: any) => p.latestAt))).toLocaleString()}</p>
+      </>}
+    <h4>项目画像</h4>
+    {projects.length === 0 ? <p className="dsh-memory__empty">
+      （当前还没有项目级记忆。当你在项目目录下使用 DSH 时，系统会自动把记忆归到该项目。）
+    </p> : projects.map((p: any) => <div key={p.scopeKey} className="dsh-memory__project-card">
+      <strong>📁 {p.name}</strong>
+      <p className="dsh-memory__hint">{p.scopeKey} · 基于 {p.memories} 条记忆</p>
+    </div>)}
+    <h4>记忆整理</h4>
+    {cfg ? <>
+      <label className="dsh-memory__row"><input type="checkbox" checked={cfg.enabled}
+        onChange={(e) => void setConsolidationConfig({ enabled: e.target.checked })} /> 定时整理</label>
+      {cfg.enabled ? <>
+        <label className="dsh-memory__row">每天
+          <select value={cfg.hour} onChange={(e) => void setConsolidationConfig({ hour: Number(e.target.value) })}>
+            {Array.from({ length: 48 }, (_, i) => <option key={i} value={i / 2}>{`${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`}</option>)}
+          </select>
+          <span className="dsh-memory__hint">（30 分钟一档）</span>
+        </label>
+        <label className="dsh-memory__row">星期：
+          {[1, 2, 3, 4, 5, 6, 0].map((w) => <span key={w} className="dsh-memory__weekday">
+            <input type="checkbox" checked={cfg.weekdays.includes(w)}
+              onChange={(e) => void setConsolidationConfig({ weekdays: e.target.checked ? [...cfg.weekdays, w] : cfg.weekdays.filter((x: number) => x !== w) })} />
+            {['日', '一', '二', '三', '四', '五', '六'][w]}</span>)}
+        </label>
+        <p className="dsh-memory__hint">下次运行：下一个选定的星期 {cfg.hour}:00</p>
+      </> : null}
+      <h4>整理能力</h4>
+      {[['verify', '原文校验', '用大模型对比记忆与原文，发现说错的'],
+        ['merge', '语义合并', '用大模型判断同一事实并合并'],
+        ['anchor', '锚定补全', '补全记忆与文件/符号/主题的关联'],
+        ['noise', '噪声识别', '识别请求/指令残句（不参与注入）']].map(([key, label, desc]) => (
+        <label key={key} className="dsh-memory__row">
+          <input type="checkbox" checked={cfg.switches[key] ?? true}
+            onChange={(e) => void setConsolidationConfig({ switches: { ...cfg.switches, [key]: e.target.checked } })} />
+          {label} <span className="dsh-memory__hint">{desc}</span>
+        </label>))}
+      <button type="button" className="dsh-memory__link" onClick={() => void consolidateRun()}>立即整理</button>
+      {s.actionError ? <p className="dsh-memory__error" role="alert">{s.actionError}</p> : null}
+    </> : <p className="dsh-memory__empty">配置加载中…</p>}
+  </div>
+}
+
 function InsightsView() {
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   const [batchConfirm, setBatchConfirm] = React.useState<string | null>(null)
@@ -632,13 +727,15 @@ function MemoryPanel() {
       <span className="dsh-memory__subtitle">记忆库 · 全局洞察</span>
     </header>
     <nav className="dsh-memory__tabs" role="tablist" aria-label="一级视图">
+      <button type="button" role="tab" aria-selected={s.view === 'profile'} data-active={s.view === 'profile'}
+        className="dsh-memory__tab" onClick={() => { setState({ view: 'profile', error: null }); void loadProfile() }}>认知</button>
       <button type="button" role="tab" aria-selected={s.view === 'library'} data-active={s.view === 'library'}
         className="dsh-memory__tab" onClick={() => { setState({ view: 'library', error: null }); void loadList() }}>记忆库</button>
       <button type="button" role="tab" aria-selected={s.view === 'insights'} data-active={s.view === 'insights'}
         className="dsh-memory__tab" onClick={() => { setState({ view: 'insights', error: null }); void loadInsights() }}>全局洞察</button>
     </nav>
     <div className="dsh-memory__body" role="status" aria-live="polite">
-      {s.view === 'library' ? <LibraryView /> : <InsightsView />}
+      {s.view === 'profile' ? <ProfileView /> : s.view === 'library' ? <LibraryView /> : <InsightsView />}
     </div>
     <footer className="dsh-memory__foot"><span>dsh-memory · 记忆面板</span><span className="dsh-memory__version">{s.version ?? '版本未知'}</span></footer>
   </div>

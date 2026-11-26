@@ -84,6 +84,19 @@ export class MemoryRemote extends TypertRemoteService {
   /** T42~T45 (R6): run one offline consolidation batch (panel-triggered). */
   consolidate() { return runConsolidation(this.store, this.sessions) }
 
+  /** T52 (SPEC §2.5): ignore one profile slot (UI × → 确认). */
+  profileIgnoreSlot(slotKey: string) {
+    this.store.ignoreSlot(slotKey)
+    return { ignored: slotKey }
+  }
+
+  /** T58 (SPEC §6.5.2): get/set consolidation schedule. */
+  getConsolidationConfig() { return this.store.getConsolidationConfig() }
+  setConsolidationConfig(cfg: { enabled?: boolean; hour?: number; weekdays?: number[]; switches?: Record<string, boolean> }) {
+    this.store.setConsolidationConfig(cfg)
+    return this.store.getConsolidationConfig()
+  }
+
   /** T48 (SPEC §2.2~2.5): aggregate user+project profile from active memories. */
   getProfile(): Profile & { paragraph: string } {
     const rows = this.store.activeMemories().filter((m) => !m.noise) // 约束②

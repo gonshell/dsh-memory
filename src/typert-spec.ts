@@ -181,6 +181,14 @@ export function createMemoryRemoteInfo() {
           paragraph: z.string(),
         }) },
       },
+      'dsh-memory/profileIgnoreSlot': {
+        service: 'memoryRemote', description: 'Ignore one profile slot (SPEC §2.5).',
+        implementation: 'profileIgnoreSlot', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ slotKey: z.string() }), 'dsh-memory/types#IgnoreInput'),
+          strictCodec: codec(() => z.object({ slotKey: z.string() }).strict(), 'dsh-memory/types#IgnoreInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#IgnoreResult', create: () => z.object({ ignored: z.string() }) },
+      },
       'dsh-memory/consolidate': {
         service: 'memoryRemote', description: 'R6 offline consolidation batch (verify/merge/archive/rollback-ready).',
         implementation: 'consolidate', invocation: { kind: 'direct' }, parameters: [],

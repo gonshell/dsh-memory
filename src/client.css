@@ -91,3 +91,12 @@
 .dsh-memory__diag-table { width: 100%; border-collapse: collapse; font-size: 12px; margin: 4px 0 8px; }
 .dsh-memory__diag-table th, .dsh-memory__diag-table td { padding: 4px 6px; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); text-align: left; vertical-align: top; }
 .dsh-memory__diag-table th { opacity: 0.6; font-weight: 500; }
+
+/* T50: profile slots / project cards / schedule rows */
+.dsh-memory__profile-para { background: color-mix(in srgb, currentColor 6%, transparent); padding: 8px 10px; border-radius: 6px; }
+.dsh-memory__slots { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.dsh-memory__slot { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 10px; padding: 2px 8px; font-size: 12px; }
+.dsh-memory__weak { color: #d9a441; font-weight: 600; }
+.dsh-memory__project-card { border: 1px solid color-mix(in srgb, currentColor 15%, transparent); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+.dsh-memory__row { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.dsh-memory__weekday { margin-right: 6px; }

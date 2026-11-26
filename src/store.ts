@@ -180,6 +180,10 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
   db.exec('CREATE TABLE IF NOT EXISTS noise_samples (id INTEGER PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL)')
   // T48 (SPEC §2.5): ignored profile slots.
   db.exec('CREATE TABLE IF NOT EXISTS profile_ignored (slot_key TEXT PRIMARY KEY, at INTEGER NOT NULL)')
+  // T58 (SPEC §6.5.2): consolidation schedule config.
+  db.exec(`CREATE TABLE IF NOT EXISTS consolidation_config (
+    key TEXT PRIMARY KEY, value TEXT NOT NULL,
+    at INTEGER NOT NULL)`)
   // T53 (SPEC §5.1): merge provenance columns.
   if (!cols.some((c) => c.name === 'merged_from')) {
     db.exec("ALTER TABLE memories ADD COLUMN merged_from TEXT")
@@ -564,6 +568,30 @@ export class MemoryStore {
     this.db.prepare('UPDATE memories SET noise = 1, updated_at = ? WHERE id = ?').run(now, id)
     this.db.prepare('INSERT INTO noise_samples (text, at) VALUES (?, ?)').run(row.text, now)
     return true
+  }
+
+  /** T58 (SPEC §6.5.2): consolidation schedule config (persisted). */
+  getConsolidationConfig(): { enabled: boolean; hour: number; weekdays: number[]; switches: Record<string, boolean> } {
+    const get = (key: string) => {
+      const r = this.db.prepare('SELECT value FROM consolidation_config WHERE key = ?').get(key) as { value: string } | undefined
+      return r ? JSON.parse(r.value) : undefined
+    }
+    return {
+      enabled: get('enabled') ?? false,
+      hour: get('hour') ?? 3,
+      weekdays: get('weekdays') ?? [1, 2, 3, 4, 5],
+      switches: get('switches') ?? { verify: true, merge: true, anchor: true, noise: true },
+    }
+  }
+
+  setConsolidationConfig(cfg: { enabled?: boolean; hour?: number; weekdays?: number[]; switches?: Record<string, boolean> }, now = Date.now()): void {
+    const put = (key: string, value: unknown) =>
+      this.db.prepare('INSERT INTO consolidation_config (key, value, at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, at = excluded.at')
+        .run(key, JSON.stringify(value), now)
+    if (cfg.enabled !== undefined) put('enabled', cfg.enabled)
+    if (cfg.hour !== undefined) put('hour', cfg.hour)
+    if (cfg.weekdays !== undefined) put('weekdays', cfg.weekdays)
+    if (cfg.switches !== undefined) put('switches', cfg.switches)
   }
 
   /** T48 (SPEC §2.5): ignored profile slots. */
