@@ -471,22 +471,6 @@ function TestBar() {
     </div>
     {s.previewError ? <p className="dsh-memory__error" role="alert">{s.previewError}</p> : null}
     {s.previewLoading ? <p>正在预演…</p> : null}
-    {p ? <>
-      <h4>命中（会进入首轮注入）</h4>
-      {p.results.length === 0 ? <p className="dsh-memory__empty">没有达到阈值的记忆。</p> : null}
-      {p.results.map((r: any) => <div key={r.id} className="dsh-memory__dgr">
-        <span className="dsh-memory__badge">✓ 注入</span>
-        <strong>#{r.id}</strong> {r.text.slice(0, 50)}
-        <span className="dsh-memory__sc">sim {r.querySim} × R {r.retrievability} × 价值 {r.valueScore} = <b>{r.score}</b></span>
-        {r.highlights?.length ? <span className="dsh-memory__tbar-h">命中词：{r.highlights.join('、')}</span> : null}
-      </div>)}
-      <h4>未进入 topK 的候选</h4>
-      {p.candidates.length === 0 ? <p className="dsh-memory__empty">无其它候选。</p> : null}
-      {p.candidates.map((r: any) => <div key={r.id} className="dsh-memory__dgr dsh-memory__dgr">
-        <strong>#{r.id}</strong> {r.text.slice(0, 50)}
-        <span className="dsh-memory__sc">sim {r.querySim} × R {r.retrievability} × 价值 {r.valueScore} = <b>{r.score}</b></span>
-      </div>)}
-    </> : null}
   </div>
 }
 
