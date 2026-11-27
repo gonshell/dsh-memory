@@ -226,10 +226,9 @@ textarea.edit{width:100%;min-height:64px;font:inherit;font-size:13px;padding:9px
         <select id="fn" onchange="renderList()"><option value="">全部记忆</option><option value="noise">仅噪声</option><option value="merged">已合并</option><option value="clean">隐藏噪声</option></select>
         <input type="text" id="fq" placeholder="搜索…" oninput="renderList()">
       </div>
-      <div id="previewBar"></div>
       <div class="tbar hidden" id="tbar">
-        <textarea id="tq" placeholder="输入一句用户可能说的话，例如「包管理器用的是什么？」"></textarea>
-        <div class="r"><button class="btn primary" onclick="runPreview()">预演召回</button>
+        <textarea id="tq" oninput="onQueryChange()" placeholder="输入一句用户可能说的话，例如「包管理器用的是什么？」"></textarea>
+        <div class="r"><button class="btn primary" id="previewBtn" onclick="togglePreview()">预演召回</button>
           <button class="btn sm" onclick="document.getElementById('tq').value='包管理器用的是什么？'">示例</button>
           <span class="h">只读预演 · 不写日志 · 不强化 · 噪声不参与</span></div>
       </div>
@@ -925,29 +924,32 @@ function tok(s){
   // 中文按单字切（与真实产品 ftsIndexText 一致），英文/数字按词切
   return (s.toLowerCase().match(/[\u4e00-\u9fa5]|[a-z0-9_]{2,}/g)||[]);
 }
-function setMode(m){S.mode=m;S.preview=null;document.querySelectorAll('.ms button').forEach((b,i)=>b.dataset.on=((i===0&&m==='browse')||(i===1&&m==='test'))?'true':'false');document.getElementById('tbar').classList.toggle('hidden',m!=='test');renderPreviewBar();renderList();}
+function setMode(m){S.mode=m;S.preview=null;document.querySelectorAll('.ms button').forEach((b,i)=>b.dataset.on=((i===0&&m==='browse')||(i===1&&m==='test'))?'true':'false');document.getElementById('tbar').classList.toggle('hidden',m!=='test');syncPreviewBtn();renderList();}
 
-/* 规格 §2.8：预演结果提示条（含退出预演） */
-function renderPreviewBar(){
-  const host=document.getElementById('previewBar');
-  if(!host) return;
-  if(!S.preview||S.mode!=='test'){host.innerHTML='';return;}
-  const p=S.preview;
-  host.innerHTML=`<div class="cfbar" style="position:static;margin-bottom:10px;background:var(--bluebg);border-color:#d6e2fa">
-    <div class="ct">
-      <b>预演结果</b>：「${esc(p.q)}」
-      <div class="note" style="padding:4px 0 0">共 <b>${p.candidates}</b> 条候选 · <b>${p.injected}</b> 条会注入 · 噪声已排除（${p.noise} 条）</div>
-    </div>
-    <button class="btn" onclick="exitPreview()">← 退出预演，返回浏览</button>
-    <button class="btn primary" onclick="runPreview()">重新预演</button>
-  </div>`;
+/* 预演二态按钮：预演召回 ⇄ 清除预演（规格 §2.8） */
+function syncPreviewBtn(){
+  const b=document.getElementById('previewBtn');
+  if(!b) return;
+  const on = S.mode==='test' && !!S.preview;
+  b.textContent = on ? '清除预演' : '预演召回';
 }
-function exitPreview(){
-  S.preview=null;S.mode='browse';
-  document.querySelectorAll('.ms button').forEach((b,i)=>b.dataset.on=(i===0)?'true':'false');
-  document.getElementById('tbar').classList.add('hidden');
-  renderPreviewBar();renderList();
-  toast('已退出预演，回到浏览');
+function togglePreview(){
+  if(S.mode==='test' && S.preview){
+    // 清除预演：只清结果，停留在「命中测试」模式，输入区保持可见
+    S.preview=null;
+    syncPreviewBtn();
+    renderList();
+  }else{
+    runPreview();
+  }
+}
+/* 用户一改输入框内容，旧预演作废，按钮自动复位 */
+function onQueryChange(){
+  if(S.mode==='test' && S.preview){
+    S.preview=null;
+    syncPreviewBtn();
+    renderList();
+  }
 }
 
 function runPreview(){
@@ -961,9 +963,8 @@ function runPreview(){
     return {m,sc:sim*r*(1+.3*(m.value||.5)),tk:hit,inj:false};
   }).filter(x=>x.sc>0.02).sort((a,b)=>b.sc-a.sc);
   rows.slice(0,4).forEach(x=>x.inj=true);
-  const noiseCount=MEM.filter(m=>m.state==='active'&&isNoise(m)).length;
-  S.preview={rows,q,candidates:rows.length,injected:rows.filter(r=>r.inj).length,noise:noiseCount};
-  renderPreviewBar();renderList();
+  S.preview={rows};
+  syncPreviewBtn();renderList();
   if(!rows.length)toast('没有命中——换个说法试试');
 }
 

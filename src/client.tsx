@@ -159,11 +159,29 @@ async function loadInsights() {
   if (!stats.ok || !stats.value) { setState({ loading: false, error: stats.error?.message ?? 'unavailable' }); return }
   setState({ loading: false, stats: stats.value, diagnostics: diag.ok ? diag.value : null, trend: trend.ok ? (trend.value as any).items ?? [] : [] })
 }
-async function runPreview() {
+/**
+ * T20~T23 (SPEC §2.8): 一个按钮两种状态 ——
+ *   未预演：[预演召回] → 点击 → 预演态：[清除预演] → 点击 → 未预演
+ * 清除预演：只清结果（preview=null），停留在命中测试模式，输入框内容保留。
+ * 预演态下修改输入 → 自动复位（原型 onQueryChange 逻辑）。
+ */
+async function togglePreview() {
+  if (state.mode === 'test' && state.preview) {
+    setState({ preview: null }) // 清除预演：stay in test mode, keep query
+    return
+  }
+  const q = state.previewQuery.trim()
+  if (!q) { toast('请输入一句话'); return }
   setState({ previewLoading: true, previewError: null })
-  const res = await rpc('previewRecall', { query: state.previewQuery, topK: 4 })
+  const res = await rpc('previewRecall', { query: q, topK: 4 })
   if (!res.ok || !res.value) { setState({ previewLoading: false, previewError: res.error?.message ?? 'unavailable' }); return }
   setState({ previewLoading: false, preview: res.value })
+}
+
+/** T23: 预演态下修改输入 → 自动复位（原型 onQueryChange）。 */
+function onPreviewQueryChange(v: string): void {
+  if (state.mode === 'test' && state.preview) setState({ preview: null })
+  setState({ previewQuery: v })
 }
 async function doMutate(op: string, id?: number, text?: string, auditId?: number) {
   const item = id != null ? state.items.find((m) => m.id === id) : undefined
@@ -443,10 +461,12 @@ function TestBar() {
   const p = s.preview
   return <div className="dsh-memory__tbar">
     <textarea aria-label="测试查询" placeholder="输入一句用户可能说的话，例如「包管理器用的是什么？」"
-      value={s.previewQuery} onChange={(e) => setState({ previewQuery: e.target.value })} rows={2} />
+      value={s.previewQuery} onChange={(e) => onPreviewQueryChange(e.target.value)} rows={2} />
     <div className="dsh-memory__tbar-r">
-      <button type="button" className="dsh-memory__btn dsh-memory__btn-primary" onClick={() => void runPreview()}>预演召回</button>
-      <button type="button" className="dsh-memory__btn dsh-memory__btn-sm" onClick={() => setState({ previewQuery: '包管理器用的是什么？' })}>示例</button>
+      <button type="button" className="dsh-memory__btn dsh-memory__btn-primary"
+        onClick={() => void togglePreview()}>{s.mode === 'test' && s.preview ? '清除预演' : '预演召回'}</button>
+      <button type="button" className="dsh-memory__btn dsh-memory__btn-sm"
+        onClick={() => { onPreviewQueryChange('包管理器用的是什么？'); void togglePreview() }}>示例</button>
       <span className="dsh-memory__tbar-h">只读预演 · 不写日志 · 不强化 · 噪声不参与</span>
     </div>
     {s.previewError ? <p className="dsh-memory__error" role="alert">{s.previewError}</p> : null}
