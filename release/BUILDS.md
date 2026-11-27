@@ -37,3 +37,4 @@
 | v0.12.8 | 2026-11-27 | — | 详情抽屉八区块对齐原型openDetail（噪声条/内容编辑/基本信息dl/来源/使用情况/衰减曲线/命中历史tl/相关/操作）+ drawer原型CSS逐字 | artifacts/dsh-memory-0.12.8.tgz | — | tag v0.12.8；**当前待测版本**（docker restart 生效） |
 | v0.12.9 | 2026-11-27 | — | toolbar 控件尺寸对齐原型75-76行（select/input 13px+6/9padding+7px圆角+input flex:1） | artifacts/dsh-memory-0.12.9.tgz | — | tag v0.12.9；**当前待测版本**（docker restart 生效） |
 | v0.12.10 | 2026-11-27 | — | tbar 蓝底圆角容器恢复（原型95行）+ 尾注移表格下方（listNote 位置）+ 双态互斥 | artifacts/dsh-memory-0.12.10.tgz | — | tag v0.12.10；**当前待测版本**（docker restart 生效） |
+| v0.12.11 | 2026-11-27 | — | tbar 容器规则真正落盘（上轮 replace 目标串失配未写入——写入后必验 dist） | artifacts/dsh-memory-0.12.11.tgz | — | tag v0.12.11；**当前待测版本**（docker restart 生效） |
