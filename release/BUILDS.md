@@ -43,3 +43,4 @@
 | v0.12.14 | 2026-11-27 | — | 衰减曲线轴标对齐原型（纵轴"记住的概率"无箭头图内左上 / 横轴"距上次复习天数（0 → 90）"居中 / 删自造"记住的概率→"） | artifacts/dsh-memory-0.12.14.tgz | — | tag v0.12.14；**当前待测版本**（docker restart 生效） |
 | v0.12.15 | 2026-11-27 | — | 「预演召回」按钮字重对齐原型（移除自加 font-weight:600——中文加粗视觉显大） | artifacts/dsh-memory-0.12.15.tgz | — | tag v0.12.15；**当前待测版本**（docker restart 生效） |
 | v0.12.16 | 2026-11-27 | — | 命中词高亮真正生效：hl() HTML 经 dangerouslySetInnerHTML 注入（React 默认转义是裸 <mark> 文字的根因）；噪声/合并标记并入同 td | artifacts/dsh-memory-0.12.16.tgz | — | tag v0.12.16；**当前待测版本**（docker restart 生效） |
+| v0.12.17 | 2026-11-27 | — | T20~T23 预演二态切换（togglePreview 双态/清除留态/输入保留/onChange 自动复位，原型逐字） | artifacts/dsh-memory-0.12.17.tgz | — | tag v0.12.17；**当前待测版本**（docker restart 生效） |
