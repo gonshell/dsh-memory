@@ -515,7 +515,7 @@ function LibraryView() {
       <select aria-label="整理筛选" value={s.filterExtra} onChange={(e) => setState({ filterExtra: e.target.value })}>
         <option value="">全部记忆</option><option value="noise">仅噪声</option><option value="merged">已合并</option><option value="clean">隐藏噪声</option>
       </select>
-      <input aria-label="搜索记忆" placeholder="搜索…" value={f.query} onChange={(e) => setState({ filter: { ...f, query: e.target.value }, page: 1 })} />
+      <input type="text" aria-label="搜索记忆" placeholder="搜索…" value={f.query} onChange={(e) => setState({ filter: { ...f, query: e.target.value }, page: 1 })} />
     </div>
     {s.error ? <p className="dsh-memory__error" role="alert">记忆服务暂不可用（{s.error}）</p> : null}
     {s.mode === 'test' ? <TestBar /> : <>
@@ -525,7 +525,6 @@ function LibraryView() {
     {/* BUG #54 note: body scrolls (CSS overflow-y:auto) — 50 rows stay reachable */}
     {s.filterExtra === 'noise' ? <p className="dsh-memory__note">噪声行会显示「噪声」标记（噪声不参与注入/画像/整理）。</p> : null}
     </>}
-    {s.mode !== 'test' ? <p className="dsh-memory__note">共 {filteredRows.length} 条 · 噪声 {s.items.filter((r: any) => r.state === 'active' && r.noise).length} 条 · 已合并 {s.items.filter((r: any) => r.merged_into).length} 条</p> : null}
     <MemoryTable
       rows={s.mode === 'test' && s.preview
         ? s.preview.results.map((r: any) => ({ m: { ...(s.items.find((x) => x.id === r.id) ?? r), ...r.m }, sc: r.score, tk: r.highlights ?? [], inj: r.inTopK }))
