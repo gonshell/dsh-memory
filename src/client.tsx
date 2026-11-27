@@ -522,10 +522,10 @@ function LibraryView() {
       {s.loading ? <p>正在读取记忆…</p> : null}
       {!s.loading && s.items.length === 0 && !s.error ? <p className="dsh-memory__empty">还没有记忆，去会话里试试 memory_add。</p> : null}
       {!s.loading && s.items.length > 0 && pageRows.length === 0 ? <p className="dsh-memory__empty">当前筛选下没有匹配的记忆。</p> : null}
-      {!s.loading ? <p className="dsh-memory__note">共 {filteredRows.length} 条 · 噪声 {s.items.filter((r: any) => r.state === 'active' && r.noise).length} 条 · 已合并 {s.items.filter((r: any) => r.merged_into).length} 条</p> : null}
     {/* BUG #54 note: body scrolls (CSS overflow-y:auto) — 50 rows stay reachable */}
     {s.filterExtra === 'noise' ? <p className="dsh-memory__note">噪声行会显示「噪声」标记（噪声不参与注入/画像/整理）。</p> : null}
     </>}
+    {s.mode !== 'test' ? <p className="dsh-memory__note">共 {filteredRows.length} 条 · 噪声 {s.items.filter((r: any) => r.state === 'active' && r.noise).length} 条 · 已合并 {s.items.filter((r: any) => r.merged_into).length} 条</p> : null}
     <MemoryTable
       rows={s.mode === 'test' && s.preview
         ? s.preview.results.map((r: any) => ({ m: { ...(s.items.find((x) => x.id === r.id) ?? r), ...r.m }, sc: r.score, tk: r.highlights ?? [], inj: r.inTopK }))
