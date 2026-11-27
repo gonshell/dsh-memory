@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory",
-  "version": "0.12.2",
+  "version": "0.12.3",
   "description": "Long-term memory plugin for DeepSeek Harness (short/mid/long-term + forgetting curve)",
   "type": "module",
   "main": "dist/index.mjs",
