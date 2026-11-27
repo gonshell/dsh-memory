@@ -480,22 +480,16 @@ function TestBar() {
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   const p = s.preview
   return <div className="dsh-memory__tbar">
-    {s.recentSnippets.length > 0 ? <div className="dsh-memory__recent">
-      <span className="dsh-memory__note">最近记录的一句（来自记忆库；非会话原文）：</span>
-      {s.recentSnippets.map((r: any) => <button key={r.id} type="button" className="dsh-memory__link"
-        title={r.source_session ?? ''} onClick={() => setState({ previewQuery: r.text })}>
-        {r.text.length > 24 ? r.text.slice(0, 24) + '…' : r.text}
-      </button>)}
-    </div> : null}
-    <div className="dsh-memory__tbar-input">
-      <textarea aria-label="测试查询" placeholder="输入一句用户可能说的话，例如「包管理器用的是什么？」"
-        value={s.previewQuery} onChange={(e) => setState({ previewQuery: e.target.value })} rows={2} />
-      <button type="button" onClick={() => void runPreview()}>预演召回</button>
+    <textarea aria-label="测试查询" placeholder="输入一句用户可能说的话，例如「包管理器用的是什么？」"
+      value={s.previewQuery} onChange={(e) => setState({ previewQuery: e.target.value })} rows={2} />
+    <div className="dsh-memory__tbar-r">
+      <button type="button" className="dsh-memory__btn dsh-memory__btn-primary" onClick={() => void runPreview()}>预演召回</button>
+      <button type="button" className="dsh-memory__btn dsh-memory__btn-sm" onClick={() => setState({ previewQuery: '包管理器用的是什么？' })}>示例</button>
+      <span className="dsh-memory__tbar-h">只读预演 · 不写日志 · 不强化 · 噪声不参与</span>
     </div>
     {s.previewError ? <p className="dsh-memory__error" role="alert">{s.previewError}</p> : null}
     {s.previewLoading ? <p>正在预演…</p> : null}
     {p ? <>
-      <p className="dsh-memory__note">只读预演：不写注入日志、不强化；实际首轮注入 topK={p.topK}。</p>
       <h4>命中（会进入首轮注入）</h4>
       {p.results.length === 0 ? <p className="dsh-memory__empty">没有达到阈值的记忆。</p> : null}
       {p.results.map((r: any) => <div key={r.id} className="dsh-memory__dgr">
@@ -558,7 +552,6 @@ function LibraryView() {
           <option value="">全部记忆</option><option value="noise">仅噪声</option><option value="merged">已合并</option><option value="clean">隐藏噪声</option>
         </select>
         <input aria-label="搜索记忆" placeholder="搜索…" value={f.query} onChange={(e) => setState({ filter: { ...f, query: e.target.value }, page: 1 })} />
-        <button type="button" onClick={() => void loadList()}>刷新</button>
       </> : null}
     </div>
     {s.error ? <p className="dsh-memory__error" role="alert">记忆服务暂不可用（{s.error}）</p> : null}
