@@ -35,3 +35,4 @@
 | v0.12.6 | 2026-11-27 | — | TestBar 结构逐字对齐原型V4（textarea直挂/按钮行/主次按钮类/脚注/删recent块/删多余刷新） | artifacts/dsh-memory-0.12.6.tgz | — | tag v0.12.6；**当前待测版本**（docker restart 生效） |
 | v0.12.7 | 2026-11-27 | — | 用户反馈3项：.ms 两态始终显示(data-on)/筛选两态共用/panel 容器框感(圆角+边框+白底+阴影+暗色) | artifacts/dsh-memory-0.12.7.tgz | — | tag v0.12.7；**当前待测版本** |
 | v0.12.8 | 2026-11-27 | — | 详情抽屉八区块对齐原型openDetail（噪声条/内容编辑/基本信息dl/来源/使用情况/衰减曲线/命中历史tl/相关/操作）+ drawer原型CSS逐字 | artifacts/dsh-memory-0.12.8.tgz | — | tag v0.12.8；**当前待测版本**（docker restart 生效） |
+| v0.12.9 | 2026-11-27 | — | toolbar 控件尺寸对齐原型75-76行（select/input 13px+6/9padding+7px圆角+input flex:1） | artifacts/dsh-memory-0.12.9.tgz | — | tag v0.12.9；**当前待测版本**（docker restart 生效） |
