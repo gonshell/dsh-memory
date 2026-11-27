@@ -54,7 +54,14 @@
 .dsh-memory__zero-hint { padding: 10px 12px; border-radius: 5px; background: color-mix(in srgb, #5b8def 8%, transparent); line-height: 1.5; }
 
 /* story #17: Library + Insights two-view UI */
-.dsh-memory__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+/* 原型 .toolbar 逐字（71 行） */
+.dsh-memory__toolbar { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+/* 原型 75-76 行：select/input 逐字（控件高度 13px+6/9 padding = ~33px，与 .ms/.btn 同排对齐） */
+.dsh-memory__toolbar select, .dsh-memory__toolbar input[type="text"] { font: inherit; font-size: 13px; padding: 6px 9px; border: 1px solid #e4e6eb; border-radius: 7px; background: #fff; color: #1b1d21; }
+.dsh-memory__toolbar input[type="text"] { flex: 1; min-width: 120px; }
+@media (prefers-color-scheme: dark) {
+  .dsh-memory__toolbar select, .dsh-memory__toolbar input[type="text"] { background: #1b1d21; color: #e5e7ec; border-color: #282b31; }
+}
 .dsh-memory__mode-switch { display: inline-flex; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 5px; overflow: hidden; }
 .dsh-memory__mode-switch button { appearance: none; border: 0; background: transparent; color: inherit; font: inherit; font-size: 12px; padding: 4px 10px; cursor: pointer; }
 .dsh-memory__mode-switch button[data-active="true"] { background: color-mix(in srgb, #5b8def 20%, transparent); font-weight: 600; }
