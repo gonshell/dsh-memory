@@ -32,3 +32,4 @@
 | v0.12.2 | 2026-11-26 | #30~#32 | **原型V4 CSS 全量对齐**：159 条原型规则逐条翻译为 dsh-memory__ 命名空间（暗色模式/色值内联），JSX 类名映射原型命名——UI 视觉唯一权威 = 原型 HTML | artifacts/dsh-memory-0.12.2.tgz | testtask#3 | tag v0.12.2；**当前待测版本**（docker restart 生效） |
 | v0.12.3 | 2026-11-27 | — | **热修复：回滚 v0.12.2 原型 CSS 注入**（页面级布局污染宿主 + 硬编码浅色破坏深色主题）；恢复 v0.12.1 视觉。教训：原型 CSS 是独立页面样式，不可整段移植到嵌入式面板 | artifacts/dsh-memory-0.12.3.tgz | — | tag v0.12.3；**当前待测版本** |
 | v0.12.5 | 2026-11-27 | — | 记忆库原型对齐批次2：类型筛选中文/搜索placeholder/tir色底/hover+sel/尾注双态/测试空态（27项清单清空） | artifacts/dsh-memory-0.12.5.tgz sha 812e1524 | — | tag v0.12.5；**当前待测版本**（docker restart 生效） |
+| v0.12.6 | 2026-11-27 | — | TestBar 结构逐字对齐原型V4（textarea直挂/按钮行/主次按钮类/脚注/删recent块/删多余刷新） | artifacts/dsh-memory-0.12.6.tgz | — | tag v0.12.6；**当前待测版本**（docker restart 生效） |
