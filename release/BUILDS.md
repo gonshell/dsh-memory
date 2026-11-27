@@ -33,3 +33,4 @@
 | v0.12.3 | 2026-11-27 | — | **热修复：回滚 v0.12.2 原型 CSS 注入**（页面级布局污染宿主 + 硬编码浅色破坏深色主题）；恢复 v0.12.1 视觉。教训：原型 CSS 是独立页面样式，不可整段移植到嵌入式面板 | artifacts/dsh-memory-0.12.3.tgz | — | tag v0.12.3；**当前待测版本** |
 | v0.12.5 | 2026-11-27 | — | 记忆库原型对齐批次2：类型筛选中文/搜索placeholder/tir色底/hover+sel/尾注双态/测试空态（27项清单清空） | artifacts/dsh-memory-0.12.5.tgz sha 812e1524 | — | tag v0.12.5；**当前待测版本**（docker restart 生效） |
 | v0.12.6 | 2026-11-27 | — | TestBar 结构逐字对齐原型V4（textarea直挂/按钮行/主次按钮类/脚注/删recent块/删多余刷新） | artifacts/dsh-memory-0.12.6.tgz | — | tag v0.12.6；**当前待测版本**（docker restart 生效） |
+| v0.12.7 | 2026-11-27 | — | 用户反馈3项：.ms 两态始终显示(data-on)/筛选两态共用/panel 容器框感(圆角+边框+白底+阴影+暗色) | artifacts/dsh-memory-0.12.7.tgz | — | tag v0.12.7；**当前待测版本** |
