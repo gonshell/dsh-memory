@@ -228,3 +228,23 @@ mark { background: #ffe58a; color: inherit; padding: 0 1px; border-radius: 2px; 
 
 
 /* 原型 CSS 注入已于 2026-11-26 回滚（污染宿主布局），保留至 v0.12.1 视觉 */
+
+/* ===== 记忆库对齐原型（C4/C8/C9/A6）——逐字色值 ===== */
+.dsh-memory__tir { font-size: 11px; font-weight: 650; padding: 1px 6px; border-radius: 5px; white-space: nowrap; }
+.dsh-memory__tir-ltm { background: #e8f6ee; color: #1b9450; }
+.dsh-memory__tir-mtm { background: #fdf5e6; color: #d9932a; }
+.dsh-memory__tir-stm { background: #f5f6f8; color: #868d98; }
+.dsh-memory__table tr { cursor: pointer; }
+.dsh-memory__table tr:hover { background: #f5f6f8; }
+.dsh-memory__table tr.dsh-memory__sel { background: #edf2fd; }
+.dsh-memory__table th { text-align: left; font-size: 12px; color: #868d98; font-weight: 600; padding: 8px; border-bottom: 1px solid #e4e6eb; white-space: nowrap; }
+.dsh-memory__table td { padding: 9px 8px; border-bottom: 1px solid #e4e6eb; vertical-align: top; }
+.dsh-memory__toolbar { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+.dsh-memory__note { font-size: 11px; color: #868d98; padding: 8px 0; }
+.dsh-memory__empty { padding: 28px 16px; text-align: center; color: #868d98; font-size: 13px; }
+@media (prefers-color-scheme: dark) {
+  .dsh-memory__table tr:hover { background: #121316; }
+  .dsh-memory__table tr.dsh-memory__sel { background: #182336; }
+  .dsh-memory__tir-stm { background: #121316; }
+  .dsh-memory__table th, .dsh-memory__table td { border-bottom-color: #282b31; }
+}

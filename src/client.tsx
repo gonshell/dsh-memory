@@ -457,7 +457,7 @@ function MemoryTable({ rows, mode, preview }: { rows: MemoryItem[]; mode: Mode; 
     <tbody>{rows.map((it: any) => {
       const m = isT ? it.m : it
       const txt = isT ? hl(m.text, it.tk) : (m.text.length > 56 ? m.text.slice(0, 56) + '…' : m.text)
-      return <tr key={m.id} onClick={() => void loadDetail(m.id)}>
+      return <tr key={m.id} className={s.selected === m.id ? 'dsh-memory__sel' : ''} onClick={() => void loadDetail(m.id)}>
         {isT ? <><td className="dsh-memory__sc"><b>{it.sc.toFixed(2)}</b><br />{it.inj ? <span className="dsh-memory__inj">会注入</span> : <span className="dsh-memory__out">topK外</span>}</td>
         <td className="dsh-memory__sc">{it.tk.join('·') || '—'}</td></> : null}
         <td className="dsh-memory__text" title={m.text}>{txt}
@@ -465,7 +465,7 @@ function MemoryTable({ rows, mode, preview }: { rows: MemoryItem[]; mode: Mode; 
           {m.merged_into ? <span className="dsh-memory__mf">已合并到 #{m.merged_into}</span> : null}
           {m.merged_from ? <span className="dsh-memory__mf">合并产物</span> : null}</td>
         <td><span className="dsh-memory__kind" style={{ color: KIND_COLORS[m.kind] ?? '#8a94a6', borderColor: `${KIND_COLORS[m.kind] ?? '#8a94a6'}55` }} title={KIND_HELP[m.kind] ?? m.kind}>{KIND_CN[m.kind] ?? m.kind}</span></td>
-        <td><span className="dsh-memory__tier" data-tier={m.tier} title={TIER_HELP[m.tier] ?? m.tier}>{TIER_CN[m.tier] ?? m.tier}</span></td>
+        <td><span className={`dsh-memory__tir dsh-memory__tir-${m.tier}`} title={TIER_HELP[m.tier] ?? m.tier}>{TIER_CN[m.tier] ?? m.tier}</span></td>
         <td><span className="dsh-memory__sc">{(m.stability || 0).toFixed(1)}d<br />R {currentR(m)}%</span></td>
         <td><span className={`dsh-memory__sta dsh-memory__sta-${m.state}`}>{STATE_CN[m.state] ?? m.state}</span></td>
         {!isT ? <td style={{ whiteSpace: 'nowrap' }}>
@@ -488,7 +488,7 @@ function TestBar() {
       </button>)}
     </div> : null}
     <div className="dsh-memory__tbar-input">
-      <textarea aria-label="测试查询" placeholder="输入一句用户曾说过的话，预演会召回哪些记忆…"
+      <textarea aria-label="测试查询" placeholder="输入一句用户可能说的话，例如「包管理器用的是什么？」"
         value={s.previewQuery} onChange={(e) => setState({ previewQuery: e.target.value })} rows={2} />
       <button type="button" onClick={() => void runPreview()}>预演召回</button>
     </div>
@@ -549,7 +549,7 @@ function LibraryView() {
       {s.mode === 'browse' ? <>
         <select aria-label="类型筛选" value={f.kind} onChange={(e) => setState({ filter: { ...f, kind: e.target.value }, page: 1 })}>
           <option value="">全部类型</option>
-          {Object.keys(KIND_HELP).map((k) => <option key={k} value={k}>{KIND_CN[k] ?? k}</option>)}
+          <option value="preference">偏好</option><option value="semantic">语义</option><option value="lesson">教训</option>
         </select>
         <select aria-label="状态筛选" value={f.state} onChange={(e) => setState({ filter: { ...f, state: e.target.value }, page: 1 })}>
           <option value="">全部状态</option><option value="active">有效</option><option value="archived">已归档</option><option value="tombstone">已删除</option>
@@ -557,7 +557,7 @@ function LibraryView() {
         <select aria-label="整理筛选" value={s.filterExtra} onChange={(e) => setState({ filterExtra: e.target.value })}>
           <option value="">全部记忆</option><option value="noise">仅噪声</option><option value="merged">已合并</option><option value="clean">隐藏噪声</option>
         </select>
-        <input aria-label="搜索记忆" placeholder="搜索内容…" value={f.query} onChange={(e) => setState({ filter: { ...f, query: e.target.value }, page: 1 })} />
+        <input aria-label="搜索记忆" placeholder="搜索…" value={f.query} onChange={(e) => setState({ filter: { ...f, query: e.target.value }, page: 1 })} />
         <button type="button" onClick={() => void loadList()}>刷新</button>
       </> : null}
     </div>
@@ -576,6 +576,9 @@ function LibraryView() {
         : pageRows}
       mode={s.mode as Mode}
       preview={s.mode === 'test' ? s.preview : null} />
+    {s.mode === 'test' && s.preview ? <p className="dsh-memory__note">
+      共 {s.preview.results.length} 候选 · 会注入 <b>{s.preview.results.filter((r: any) => r.inTopK).length}</b> 条（topK=4）· <b>噪声已排除</b>不参与召回
+    </p> : <p className="dsh-memory__note">共 {filteredRows.length} 条 · 噪声 {s.items.filter((r: any) => r.state === 'active' && r.noise).length} 条 · 已合并 {s.items.filter((r: any) => r.merged_into).length} 条</p>}
     {s.mode === 'browse' && filteredRows.length > s.pageSize ? <div className="dsh-memory__pager">
       <button type="button" disabled={s.page <= 1} onClick={() => setState({ page: s.page - 1 })}>上一页</button>
       <span>{s.page} / {pages}（共 {filteredRows.length} 条）</span>
