@@ -446,7 +446,7 @@ function DetailDrawer() {
 }
 
 /** T88 (原型 V4 renderList): 浏览表 + 命中测试表（同一结构双模式）。 */
-function MemoryTable({ rows, mode, preview }: { rows: MemoryItem[]; mode: Mode; preview: any | null }) {
+function MemoryTable({ rows, mode, preview, selected }: { rows: MemoryItem[]; mode: Mode; preview: any | null; selected: number | null }) {
   const isT = mode === 'test' && !!preview
   return <table className="dsh-memory__table">
     <thead><tr>
@@ -457,7 +457,7 @@ function MemoryTable({ rows, mode, preview }: { rows: MemoryItem[]; mode: Mode; 
     <tbody>{rows.map((it: any) => {
       const m = isT ? it.m : it
       const txt = isT ? hl(m.text, it.tk) : (m.text.length > 56 ? m.text.slice(0, 56) + '…' : m.text)
-      return <tr key={m.id} className={s.selected === m.id ? 'dsh-memory__sel' : ''} onClick={() => void loadDetail(m.id)}>
+      return <tr key={m.id} className={selected === m.id ? 'dsh-memory__sel' : ''} onClick={() => void loadDetail(m.id)}>
         {isT ? <><td className="dsh-memory__sc"><b>{it.sc.toFixed(2)}</b><br />{it.inj ? <span className="dsh-memory__inj">会注入</span> : <span className="dsh-memory__out">topK外</span>}</td>
         <td className="dsh-memory__sc">{it.tk.join('·') || '—'}</td></> : null}
         <td className="dsh-memory__text" title={m.text}>{txt}
@@ -575,7 +575,8 @@ function LibraryView() {
         ? s.preview.results.map((r: any) => ({ m: { ...(s.items.find((x) => x.id === r.id) ?? r), ...r.m }, sc: r.score, tk: r.highlights ?? [], inj: r.inTopK }))
         : pageRows}
       mode={s.mode as Mode}
-      preview={s.mode === 'test' ? s.preview : null} />
+      preview={s.mode === 'test' ? s.preview : null}
+      selected={s.selected} />
     {s.mode === 'test' && s.preview ? <p className="dsh-memory__note">
       共 {s.preview.results.length} 候选 · 会注入 <b>{s.preview.results.filter((r: any) => r.inTopK).length}</b> 条（topK=4）· <b>噪声已排除</b>不参与召回
     </p> : <p className="dsh-memory__note">共 {filteredRows.length} 条 · 噪声 {s.items.filter((r: any) => r.state === 'active' && r.noise).length} 条 · 已合并 {s.items.filter((r: any) => r.merged_into).length} 条</p>}
