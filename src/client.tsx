@@ -465,8 +465,9 @@ function TestBar() {
     <div className="dsh-memory__tbar-r">
       <button type="button" className="dsh-memory__btn dsh-memory__btn-primary"
         onClick={() => void togglePreview()}>{s.mode === 'test' && s.preview ? '清除预演' : '预演召回'}</button>
+      {/* 原型 V4: 示例按钮只填入查询语句（不自动执行预演） */}
       <button type="button" className="dsh-memory__btn dsh-memory__btn-sm"
-        onClick={() => { onPreviewQueryChange('包管理器用的是什么？'); void togglePreview() }}>示例</button>
+        onClick={() => onPreviewQueryChange('包管理器用的是什么？')}>示例</button>
       <span className="dsh-memory__tbar-h">只读预演 · 不写日志 · 不强化 · 噪声不参与</span>
     </div>
     {s.previewError ? <p className="dsh-memory__error" role="alert">{s.previewError}</p> : null}
