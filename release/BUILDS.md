@@ -29,3 +29,4 @@
 | v0.11.8 | 2026-11-26 | #30~#32 | header 移除重复刷新按钮（原型：刷新只在用户画像 card-h；列表筛选旁的列表刷新保留） | artifacts/dsh-memory-0.11.8.tgz | — | tag v0.11.8；**当前待测版本** |
 | v0.11.9 | 2026-11-26 | #30~#32 | 记忆库对齐原型V4：筛选中文/表头6列/行双行稳定性+操作列/尾注统计/去层级筛选与重复新增 | artifacts/dsh-memory-0.11.9.tgz | — | tag v0.11.9；**当前待测版本**（docker restart 生效） |
 | v0.12.0 | 2026-11-26 | #30~#32 | T88 命中测试对齐原型V4（TestBar蓝底tbar/双模式表格/得分命中词列/会注入徽章/hl高亮） | artifacts/dsh-memory-0.12.0.tgz | testtask#3 | tag v0.12.0；**当前待测版本**（docker restart 生效） |
+| v0.12.2 | 2026-11-26 | #30~#32 | **原型V4 CSS 全量对齐**：159 条原型规则逐条翻译为 dsh-memory__ 命名空间（暗色模式/色值内联），JSX 类名映射原型命名——UI 视觉唯一权威 = 原型 HTML | artifacts/dsh-memory-0.12.2.tgz | testtask#3 | tag v0.12.2；**当前待测版本**（docker restart 生效） |
