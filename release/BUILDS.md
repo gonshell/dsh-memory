@@ -44,3 +44,4 @@
 | v0.12.15 | 2026-11-27 | — | 「预演召回」按钮字重对齐原型（移除自加 font-weight:600——中文加粗视觉显大） | artifacts/dsh-memory-0.12.15.tgz | — | tag v0.12.15；**当前待测版本**（docker restart 生效） |
 | v0.12.16 | 2026-11-27 | — | 命中词高亮真正生效：hl() HTML 经 dangerouslySetInnerHTML 注入（React 默认转义是裸 <mark> 文字的根因）；噪声/合并标记并入同 td | artifacts/dsh-memory-0.12.16.tgz | — | tag v0.12.16；**当前待测版本**（docker restart 生效） |
 | v0.12.17 | 2026-11-27 | — | T20~T23 预演二态切换（togglePreview 双态/清除留态/输入保留/onChange 自动复位，原型逐字） | artifacts/dsh-memory-0.12.17.tgz | — | tag v0.12.17；**当前待测版本**（docker restart 生效） |
+| v0.12.18 | 2026-11-27 | — | 删预演态自加分组渲染块（命中/未进入 topK 两组标题+卡片）——原型预演态仅同一张双模式表格 | artifacts/dsh-memory-0.12.18.tgz | — | tag v0.12.18；**当前待测版本**（docker restart 生效） |
