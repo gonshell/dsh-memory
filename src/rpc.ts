@@ -260,7 +260,14 @@ export class MemoryRemote extends TypertRemoteService {
       ? this.service.recall(query, undefined, 200)
       : []
     const now = Date.now()
-    const tokens = (query.match(/[\p{L}\p{N}_]+/gu) ?? []).filter(Boolean)
+    // BUG（命中词为空）：query 整串分词无法与记忆文本子串匹配。改用原型 tok()
+    // 口径——CJK 按字/二字词、latin 按词——并取记忆文本中真实出现的子串。
+    const qt = (query.toLowerCase().match(/[\u4e00-\u9fa5]{2,}|[a-z0-9_]{2,}/g) ?? [])
+    const tokens: string[] = []
+    for (const t of qt) {
+      for (let i = 0; i + 2 <= t.length; i++) tokens.push(t.slice(i, i + 2))
+    }
+    const uniq = [...new Set(tokens)].slice(0, 12)
     const results = all.map((s, i) => ({
       id: s.row.id,
       text: s.row.text,
@@ -270,7 +277,7 @@ export class MemoryRemote extends TypertRemoteService {
       valueScore: s.row.value_score,
       tier: s.row.tier,
       inTopK: i < topK,
-      highlights: tokens.filter((t) => s.row.text.includes(t)),
+      highlights: uniq.filter((t) => s.row.text.includes(t)),
     }))
     const top = results.filter((r) => r.inTopK)
     return {

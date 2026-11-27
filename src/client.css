@@ -101,6 +101,7 @@
 .dsh-memory__row { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
 .dsh-memory__weekday { margin-right: 6px; }
 
+mark { background: #ffe58a; color: inherit; padding: 0 1px; border-radius: 2px; }
 /* T50 原型 V4: 认知 Tab 画像结构（色值对齐原型 :root，含深色模式） */
 .dsh-memory__cogv { display: flex; flex-direction: column; gap: 14px; }
 .dsh-memory__card { border: 1px solid #e4e6eb; border-radius: 11px; overflow: hidden; display: flex; flex-direction: column; }
@@ -162,6 +163,7 @@
 .dsh-memory__row { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
 .dsh-memory__weekday { margin-right: 6px; }
 
+mark { background: #ffe58a; color: inherit; padding: 0 1px; border-radius: 2px; }
 /* T50 原型 V4: 认知 Tab 画像结构 */
 .dsh-memory__cogv { display: flex; flex-direction: column; gap: 14px; }
 .dsh-memory__card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 10px; overflow: hidden; }
@@ -197,3 +199,29 @@
 @keyframes dsh-memory-toast-in { from { opacity: 0; transform: translateX(-50%) translateY(10px); } to { opacity: 1; transform: translateX(-50%) translateY(0); } }
 .dsh-memory__toast-u { color: #8ab4ff; cursor: pointer; font-weight: 600; }
 .dsh-memory__saybox { display: flex; gap: 8px; align-items: center; padding: 8px 14px; border-bottom: 1px solid #e4e6eb; }
+
+/* T88 原型对齐（圆角/字号/边框） */
+.dsh-memory__ms { display: flex; background: #f5f6f8; border: 1px solid #e4e6eb; border-radius: 7px; padding: 2px; }
+.dsh-memory__ms button { appearance: none; border: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 5px; cursor: pointer; opacity: 0.6; }
+.dsh-memory__ms button[data-on="true"] { background: #fff; opacity: 1; font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,0.09); }
+.dsh-memory__btn-primary, .dsh-memory__btn-sm { appearance: none; font: inherit; font-size: 13px; padding: 7px 13px; border: 1px solid #e4e6eb; border-radius: 7px; background: #fff; color: inherit; cursor: pointer; white-space: nowrap; transition: 0.15s; }
+.dsh-memory__btn-sm { padding: 4px 9px; font-size: 12px; }
+.dsh-memory__btn-primary { background: #3f74d8; border-color: #3f74d8; color: #fff; font-weight: 600; }
+.dsh-memory__tbar-h { font-size: 11px; color: #868d98; }
+.dsh-memory__sc { font: 12px ui-monospace, Menlo, monospace; color: #868d98; white-space: nowrap; }
+.dsh-memory__sc b { color: inherit; font-size: 13px; }
+.dsh-memory__inj { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: #e8f6ee; color: #1b9450; }
+.dsh-memory__out { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: #f5f6f8; color: #868d98; }
+.dsh-memory__nf { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: #fcebeb; color: #cf4141; border: 1px solid #f0c8c8; margin-left: 5px; white-space: nowrap; }
+.dsh-memory__mf { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: #eee9fa; color: #7357c4; margin-left: 5px; white-space: nowrap; }
+.dsh-memory__sta { font-size: 11px; padding: 1px 6px; border-radius: 5px; }
+.dsh-memory__sta-active { background: #e8f6ee; color: #1b9450; }
+.dsh-memory__sta-archived { background: #f5f6f8; color: #868d98; }
+.dsh-memory__sta-tombstone { background: #fcebeb; color: #cf4141; }
+@media (prefers-color-scheme: dark) {
+  .dsh-memory__ms { background: #121316; border-color: #282b31; }
+  .dsh-memory__ms button[data-on="true"] { background: #1b1d21; }
+  .dsh-memory__btn-primary, .dsh-memory__btn-sm { background: #1b1d21; border-color: #282b31; }
+  .dsh-memory__btn-primary { background: #3f74d8; border-color: #3f74d8; color: #fff; }
+  .dsh-memory__out { background: #121316; }
+}
