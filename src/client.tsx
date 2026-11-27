@@ -331,117 +331,81 @@ function DecayCurve({ item, history, lastReviewAt }: { item: MemoryItem; history
   </div>
 }
 
+/** 详情抽屉 —— 严格按原型 openDetail 八区块（噪声条/合并条/内容/基本信息/来源/使用情况/衰减曲线/命中历史/相关/操作）。 */
 function DetailDrawer() {
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+  const [editing, setEditing] = useState(false)
+  const [editValue, setEditValue] = useState('')
   if (s.selected == null) return null
   const item = s.items.find((m) => m.id === s.selected)
   const d = s.detail
+  const noise = !!(item as any)?.noise
+  const mergedInto = (item as any)?.merged_into
+  const mergedFrom = (item as any)?.merged_from ? JSON.parse((item as any).merged_from) : []
+  const belongs = (s.profile?.user ?? []).filter((p: any) => p.evidence.includes(s.selected))
   return <aside className="dsh-memory__drawer" aria-label="记忆详情">
-    <header className="dsh-memory__dh">
-      <strong>记忆详情 #{s.selected}</strong>
-      <button type="button" aria-label="关闭详情" onClick={() => setState({ selected: null, detail: null, audit: [], hitHistory: [] })}>×</button>
-    </header>
-    {s.actionError ? <p className="dsh-memory__error" role="alert">操作失败：{s.actionError}（若是冲突提示，请关闭详情重新打开后再试）</p> : null}
-    {/* T55 (SPEC §5.3): merge provenance banners */}
-    {item && (item as any).merged_into ? <p className="dsh-memory__note" style={{ background: 'color-mix(in srgb, #d9a441 12%, transparent)', padding: '4px 8px' }}>
-      此记忆已合并到 #{item.merged_into} <button type="button" className="dsh-memory__link" onClick={() => void loadDetail((item as any).merged_into!)}>查看</button>
-    </p> : null}
-    {item && (item as any).merged_from ? <p className="dsh-memory__note" style={{ background: 'color-mix(in srgb, #5b8def 10%, transparent)', padding: '4px 8px' }}>
-      合并自 {JSON.parse((item as any).merged_from).map((x: number) => `#${x}`).join('、')}（展开审计历史可看原文）
-    </p> : null}
-    {s.detailLoading ? <p>正在读取详情…</p> : s.detailError ? <p className="dsh-memory__error" role="alert">读取详情失败：{s.detailError}</p> : d ? <>
-      <div className="dsh-memory__sec">
-        <label htmlFor="dsh-memory-edit-text">编辑内容：</label>
-        <textarea id="dsh-memory-edit-text" rows={3} value={s.editText}
-          onChange={(e) => setState({ editText: e.target.value })} />
-        <button type="button" disabled={s.editText === item?.text || !s.editText.trim()}
-          onClick={() => setState({ confirm: { op: 'rewrite', id: s.selected ?? undefined, text: s.editText } })}>保存编辑</button>
-      </div>
-      <dl>
-        <dt>来源会话 / 事件</dt><dd>
-          {item?.source_session ? <>会话 <code>{item.source_session.slice(0, 8)}</code>
-            {item.source_event_seq != null ? <> · 第 {item.source_event_seq} 轮</> : null}
-            · {new Date(item.created_at).toLocaleDateString()}
-            <span className="dsh-memory__note">（原文见下方片段）</span></>
-            : '手动添加（无会话来源）'}
-        </dd>
-        <dt>有效期</dt><dd>
-          {d.valid_to
-            ? <>已失效（{new Date(d.valid_to).toLocaleDateString()} 起，{item?.state === 'archived' ? '因归档' : item?.state === 'tombstone' ? '因软删除' : '因过期'}）</>
-            : <>当前有效（自 {d.valid_from ? new Date(d.valid_from).toLocaleDateString() : '—'} 起）</>}
-        </dd>
-        <dt>被使用</dt><dd>{item?.reinforcement_count ?? 0} 次（跨 {(d.hit_sessions || '').split(',').filter(Boolean).length || 0} 个不同会话）</dd>
-        <dt>会话明细</dt><dd>{d.hit_sessions ? `${(d.hit_sessions.split(',').filter(Boolean)).length ? d.hit_sessions.split(',').filter(Boolean).map((s: string, i: number) => `会话${i + 1}（${s.slice(0, 8)}…）`).join('、') : '暂无记录'}` : '暂无记录'}</dd>
-        <dt>记录方式</dt><dd title="自动记录：会话中自动捕获；你手动添加：面板新增；你编辑过：人工修订">{ORIGIN_HELP[item?.origin ?? d.origin ?? ''] ?? item?.origin ?? d.origin ?? '—'}</dd>
-      </dl>
-      <details className="dsh-memory__sec">
-        <summary>高级 · 算法参数</summary>
+    <div className="dsh-memory__dh"><span>记忆详情 #{s.selected}</span>
+      <button type="button" className="dsh-memory__x" onClick={() => setState({ selected: null, detail: null, audit: [], hitHistory: [] })}>×</button></div>
+    <div className="dsh-memory__db">
+      {noise ? <div className="dsh-memory__ban dsh-memory__ban-red"><b>噪声记忆</b><br />这是请求/指令残句，不表达偏好或事实——系统本不该记录它。噪声不参与注入、不参与画像。</div> : null}
+      {mergedInto ? <div className="dsh-memory__ban">此记忆已合并到 <b>#{mergedInto}</b> <button type="button" className="dsh-memory__link" onClick={() => void loadDetail(mergedInto)}>查看</button></div> : null}
+      {s.detailLoading ? <p className="dsh-memory__note">正在读取详情…</p>
+        : s.detailError ? <p className="dsh-memory__error" role="alert">读取详情失败：{s.detailError}</p>
+        : d ? <>
+      <div className="dsh-memory__sec"><h4>内容</h4>
+        <textarea className="dsh-memory__edit" value={s.editText} onChange={(e) => setState({ editText: e.target.value })} />
+        <div className="dsh-memory__acts">
+          <button type="button" className="dsh-memory__btn dsh-memory__btn-primary dsh-memory__btn-sm" disabled={s.editText === item?.text || !s.editText.trim()}
+            onClick={() => setState({ confirm: { op: 'rewrite', id: s.selected ?? undefined, text: s.editText } })}>保存编辑</button>
+          {noise ? <button type="button" className="dsh-memory__btn dsh-memory__btn-sm dsh-memory__btn-danger"
+            onClick={() => setState({ confirm: { op: 'noise', id: s.selected ?? undefined } })}>确认是噪声，删除</button> : null}
+        </div></div>
+      <div className="dsh-memory__sec"><h4>基本信息</h4>
         <dl>
-          <dt>记忆难度</dt><dd>{d.difficulty ?? '—'}（1~10，越大越难记）</dd>
-          <dt>失误次数</dt><dd>{d.lapse_count ?? '—'}</dd>
-        </dl>
-      </details>
-      <h4>原文片段（已脱敏）</h4>
-      <pre className="dsh-memory__dbx">{d.source_snippet ?? '—'}</pre>
-      <h4>命中历史</h4>
-      {/* BUG #43: archived/tombstoned memories stop being recalled — make the
-          history explicitly historical instead of implying ongoing usage. */}
-      {item && item.state !== 'active' ? <p className="dsh-memory__note">
-        该记忆已{item.state === 'archived' ? '归档' : '软删除'}——自{new Date(d?.valid_to ?? Date.now()).toLocaleDateString()}起不再进入召回，以下为历史记录。
-      </p> : null}
-      {s.hitHistory.length === 0 ? <p className="dsh-memory__empty">还没被用过——这条记忆尚未在任何会话中被召回。</p> :
-        <ul className="dsh-memory__tl">
-          {/* BUG #39: prepend the synthetic 创建 entry (T36 result type). */}
-          <li>{item ? new Date(item.created_at).toLocaleString() : ''} · 创建
-            {item?.origin === 'manual' ? '（你手动添加）' : item?.origin === 'human_edited' ? '（自动捕获，后经人工修订）' : '（会话中自动捕获）'}</li>
-          {s.hitHistory.map((h) => <li key={h.id}>
-            {new Date(h.at).toLocaleString()} · 会话 {h.sessionId ? <code>{h.sessionId.slice(0, 8)}</code> : '—'} · {h.used_in_answer ? '用于回答' : '仅召回'}
-            {h.score_snapshot ? <>（稳定性变化 {h.score_snapshot}）</> : null}
+          <dt>类型</dt><dd>{KIND_CN[item?.kind ?? ''] ?? item?.kind ?? '—'}</dd>
+          <dt>层级</dt><dd>{TIER_CN[item?.tier ?? ''] ?? item?.tier ?? '—'}</dd>
+          <dt>记录方式</dt><dd>{ORIGIN_HELP[item?.origin ?? ''] ?? item?.origin ?? '—'}</dd>
+          <dt>作用域</dt><dd>{item?.scope_type === 'user' ? '用户级（跨项目随身）' : item?.scope_type === 'project' ? `项目级（${item?.scope_key ?? ''}）` : (item?.scope_key || item?.scope_type)}</dd>
+          <dt>状态</dt><dd>{STATE_CN[item?.state ?? ''] ?? item?.state ?? '—'}</dd>
+        </dl></div>
+      <div className="dsh-memory__sec"><h4>来源</h4>
+        <dl>
+          <dt>来源会话</dt><dd>{item?.source_session ? <code>{item.source_session.slice(0, 20)}…</code> : <span style={{ color: '#868d98' }}>未记录</span>}</dd>
+          <dt>原文</dt><dd><span style={{ color: '#868d98' }}>{d?.source_snippet ? <>{d.source_snippet.slice(0, 80)}{d.source_snippet.length > 80 ? '…' : ''}</> : '当前数据未保留原文'}</span></dd>
+        </dl></div>
+      <div className="dsh-memory__sec"><h4>使用情况</h4>
+        <dl>
+          <dt>被用次数</dt><dd>{item?.reinforcement_count ?? 0} 次 <span style={{ color: '#868d98', fontSize: 11 }}>（仅实际用于回答才强化，召回不算）</span></dd>
+          <dt>可提取概率</dt><dd>R {currentR(item!)}%</dd>
+          <dt>稳定性</dt><dd>{(item?.stability ?? 0).toFixed(1)} 天</dd>
+          <dt>价值分</dt><dd>{(item?.value_score ?? 0).toFixed(2)}</dd>
+        </dl></div>
+      <div className="dsh-memory__sec"><h4>衰减曲线 · 记住的概率随时间下降</h4>
+        <DecayCurve item={item!} history={s.hitHistory} lastReviewAt={d?.last_review_at} />
+        <p className="dsh-memory__note" style={{ paddingTop: 4 }}>
+          {'曲线：R(t)=(1+0.2346·t/S)^(-0.5)'}。S={(item?.stability ?? 3).toFixed(1)}d。
+          {item?.kind === 'preference' ? <b>偏好类记忆不衰减（豁免遗忘扫描）</b> : null}</p></div>
+      <div className="dsh-memory__sec"><h4>命中历史</h4>
+        {s.hitHistory.length > 0 ? <ul className="dsh-memory__tl">
+          {s.hitHistory.map((h: any) => <li key={h.id} className={h.used_in_answer ? 'ok' : ''}>
+            <b>{new Date(h.at).toLocaleString()}</b> · {h.used_in_answer ? '用于回答' : '仅召回'}
+            {h.score_snapshot ? <> · 稳定性 {h.score_snapshot}</> : null}
           </li>)}
-        </ul>}
-      {item ? <><h4>衰减曲线</h4><DecayCurve item={item} history={s.hitHistory} lastReviewAt={d.last_review_at} /></> : null}
-      <h4>审计历史（可回滚）</h4>
-      {s.audit.length === 0 ? <p className="dsh-memory__empty">暂无写操作记录。</p> :
-        <ul className="dsh-memory__tl">{s.audit.map((a) => <li key={a.id}>
-          {new Date(a.at).toLocaleString()} · {OP_CN[a.op] ?? a.op} · {ORIGIN_HELP[a.origin] ?? a.origin}
-          {a.op !== 'rollback' && a.before ? <button type="button" className="dsh-memory__link"
-            onClick={() => setState({ confirm: { op: 'rollback', id: s.selected ?? undefined, auditId: a.id } })}>回滚至此</button> : null}
-        </li>)}</ul>}
-      {/* A12/#71 (SPEC §6.8): 相关区块 —— 所属画像槽位 + 合并关系 */}
-      <h4>相关</h4>
-      <dl>
-        <dt>所属画像</dt><dd>{(() => {
-          const prof = state.profile?.user ?? []
-          const hit = prof.filter((p: any) => p.evidence.includes(s.selected ?? -1))
-          return hit.length ? hit.map((p: any) => `${p.name}=${p.value}`).join('、') : '不属于任何画像槽位'
-        })()}</dd>
-        <dt>合并关系</dt><dd>
-          {(item as any)?.merged_into ? <>已合并到 #{(item as any).merged_into}</> : null}
-          {(item as any)?.merged_from ? <>合并自 {JSON.parse((item as any).merged_from).map((x: number) => `#${x}`).join('、')}</> : null}
-          {!(item as any)?.merged_into && !(item as any)?.merged_from ? '无合并记录' : null}
-        </dd>
-        <dt>锚点</dt><dd>{(item as any)?.anchor_file ? `文件 ${(item as any).anchor_file}` : (item as any)?.anchor_topic ? `主题 ${(item as any).anchor_topic}` : '未锚定'}</dd>
-      </dl>
-      <h4>操作</h4>
-      <div className="dsh-memory__acts">
-        {/* BUG #35: buttons reflect current tier/state instead of showing unconditionally */}
-        {item && item.tier !== 'ltm' ? (
-          <button type="button" onClick={() => setState({ confirm: { op: 'pin', id: s.selected ?? undefined } })}>固定为长期</button>
-        ) : <span className="dsh-memory__note">已固定为长期</span>}
-        {item && item.state === 'active' ? (
-          <button type="button" onClick={() => setState({ confirm: { op: 'archive', id: s.selected ?? undefined } })}>归档</button>
-        ) : null}
-        {item && (item.state === 'archived' || item.state === 'tombstone') ? (
-          <button type="button" onClick={() => setState({ confirm: { op: 'restore', id: s.selected ?? undefined } })}>恢复</button>
-        ) : null}
-        {item && item.state === 'active' ? (
-          <button type="button" onClick={() => setState({ confirm: { op: 'forget', id: s.selected ?? undefined } })}>软删除</button>
-        ) : null}
-        {item && item.state === 'active' ? (
-          <button type="button" onClick={() => setState({ confirm: { op: 'noise', id: s.selected ?? undefined } })}>这条是噪声</button>
-        ) : null}
+        </ul> : <p style={{ fontSize: 12, color: '#868d98' }}>这条记忆还没有被用到过</p>}</div>
+      <div className="dsh-memory__sec"><h4>相关</h4>
+        {belongs.length ? <p style={{ fontSize: 12.5 }}>属于画像：{belongs.map((p: any) =>
+          <span key={p.slot_key} className="dsh-memory__pill" style={{ marginRight: 5 }}><span className="dsh-memory__pk">{p.name}</span><span className="dsh-memory__pv">{p.value}</span></span>)}</p>
+          : <p style={{ fontSize: 12, color: '#868d98' }}>不属于任何画像</p>}
+        {mergedFrom.length ? <p style={{ fontSize: 12.5, marginTop: 6 }}>合并自：{mergedFrom.map((x: number) => '#' + x).join('、')}</p> : null}
       </div>
-    </> : <p>未找到该记忆。</p>}
+      <div className="dsh-memory__sec"><h4>操作</h4><div className="dsh-memory__acts">
+        {item?.state === 'active' ? <>
+          <button type="button" className="dsh-memory__btn dsh-memory__btn-sm" onClick={() => setState({ confirm: { op: 'archive', id: s.selected ?? undefined } })}>归档</button>
+          <button type="button" className="dsh-memory__btn dsh-memory__btn-sm dsh-memory__btn-danger" onClick={() => setState({ confirm: { op: 'forget', id: s.selected ?? undefined } })}>删除</button>
+        </> : <button type="button" className="dsh-memory__btn dsh-memory__btn-sm" onClick={() => setState({ confirm: { op: 'restore', id: s.selected ?? undefined } })}>恢复</button>}
+      </div></div>
+        </> : <p className="dsh-memory__empty">未找到该记忆。</p>}
+    </div>
   </aside>
 }
 
