@@ -424,10 +424,8 @@ function MemoryTable({ rows, mode, preview, selected }: { rows: MemoryItem[]; mo
       return <tr key={m.id} className={selected === m.id ? 'dsh-memory__sel' : ''} onClick={() => void loadDetail(m.id)}>
         {isT ? <><td className="dsh-memory__sc"><b>{it.sc.toFixed(2)}</b><br />{it.inj ? <span className="dsh-memory__inj">会注入</span> : <span className="dsh-memory__out">topK外</span>}</td>
         <td className="dsh-memory__sc">{it.tk.join('·') || '—'}</td></> : null}
-        <td className="dsh-memory__text" title={m.text}>{txt}
-          {m.noise ? <span className="dsh-memory__nf">噪声</span> : null}
-          {m.merged_into ? <span className="dsh-memory__mf">已合并到 #{m.merged_into}</span> : null}
-          {m.merged_from ? <span className="dsh-memory__mf">合并产物</span> : null}</td>
+        <td className="dsh-memory__text" title={m.text}
+          dangerouslySetInnerHTML={{ __html: txt + (m.noise ? '<span class="dsh-memory__nf">噪声</span>' : '') + (m.merged_into ? '<span class="dsh-memory__mf">已合并到 #' + m.merged_into + '</span>' : '') + (m.merged_from ? '<span class="dsh-memory__mf">合并产物</span>' : '') }}></td>
         <td><span className="dsh-memory__kind" style={{ color: KIND_COLORS[m.kind] ?? '#8a94a6', borderColor: `${KIND_COLORS[m.kind] ?? '#8a94a6'}55` }} title={KIND_HELP[m.kind] ?? m.kind}>{KIND_CN[m.kind] ?? m.kind}</span></td>
         <td><span className={`dsh-memory__tir dsh-memory__tir-${m.tier}`} title={TIER_HELP[m.tier] ?? m.tier}>{TIER_CN[m.tier] ?? m.tier}</span></td>
         <td><span className="dsh-memory__sc">{(m.stability || 0).toFixed(1)}d<br />R {currentR(m)}%</span></td>
