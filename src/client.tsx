@@ -314,14 +314,14 @@ function DecayCurve({ item, history, lastReviewAt }: { item: MemoryItem; history
       {marks}
       <circle cx={todayX} cy={todayY} r="4" fill="#e05c5c" />
       <text x={Math.min(todayX, width - 120)} y={todayY - 8} fontSize="10" fill="#e05c5c">今天 R={todayR}%</text>
-      <text x={pad + 4} y={pad - 6} fontSize="10" opacity="0.7">S = {item.stability.toFixed(1)} 天{exempt ? ' · 不衰减（豁免遗忘扫描）' : ''}</text>
+      <text x={pad + 4} y={14} fontSize="10" opacity="0.6">记住的概率</text>
+      <text x={width - pad - 4} y={14} fontSize="10" opacity="0.6" textAnchor="end">S = {item.stability.toFixed(1)} 天{exempt ? ' · 不衰减（豁免遗忘扫描）' : ''}</text>
       <text x={pad} y={height - 5} fontSize="10" opacity="0.6">{tick0}天</text>
-      <text x={width / 2 - 30} y={height + 10} fontSize="10" opacity="0.7">距上次复习的天数</text>
+      <text x={width / 2} y={height - 6} fontSize="10" opacity="0.6" textAnchor="middle">距上次复习天数（0 → {maxT.toFixed(0)}）</text>
       <text x={width - pad} y={height - 5} textAnchor="end" fontSize="10" opacity="0.6">{maxT.toFixed(0)}天</text>
       <text x={pad - 4} y={height - pad - (height - pad * 2) + 3} textAnchor="end" fontSize="9" opacity="0.6">100%</text>
       <text x={pad - 4} y={height - pad - (height - pad * 2) / 2 + 3} textAnchor="end" fontSize="9" opacity="0.6">50%</text>
       <text x={pad - 4} y={height - pad + 3} textAnchor="end" fontSize="9" opacity="0.6">0%</text>
-      <text x={width - pad - 40} y={height + 10} fontSize="10" opacity="0.7">记住的概率→</text>
     </svg>
     <p className="dsh-memory__note" style={{ margin: '2px 0 0' }}>
       {item && item.state !== 'active'
