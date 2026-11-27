@@ -534,25 +534,24 @@ function LibraryView() {
       <button type="button" className="dsh-memory__link" onClick={() => { setState({ view: 'insights', fromInsights: false }); void loadInsights() }}>←返回全局洞察</button>
     </p> : null}
     <div className="dsh-memory__toolbar">
+      {/* 原型 V4: .ms 按钮组始终显示（browse/test 两态都在 toolbar），data-on 驱动选中样式；筛选下拉同样始终显示（原型 renderList 两态共用） */}
       <div className="dsh-memory__ms" role="tablist">
-        <button type="button" role="tab" aria-selected={s.mode === 'browse'} data-active={s.mode === 'browse'}
-          onClick={() => setState({ mode: 'browse' })}>浏览</button>
-        <button type="button" role="tab" aria-selected={s.mode === 'test'} data-active={s.mode === 'test'}
-          onClick={() => { setState({ mode: 'test' }); void loadExtras() }}>命中测试</button>
+        <button type="button" data-on={s.mode === 'browse'} aria-selected={s.mode === 'browse'}
+          onClick={() => setState({ mode: 'browse', preview: null })}>浏览</button>
+        <button type="button" data-on={s.mode === 'test'} aria-selected={s.mode === 'test'}
+          onClick={() => { setState({ mode: 'test', preview: null }); void loadExtras() }}>命中测试</button>
       </div>
-      {s.mode === 'browse' ? <>
-        <select aria-label="类型筛选" value={f.kind} onChange={(e) => setState({ filter: { ...f, kind: e.target.value }, page: 1 })}>
-          <option value="">全部类型</option>
-          <option value="preference">偏好</option><option value="semantic">语义</option><option value="lesson">教训</option>
-        </select>
-        <select aria-label="状态筛选" value={f.state} onChange={(e) => setState({ filter: { ...f, state: e.target.value }, page: 1 })}>
-          <option value="">全部状态</option><option value="active">有效</option><option value="archived">已归档</option><option value="tombstone">已删除</option>
-        </select>
-        <select aria-label="整理筛选" value={s.filterExtra} onChange={(e) => setState({ filterExtra: e.target.value })}>
-          <option value="">全部记忆</option><option value="noise">仅噪声</option><option value="merged">已合并</option><option value="clean">隐藏噪声</option>
-        </select>
-        <input aria-label="搜索记忆" placeholder="搜索…" value={f.query} onChange={(e) => setState({ filter: { ...f, query: e.target.value }, page: 1 })} />
-      </> : null}
+      <select aria-label="类型筛选" value={f.kind} onChange={(e) => setState({ filter: { ...f, kind: e.target.value }, page: 1 })}>
+        <option value="">全部类型</option>
+        <option value="preference">偏好</option><option value="semantic">语义</option><option value="lesson">教训</option>
+      </select>
+      <select aria-label="状态筛选" value={f.state} onChange={(e) => setState({ filter: { ...f, state: e.target.value }, page: 1 })}>
+        <option value="">全部状态</option><option value="active">有效</option><option value="archived">已归档</option><option value="tombstone">已删除</option>
+      </select>
+      <select aria-label="整理筛选" value={s.filterExtra} onChange={(e) => setState({ filterExtra: e.target.value })}>
+        <option value="">全部记忆</option><option value="noise">仅噪声</option><option value="merged">已合并</option><option value="clean">隐藏噪声</option>
+      </select>
+      <input aria-label="搜索记忆" placeholder="搜索…" value={f.query} onChange={(e) => setState({ filter: { ...f, query: e.target.value }, page: 1 })} />
     </div>
     {s.error ? <p className="dsh-memory__error" role="alert">记忆服务暂不可用（{s.error}）</p> : null}
     {s.mode === 'test' ? <TestBar /> : <>

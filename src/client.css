@@ -1,5 +1,11 @@
 .dsh-memory__icon { display: inline-block; vertical-align: middle; }
-.dsh-memory__panel { display: flex; flex-direction: column; height: 100%; font-family: inherit; color: inherit; }
+.dsh-memory__panel { display: flex; flex-direction: column; height: 100%; font-family: inherit; color: inherit;
+  /* 原型 .app 容器感（不携带页面级尺寸——面板嵌入宿主布局） */
+  background: #fff; border: 1px solid #e4e6eb; border-radius: 14px; box-shadow: 0 4px 24px rgba(0,0,0,0.07); overflow: hidden; }
+/* 原型 .top/.tabs/.body 的背景分区（浅色） */
+.dsh-memory__head { background: transparent; }
+.dsh-memory__body { background: #fff; }
+/* 原型卡片/表格外的 .empty/.note 已有 */
 .dsh-memory__head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
 .dsh-memory__head-icon { display: inline-flex; color: #5b8def; }
 .dsh-memory__subtitle { margin-left: auto; font-size: 12px; opacity: 0.65; }
@@ -202,8 +208,13 @@ mark { background: #ffe58a; color: inherit; padding: 0 1px; border-radius: 2px; 
 
 /* T88 原型对齐（圆角/字号/边框） */
 .dsh-memory__ms { display: flex; background: #f5f6f8; border: 1px solid #e4e6eb; border-radius: 7px; padding: 2px; }
-.dsh-memory__ms button { appearance: none; border: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 5px; cursor: pointer; opacity: 0.6; }
+.dsh-memory__ms button { appearance: none; border: 0; background: transparent; color: #1b1d21; font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 5px; cursor: pointer; opacity: 0.6; }
 .dsh-memory__ms button[data-on="true"] { background: #fff; opacity: 1; font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,0.09); }
+@media (prefers-color-scheme: dark) {
+  .dsh-memory__ms { background: #121316; border-color: #282b31; }
+  .dsh-memory__ms button { color: #e5e7ec; }
+  .dsh-memory__ms button[data-on="true"] { background: #1b1d21; }
+}
 .dsh-memory__btn-primary, .dsh-memory__btn-sm { appearance: none; font: inherit; font-size: 13px; padding: 7px 13px; border: 1px solid #e4e6eb; border-radius: 7px; background: #fff; color: inherit; cursor: pointer; white-space: nowrap; transition: 0.15s; }
 .dsh-memory__btn-sm { padding: 4px 9px; font-size: 12px; }
 .dsh-memory__btn-primary { background: #3f74d8; border-color: #3f74d8; color: #fff; font-weight: 600; }
@@ -250,4 +261,9 @@ mark { background: #ffe58a; color: inherit; padding: 0 1px; border-radius: 2px; 
   .dsh-memory__table tr.dsh-memory__sel { background: #182336; }
   .dsh-memory__tir-stm { background: #121316; }
   .dsh-memory__table th, .dsh-memory__table td { border-bottom-color: #282b31; }
+}
+
+@media (prefers-color-scheme: dark) {
+  .dsh-memory__panel { background: #1b1d21; border-color: #282b31; box-shadow: 0 4px 24px rgba(0,0,0,0.3); }
+  .dsh-memory__body { background: transparent; }
 }
