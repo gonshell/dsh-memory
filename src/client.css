@@ -1,3 +1,4 @@
+.dsh-memory__panel, .dsh-memory__panel *, .dsh-memory__panel *::before, .dsh-memory__panel *::after, .dsh-memory__drawer, .dsh-memory__drawer *, .dsh-memory__drawer *::before, .dsh-memory__drawer *::after { box-sizing: border-box; }
 .dsh-memory__icon { display: inline-block; vertical-align: middle; }
 .dsh-memory__panel { display: flex; flex-direction: column; height: 100%; font-family: inherit; color: inherit;
   /* 原型 .app 容器感（不携带页面级尺寸——面板嵌入宿主布局） */
