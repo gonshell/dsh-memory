@@ -325,10 +325,12 @@ const fakeChunks = (text) => [
   { type: 'finish', reason: { kind: 'stop' } },
 ]
 let llmCalls = 0
+const fakeLlm = { stream: (options) => { llmCalls++; assert.equal(options.purpose, 'memory-profile'); assert.equal(options.temperature, 0.3); assert.equal(options.maxTokens, 200); assert.ok(options.system.includes('画像标签')) ; return (async function* () { for (const c of fakeChunks('偏好中文回答；关键工具链尚未确认；其余偏好待确认。')) yield c })() } }
 const fakeCtx = {
   reflect: { provide: () => () => {} },
-  get: (name) => name === 'agentDefaultModel' ? { currentSelection: () => ({ provider: 'fake-provider', model: 'fake-model' }) } : undefined,
-  llm: { stream: (options) => { llmCalls++; assert.equal(options.purpose, 'memory-profile'); assert.equal(options.temperature, 0.3); assert.equal(options.maxTokens, 200); assert.ok(options.system.includes('画像标签')) ; return (async function* () { for (const c of fakeChunks('偏好中文回答；关键工具链尚未确认；其余偏好待确认。')) yield c })() } },
+  // #102（A2）：服务读取必须走 ctx.get（Cordis reflect.get，无 inject 要求），
+  // 不再用普通对象属性直接挂 llm——旧 mock 绕过了 Cordis proxy 导致真机失效未被发现。
+  get: (name) => name === 'llm' ? fakeLlm : name === 'agentDefaultModel' ? { currentSelection: () => ({ provider: 'fake-provider', model: 'fake-model' }) } : undefined,
 }
 const llmRemote = new MemoryRemote(fakeCtx, svc.store, undefined, undefined, { enabled: true, timeoutMs: 5000 })
 const gen1 = await llmRemote.generateProfileParagraph({ kind: 'user' })
@@ -338,6 +340,35 @@ const gen2 = await llmRemote.generateProfileParagraph({ kind: 'user' })
 assert.equal(gen2.source, 'cache', 'source_digest 未变 → 复用缓存 (T72 缓存)')
 assert.equal(llmCalls, 1, '缓存命中不再调用模型')
 assert.equal(gen2.paragraph, gen1.paragraph, '缓存返回同一段文字')
+// #102（A1/A2）：真实 Cordis 4.1.0 代理回归——服务由**兄弟插件**提供时，
+// 无 inject 直接读 ctx.llm 会抛 "cannot get property without inject"（旧实现被兜底吞掉），
+// ctx.get('llm') 显式豁免 inject 要求 → 修复方式。
+{
+  const { Context } = await import('@deepseek-ai/cordis')
+  const app = new Context()
+  let directError = null
+  let viaGet = null
+  let resolveResult
+  const resultP = new Promise((r) => { resolveResult = r })
+  app.plugin((ctx) => { ctx.provide('llm', fakeLlm) }) // 兄弟插件提供 llm 服务（同 dsh-llm）
+  await new Promise((r) => setTimeout(r, 10))
+  app.plugin({ name: 'dsh-memory-probe', inject: [], apply(ctx) {
+    try { void ctx.llm } catch (err) { directError = err }
+    viaGet = ctx.get('llm')
+    svc.store.db.prepare('DELETE FROM profile_desc_cache').run()
+    const cordisRemote = new MemoryRemote(ctx, svc.store, undefined, undefined,
+      { enabled: true, provider: 'fake-provider', model: 'fake-model', timeoutMs: 5000 })
+    cordisRemote.generateProfileParagraph({ kind: 'user' }).then(
+      (r) => resolveResult({ r }), (error) => resolveResult({ error }),
+    )
+  } })
+  const { r, error } = await resultP
+  assert.ok(directError && String(directError.message).includes('without inject'),
+    '#102: 无 inject 直接读 ctx.llm 被 Cordis 拒绝（旧实现失效根因）')
+  assert.ok(viaGet, '#102: ctx.get("llm") 无需 inject 即可读取（修复方式）')
+  assert.equal(error, undefined, '#102: 真实 Cordis 环境 generateProfileParagraph 不抛错')
+  assert.equal(r.source, 'llm', '#102: 真实 Cordis 代理下描述段由 LLM 生成（非恒模板）')
+}
 // 端点契约：新端点结果必须能过 strict codec
 const genDesc = TYPERT.invocations.find((d) => d.method === 'generateProfileParagraph')
 assert.ok(genDesc?.result?.create, 'generateProfileParagraph descriptor registered')

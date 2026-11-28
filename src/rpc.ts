@@ -265,11 +265,15 @@ export class MemoryRemote extends TypertRemoteService {
     if (cached && cached.digest === digest) return { paragraph: cached.text, source: 'cache' as const }
     try {
       if (!this.llm?.enabled) throw new Error('profile llm disabled')
-      const llm = (this.ctx as unknown as { llm?: { stream?: (o: unknown) => AsyncIterable<unknown> } }).llm
+      // #102（v0.14.10 审查 A1）：Cordis 代理禁止直接读未 inject 的服务（this.ctx.llm 会抛
+      // "cannot get property without inject" 并被兜底吞掉 → 永远模板）。reflect.get 显式豁免
+      // inject 要求，未提供时返回 undefined，天然满足 fail-open。
+      const lookup = (this.ctx as unknown as { get?: (name: string, strict?: boolean) => unknown }).get
+      const llm = (typeof lookup === 'function' ? lookup.call(this.ctx, 'llm', false) : undefined) as
+        { stream?: (o: unknown) => AsyncIterable<unknown> } | undefined
       if (typeof llm?.stream !== 'function') throw new Error('llm service unavailable')
       const route = this.resolveLlmRoute()
       if (!route) throw new Error('no model route')
-      const baseInput = { labels, pits }
       const desc = await generateProfileDesc({
         input: kind === 'user' ? { kind, labels } : { kind, scopeKey, labels, pits },
         project,

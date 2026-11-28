@@ -4,6 +4,15 @@
 
 ---
 
+## v0.14.11 (2026-11-28) — #102 T72 LLM 真机失效修复
+
+- 根因（v0.14.10 审查 A1/#102）：Cordis 代理禁止直接读取未 `inject` 的服务；`this.ctx.llm` 抛 `cannot get property "llm" without inject` 后被兜底 try/catch 吞掉 → 描述段**恒为模板**，story #38 AC「描述段由 LLM 生成」未达成。
+- 修复：改用 `ctx.get('llm', false)`（Cordis `reflect.get` 显式豁免 inject 要求，未提供返回 undefined，天然 fail-open）；未为此加 required `inject: ['llm']`（会让无 llm 的 profile 无法激活插件）。
+- 测试补强（A2）：原 smoke 用普通对象 mock 绕过 Cordis proxy 导致假绿。现用**真实 Cordis 4.1.0** 构造「兄弟插件提供 llm、本插件 inject 不含 llm」场景：断言直接读抛错、`ctx.get` 可读，并 end-to-end 断言 `generateProfileParagraph` 返回 `source='llm'`（旧代码此断言必失败）。
+- A3（描述段数据发往模型路由）/A4（1+N 次串行调用）为审查观察项，属 DSH-18 §2.4 已批准设计/缓存后即快，不阻塞。
+
+---
+
 ## v0.14.10 (2026-11-28) — Bug#101 再修复：viewBox 动态自适应
 
 - 问题：v0.14.8 把 viewBox 写死为 1000×210，只在「容器≈1018px」时接近 1:1；容器 700px/1400px 时仍分别缩到 0.70x/1.40x（字号 7px/14px），属设计缺陷而非参数问题。
