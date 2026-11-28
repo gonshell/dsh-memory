@@ -558,35 +558,56 @@ function MetricCard({ label, value, sub, warn }: { label: string; value: string;
 }
 
 
-/** bug#87/#92（原型 renderIns 趋势）: 实线=用于回答占比，虚线=召回量级，0/50/100 网格，X轴"N天前" */
+/** bug#87/#92 + 提示2（DSH-18 §2.10）: 等比缩放图表规范——
+ * viewBox 720×230、无 preserveAspectRatio=none、Y轴0/50/100右对齐、
+ * X轴每2天+末位「今天」、5条网格、数据点白底蓝边、面积填充、图例、字号≥11。 */
 function TrendChart({ trend }: { trend: Array<{ day: string; used: number; total: number }> }) {
-  // 原型 viewBox 720×190（H=190 与原型一致——160 会压扁曲线）
-  const W = 720, H = 190, pad = 26
+  const W = 720, H = 230, pad = 34
   const days = Math.max(1, trend.length)
   const volMax = Math.max(1, ...trend.map((t) => t.total))
+  const els: React.JSX.Element[] = []
+  // Y 轴网格：0%/50%/100% 右对齐（原型基线 style）
+  for (const f of [0, 0.25, 0.5, 0.75, 1]) {
+    const y = H - pad - f * (H - pad * 2)
+    els.push(<line key={`g${f}`} x1={pad} y1={y} x2={W - pad} y2={y} stroke="currentColor" opacity={0.22} />)
+    els.push(<text key={`t${f}`} x={pad - 6} y={y + 4} fontSize={11} opacity={0.5} textAnchor="end">{Math.round(f * 100)}%</text>)
+  }
   const pts: string[] = []
   const upts: string[] = []
-  const grid: React.JSX.Element[] = []
-  const labels: React.JSX.Element[] = []
-  for (const f of [0, 0.5, 1]) {
-    const y = H - pad - f * (H - pad * 2)
-    grid.push(<line key={`g${f}`} x1={pad} y1={y} x2={W - pad} y2={y} stroke="currentColor" opacity={0.1} />)
-    grid.push(<text key={`t${f}`} x={pad - 5} y={y + 3} fontSize={10} opacity={0.5} textAnchor="end">{f * 100}%</text>)
-  }
+  const dots: React.JSX.Element[] = []
+  const xlabels: React.JSX.Element[] = []
   trend.forEach((t, i) => {
     const x = pad + (i / Math.max(1, days - 1)) * (W - pad * 2)
-    // 实线：用于回答占比（used/total）
     const ratio = t.total ? Math.min(1, t.used / t.total) : 0
     pts.push(`${x.toFixed(1)},${(H - pad - ratio * (H - pad * 2)).toFixed(1)}`)
-    // 虚线：召回量级
     upts.push(`${x.toFixed(1)},${(H - pad - (t.total / volMax) * (H - pad * 2)).toFixed(1)}`)
-    if (i % 3 === 0) labels.push(<text key={`x${i}`} x={x} y={H - 6} fontSize={10} opacity={0.55} textAnchor="middle">{i + 1}天前</text>)
+    // X 轴：每 2 天一个，末位「今天」
+    if (i % 2 === 0 || i === trend.length - 1) {
+      const label = i === trend.length - 1 ? '今天' : `${i + 1}天前`
+      xlabels.push(<text key={`x${i}`} x={x} y={H - 8} fontSize={11} opacity={0.55} textAnchor="middle">{label}</text>)
+    }
+    // 数据点：白底蓝边
+    dots.push(<circle key={`d${i}`} cx={x.toFixed(1)} cy={(H - pad - ratio * (H - pad * 2)).toFixed(1)} r={2.8}
+      fill="#fff" stroke="#3f74d8" strokeWidth={1.8} />)
   })
-  return <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="近 14 天命中率趋势">
-    {grid}
-    {labels}
-    <polyline points={upts.join(' ')} fill="none" stroke="currentColor" strokeWidth={1.5} strokeDasharray="4 3" opacity={0.3} />
-    <polyline points={pts.join(' ')} fill="none" stroke="#3f74d8" strokeWidth={2} />
+  // 面积填充（曲线下方淡蓝）
+  const area = `${pad},${H - pad} ${pts.join(' ')} ${pad + (W - pad * 2)},${H - pad}`
+  return <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="近 14 天命中率趋势">
+    {els}
+    <polygon points={area} fill="#3f74d8" fillOpacity={0.07} />
+    {/* 虚线=召回量级（灰 5 4 opacity .3） */}
+    <polyline points={upts.join(' ')} fill="none" stroke="currentColor" strokeWidth={1.5} strokeDasharray="5 4" opacity={0.3} />
+    {/* 实线=命中率（蓝 2.2 圆角） */}
+    <polyline points={pts.join(' ')} fill="none" stroke="#3f74d8" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+    {dots}
+    {xlabels}
+    {/* 图例：顶部左侧 */}
+    <g>
+      <line x1={pad + 2} y1={12} x2={pad + 26} y2={12} stroke="#3f74d8" strokeWidth={2.2} />
+      <text x={pad + 30} y={15} fontSize={11} opacity={0.7}>命中率</text>
+      <line x1={pad + 96} y1={12} x2={pad + 120} y2={12} stroke="currentColor" strokeWidth={1.5} strokeDasharray="5 4" opacity={0.3} />
+      <text x={pad + 124} y={15} fontSize={11} opacity={0.7}>召回量级</text>
+    </g>
   </svg>
 }
 
@@ -730,6 +751,7 @@ function ConsolidationSection() {
   const [integOpen, setIntegOpen] = useState(false)
   const [preview, setPreview] = useState<any | null>(null)   // 预演结果（未确认前不写库）
   const [busy, setBusy] = useState(false)
+  const [checked, setChecked] = useState<Set<string>>(new Set()) // 勾选键：`op:id`
   useEffect(() => { void loadProfile() }, [])
   const cfg = s.consolidCfg
   async function setCfg(c: Record<string, unknown>) {
@@ -740,22 +762,40 @@ function ConsolidationSection() {
   async function runIntegPreview() {
     setBusy(true)
     setPreview(null)
+    setChecked(new Set())
     const r = await rpc('consolidate', {}) // 预演（apply 缺省 false）
     setBusy(false)
     if (!r.ok) { setState({ actionError: r.error?.message ?? '预演失败' }); return }
     setPreview(r.value)
   }
-  /** 确认整理：按预演结果执行（写库），并给出可撤销 toast */
-  async function applyInteg() {
-    if (!preview) return
+  /** 提示1 ②: 执行整理——只执行勾选项，写库后 toast 10 秒撤销 */
+  const selectedCount = checked.size
+  async function applySelected() {
+    if (!preview || checked.size === 0) return
     setBusy(true)
-    const r = await rpc('consolidate', { apply: true })
+    let n = 0
+    const undone: (() => Promise<void>)[] = []
+    for (const key of checked) {
+      const [op, idStr] = key.split(':')
+      const id = Number(idStr)
+      const undoOp = op === 'forget' || op === 'archive' ? 'restore' : null
+      const r = await rpc('mutateMemory', { op, id })
+      if (r.ok && (r.value as any)?.ok) {
+        n++
+        if (undoOp) undone.push(async () => { await rpc('mutateMemory', { op: undoOp, id }) })
+      }
+    }
     setBusy(false)
-    if (!r.ok) { setState({ actionError: r.error?.message ?? '整理失败' }); return }
-    toast(`整理完成：删除 ${preview.archived.length} 条 · 合并 ${preview.merged.length} 组 · 画像已重算（可回滚）`)
+    setChecked(new Set())
     setPreview(null)
+    toast(`已执行 ${n} 项整理`, async () => { for (const u of undone.reverse()) await u(); await loadProfile(); await loadInsights() })
     await loadProfile()
     await loadInsights()
+  }
+  function toggleChecked(key: string): void {
+    const next = new Set(checked)
+    if (next.has(key)) next.delete(key); else next.add(key)
+    setChecked(next)
   }
   const CAPS: [string, string, string][] = [
     ['verify', '原文校验', '用大模型对比记忆与来源原文，发现说错/漂移/过度概括'],
@@ -814,8 +854,8 @@ function ConsolidationSection() {
         </div>)}
         <div style={{ padding: '12px 13px' }}>
           <button type="button" className="dsh-memory__btn dsh-memory__btn-primary" disabled={busy}
-            onClick={() => void runIntegPreview()}>立即整理（预演）</button>
-          <span className="dsh-memory__note" style={{ marginLeft: 8 }}>预演不写改动</span>
+            onClick={() => void runIntegPreview()}>查看整理清单</button>
+          <span className="dsh-memory__note" style={{ marginLeft: 8 }}>只查看，不改动任何记忆</span>
         </div>
         <div style={{ padding: '0 13px 13px' }}>
           {busy ? <div className="dsh-memory__note">预演中…（按已开启的能力逐项执行）</div> : null}
@@ -867,8 +907,8 @@ function ConsolidationSection() {
                 </div>)}</div></div> : null
             })()}
             <div className="dsh-memory__acts">
-              <button type="button" className="dsh-memory__btn dsh-memory__btn-primary" disabled={busy}
-                onClick={() => void applyInteg()}>确认整理</button>
+              <button type="button" className="dsh-memory__btn dsh-memory__btn-primary" disabled={busy || selectedCount === 0}
+                onClick={() => void applySelected()}>执行整理（{selectedCount} 项）</button>
               <button type="button" className="dsh-memory__btn" onClick={() => setPreview(null)}>取消</button>
             </div>
             <p className="dsh-memory__note">整理后：记忆库变干净 · 画像自动重算 · 本次改动可整批回滚</p>

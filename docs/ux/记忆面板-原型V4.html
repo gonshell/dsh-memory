@@ -105,7 +105,7 @@ mark{background:#ffe58a;color:inherit;padding:0 1px;border-radius:2px}
 .met.warn{border-color:#eebfbf;background:var(--redbg)}
 .chart{background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:13px;margin-bottom:16px}
 .chart h4{font-size:13px;font-weight:600;margin-bottom:9px}
-.chart svg{width:100%;height:auto;max-height:190px;display:block}
+.chart svg{width:100%;height:auto;display:block;overflow:visible}
 .diag{display:grid;gap:11px;margin-bottom:16px}
 .dg{border:1px solid var(--line);border-radius:9px;overflow:hidden}
 .dgh{padding:10px 13px;background:var(--bg);display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
@@ -239,7 +239,7 @@ textarea.edit{width:100%;min-height:64px;font:inherit;font-size:13px;padding:9px
     <!-- ===== 洞察 ===== -->
     <div id="tins" class="hidden">
       <div class="metrics" id="metrics"></div>
-      <div class="chart"><h4>命中趋势（近 14 天 · 用于回答 / 总召回）</h4><svg viewBox="0 0 720 190" preserveAspectRatio="none" id="trend"></svg></div>
+      <div class="chart"><h4>命中趋势（近 14 天 · 用于回答 / 总召回）</h4><svg viewBox="0 0 720 230" id="trend" role="img" aria-label="命中趋势图"></svg></div>
       <h4 style="font-size:13px;margin-bottom:9px">诊断清单</h4>
       <div class="diag" id="diagHost"></div>
       <div class="integ">
@@ -991,7 +991,7 @@ function decayCurve(m){
   g+=`<text x="${W/2}" y="${H-6}" font-size="10" opacity=".6" text-anchor="middle">距上次复习天数（0 → ${days}）</text>`;
   g+=`<text x="${pad}" y="14" font-size="10" opacity=".6">记住的概率</text>`;
   g+=`<text x="${xNow.toFixed(1)}" y="${(yNow-8).toFixed(1)}" font-size="9" fill="#cf4141" text-anchor="middle">今天 R=${Math.round(rNow*100)}%</text>`;
-  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;max-height:150px;background:var(--bg);border-radius:7px;border:1px solid var(--line)">${g}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;background:var(--bg);border-radius:7px;border:1px solid var(--line)">${g}</svg>`;
 }
 
 /* ===== 详情（规格 §6 八个区块）===== */
@@ -1090,6 +1090,71 @@ function openAdd(){
 function doAdd(){const t=document.getElementById('addIn').value.trim();if(!t){toast('不能为空');return;}S.cf={op:'add',text:t};closeDrawer();renderCF();}
 
 /* ===== 洞察 ===== */
+/* 命中趋势图：等比缩放，文字不拉伸 */
+function renderTrend(){
+  const W=720,H=230;
+  const padL=56,padR=20,padT=34,padB=38;
+  const days=14;
+  const plotW=W-padL-padR, plotH=H-padT-padB;
+  const data=Array.from({length:days},(_,i)=>({
+    total:Math.max(2,Math.round(3+Math.sin(i/2)*2+(i%3))),
+    used:Math.round(Math.max(1,1+Math.sin(i/3)*1.5))
+  }));
+  const xOf=i=>padL+(i/(days-1))*plotW;
+  const yOfRate=v=>padT+(1-v)*plotH;
+  const maxTotal=Math.max(6,...data.map(d=>d.total));
+  const yOfTotal=v=>padT+(1-v/maxTotal)*plotH;
+  let g='';
+
+  // 水平网格 + Y 轴百分比刻度
+  [0,0.25,0.5,0.75,1].forEach(f=>{
+    const y=padT+(1-f)*plotH;
+    g+=`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W-padR}" y2="${y.toFixed(1)}" stroke="currentColor" stroke-opacity="${f===0?'.22':'.10'}" stroke-width="1"/>`;
+    if(f===0||f===0.5||f===1){
+      g+=`<text x="${padL-10}" y="${(y+4).toFixed(1)}" font-size="11" fill="currentColor" fill-opacity=".55" text-anchor="end">${Math.round(f*100)}%</text>`;
+    }
+  });
+
+  // 数据点
+  const ratePts=data.map((d,i)=>[xOf(i),yOfRate(Math.min(1,d.used/d.total))]);
+  const totalPts=data.map((d,i)=>[xOf(i),yOfTotal(d.total)]);
+
+  // 命中率面积填充
+  const areaPath='M'+padL+','+(padT+plotH)+' '+
+    ratePts.map(p=>'L'+p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ')+
+    ' L'+xOf(days-1).toFixed(1)+','+(padT+plotH)+' Z';
+  g+=`<path d="${areaPath}" fill="#3f74d8" fill-opacity=".07"/>`;
+
+  // 召回量（虚线）
+  g+=`<polyline points="${totalPts.map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ')}" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width="1.6" stroke-dasharray="5 4" stroke-linecap="round"/>`;
+
+  // 命中率（实线）
+  g+=`<polyline points="${ratePts.map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ')}" fill="none" stroke="#3f74d8" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>`;
+
+  // 数据点圆点
+  ratePts.forEach(p=>{
+    g+=`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="2.8" fill="var(--panel)" stroke="#3f74d8" stroke-width="1.8"/>`;
+  });
+
+  // X 轴刻度
+  data.forEach((d,i)=>{
+    if(i%2===0||i===days-1){
+      const label=i===days-1?'今天':(days-i)+'天前';
+      g+=`<text x="${xOf(i).toFixed(1)}" y="${(H-14)}" font-size="11" fill="currentColor" fill-opacity=".5" text-anchor="middle">${label}</text>`;
+    }
+  });
+
+  // 图例
+  g+=`<g transform="translate(${padL},16)">
+    <line x1="0" y1="0" x2="18" y2="0" stroke="#3f74d8" stroke-width="2.2" stroke-linecap="round"/>
+    <text x="24" y="4" font-size="11.5" fill="currentColor" fill-opacity=".72">命中率（用于回答 / 总召回）</text>
+    <line x1="228" y1="0" x2="246" y2="0" stroke="currentColor" stroke-opacity=".35" stroke-width="1.6" stroke-dasharray="5 4"/>
+    <text x="252" y="4" font-size="11.5" fill="currentColor" fill-opacity=".72">召回量</text>
+  </g>`;
+
+  document.getElementById('trend').innerHTML=g;
+}
+
 function renderIns(){
   const act=MEM.filter(m=>m.state==='active');
   const noise=act.filter(isNoise),never=act.filter(m=>(m.hits||0)<=1&&!isNoise(m));
@@ -1099,17 +1164,9 @@ function renderIns(){
     <div class="met"><div class="l">可注入</div><div class="v">${act.length-noise.length}</div><div class="s">干净记忆</div></div>
     <div class="met"><div class="l">已合并</div><div class="v">${MEM.filter(m=>m.merged_into).length}</div><div class="s">可追溯</div></div>
     <div class="met"><div class="l">已用次数</div><div class="v">${act.reduce((s,m)=>s+(m.hits||0),0)}</div><div class="s">用于回答</div></div>`;
-  // trend
-  const W=720,H=160,pad=26,days=14;
-  const data=Array.from({length:days},(_,i)=>({total:Math.max(2,Math.round(3+Math.sin(i/2)*2+(i%3))),used:Math.round(Math.max(1,1+Math.sin(i/3)*1.5))}));
-  let g='',pts=[],upts=[];
-  [0,.5,1].forEach(f=>{const y=H-pad-f*(H-pad*2);g+=`<line x1="${pad}" y1="${y}" x2="${W-pad}" y2="${y}" stroke="currentColor" opacity=".1"/><text x="${pad-5}" y="${y+3}" font-size="10" opacity=".5" text-anchor="end">${f*100}%</text>`;});
-  data.forEach((d,i)=>{const x=pad+(i/(days-1))*(W-pad*2),y=H-pad-Math.min(1,d.used/d.total)*(H-pad*2);
-    pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);upts.push(`${x.toFixed(1)},${(H-pad-(d.total/6)*(H-pad*2)).toFixed(1)}`);
-    if(i%3===0)g+=`<text x="${x}" y="${H-6}" font-size="10" opacity=".55" text-anchor="middle">${i+1}天前</text>`;});
-  g+=`<polyline points="${upts.join(' ')}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3" opacity=".3"/><polyline points="${pts.join(' ')}" fill="none" stroke="#3f74d8" stroke-width="2"/>`;
-  document.getElementById('trend').innerHTML=g;
-  // diag
+  // trend —— 专业版：等比缩放 + 坐标轴 + 网格 + 图例 + 数据点
+  renderTrend();
+    // diag
   const merged=MEM.filter(m=>m.merged_into);
   const groups=[
     {k:'noise',t:'噪声记忆（本不该记录）',n:noise,mean:'<b>请求/指令残句</b>，如「请复述…」。被误抽取成偏好，<b>不参与注入与画像</b>。',adv:'建议：批量删除。根因是抽取规则把祈使句当陈述句。',cta:'删除',act:'forget',cls:'danger'},
@@ -1160,67 +1217,55 @@ function renderInteg(){
     ${Object.entries(CAPS).map(([k,c])=>`
       <div class="setting"><div class="lb">${c.cn}<div class="ds">${c.ds}</div></div>
         <div class="sw" data-on="${c.on}" onclick="CAPS['${k}'].on=!CAPS['${k}'].on;this.dataset.on=CAPS['${k}'].on;toast(CAPS['${k}'].on?'已开启 ${c.cn}':'已关闭 ${c.cn}')"></div></div>`).join('')}
-    <div style="padding:12px 13px"><button class="btn primary" onclick="runInteg()">立即整理（预演）</button>
-      <span class="note" style="margin-left:8px">预演不写改动</span></div>
+    <div style="padding:12px 13px" id="integActions">
+      <button class="btn" onclick="previewInteg()">① 查看整理清单</button>
+      <span class="note" style="margin-left:8px">只查看，不改动任何记忆</span>
+    </div>
     <div id="integRes" style="padding:0 13px 13px"></div>`;
 }
-function runInteg(){
-  document.getElementById('integRes').innerHTML='<div class="note">预演中…（按已开启的能力逐项执行）</div>';
+function previewInteg(){
+  document.getElementById('integRes').innerHTML='<div class="note">正在生成整理清单…（只读，不写任何改动）</div>';
   setTimeout(()=>{
-    const noise=CAPS.noise.on?MEM.filter(m=>m.state==='active'&&isNoise(m)):[];
-    // 原文校验：模拟一条过度概括
-    const verifyItems=CAPS.verify.on?[
-      {id:48,old:'模型有时候会乱答，需要重启',reason:'过度概括：原文只说「偶发超时」，记忆却说「乱答、需重启」',
-       sug:'偶发超时，重启可恢复'}
-    ]:[];
-    // 语义合并：找两条 Biome
-    const bm=CAPS.merge.on?MEM.filter(m=>m.state==='active'&&m.text.includes('Biome')):[];
-    const mergeGroups=bm.length>=2?[{ids:bm.slice(0,2).map(m=>m.id),merged:'决定统一使用 Biome 作为前端格式化工具，不再使用 Prettier。'}]:[];
-    // 锚定补全：模拟
-    const anchorItems=CAPS.anchor.on?[
-      {id:31,anchor:'src/service.ts',type:'文件',sym:'recall'},
-      {id:33,anchor:'主题：数据库迁移',type:'主题'}
-    ]:[];
-    const total=noise.length+verifyItems.length+mergeGroups.length+anchorItems.length;
+    const noise=MEM.filter(m=>m.state==='active'&&isNoise(m));
+    const bm=MEM.filter(m=>m.state==='active'&&m.text.includes('Biome'));
+    const mergeGroups=bm.length>=2?[{ids:bm.slice(0,2).map(m=>m.id)}]:[];
+    const verifyItems=[
+      {id:48,old:'模型有时候会乱答，需要重启',reason:'过度概括：原文只说「偶发超时」，记忆却说「乱答、需重启」',sug:'偶发超时，重启可恢复'}
+    ];
+    const anchorItems=[{id:31,anchor:'src/service.ts',type:'文件',sym:'recall'},{id:33,anchor:'主题：数据库迁移',type:'主题'}];
+    const total=noise.length+mergeGroups.length+verifyItems.length+anchorItems.length;
     const secs=[];
-    if(verifyItems.length)secs.push(`<div class="grp"><div class="gh"><b>① 原文校验</b><span class="n">${verifyItems.length} 条 · 与原文不符</span></div>
-      <div class="gbody">${verifyItems.map(v=>`<div class="rc corr"><div><b>#${v.id}</b> ${esc(tr(v.old,44))}</div>
+    if(verifyItems.length)secs.push(`<div class="grp"><div class="gh"><b>原文校验</b><span class="n">${verifyItems.length} 条</span></div>
+      <div class="gbody">${verifyItems.map(v=>`<div class="rc corr"><div><label style="cursor:pointer"><input type="checkbox" class="integChk" checked> <b>#${v.id}</b> ${esc(tr(v.old,40))}</label></div>
         <div class="rr">${esc(v.reason)}</div>
-        <div class="dbx"><span class="o">- ${esc(tr(v.old,40))}</span><br><span class="n">+ ${esc(v.sug)}</span></div>
-        <div style="margin-top:6px"><button class="btn sm primary" onclick="this.closest('.rc').style.opacity=.5;toast('已采纳修正')">采纳</button><button class="btn sm" onclick="this.closest('.rc').style.opacity=.5;toast('已忽略')">忽略</button></div></div>`).join('')}</div></div>`);
-    if(mergeGroups.length)secs.push(`<div class="grp"><div class="gh"><b>② 语义合并</b><span class="n">${mergeGroups.length} 组</span></div>
-      <div class="gbody">${mergeGroups.map(g=>`<div class="rc merge"><div>${g.ids.map(i=>'#'+i).join(' + ')} → 新 #40</div>
-        <div class="dbx"><span class="n">+ #40 「${esc(g.merged)}」</span></div>
-        <div class="rr">旧记忆标记「已合并到 #40」，可回溯可回滚</div></div>`).join('')}</div></div>`);
-    if(anchorItems.length)secs.push(`<div class="grp"><div class="gh"><b>③ 锚定补全</b><span class="n">${anchorItems.length} 条 · 新增锚点</span></div>
-      <div class="gbody">${anchorItems.map(a=>`<div class="rc" style="border-left-color:#3b93d8"><div><b>#${a.id}</b> 新增锚定：<code>${esc(a.anchor)}</code>${a.sym?' · 符号 '+esc(a.sym):''}</div>
-        <div class="rr">类型：${a.type}${a.type==='主题'?'（大模型抽取）':'（正则提取）'}</div></div>`).join('')}</div></div>`);
-    if(noise.length)secs.push(`<div class="grp"><div class="gh"><b>④ 噪声识别</b><span class="n">${noise.length} 条 · 建议删除 · 不参与注入</span></div>
-      <div class="gbody">${noise.slice(0,4).map(m=>`<div class="rc noise"><div><b>#${m.id}</b> ${esc(tr(m.text,46))}</div>
-        <div class="rr">理由：请求/指令残句，非偏好陈述</div></div>`).join('')}
-      <div class="note">共 ${noise.length} 条，点「确认整理」全部软删除（可回滚）</div></div></div>`);
-    // 待确认
-    secs.push(`<div class="grp"><div class="gh"><b>⑤ 待你确认</b><span class="n">1 条</span></div>
-      <div class="gbody"><div class="rc pend"><div><b>#12</b>「统一使用 yarn」与 <b>#2</b>「以后都用 pnpm」矛盾</div>
-        <div class="rr">建议：保留 #12（最新），#2 标记「已被取代」</div>
-        <div style="margin-top:6px"><button class="btn sm primary" onclick="this.closest('.rc').style.opacity=.5;toast('已采纳')">采纳</button><button class="btn sm" onclick="this.closest('.rc').style.opacity=.5;toast('已忽略')">忽略</button></div></div></div></div>`);
-    const offCaps=Object.entries(CAPS).filter(([k,c])=>!c.on).map(([k,c])=>c.cn);
+        <div class="dbx"><span class="o">- ${esc(tr(v.old,36))}</span><br><span class="n">+ ${esc(v.sug)}</span></div></div>`).join('')}</div></div>`);
+    if(mergeGroups.length)secs.push(`<div class="grp"><div class="gh"><b>语义合并</b><span class="n">${mergeGroups.length} 组</span></div>
+      <div class="gbody">${mergeGroups.map(g=>`<div class="rc merge"><div><label style="cursor:pointer"><input type="checkbox" class="integChk" checked> ${g.ids.map(i=>'#'+i).join(' + ')} → 合并为一条</label></div>
+        <div class="rr">理由：语义相同，保留完整表述</div></div>`).join('')}</div></div>`);
+    if(anchorItems.length)secs.push(`<div class="grp"><div class="gh"><b>锚定补全</b><span class="n">${anchorItems.length} 条</span></div>
+      <div class="gbody">${anchorItems.map(a=>`<div class="rc" style="border-left-color:#3b93d8"><div><label style="cursor:pointer"><input type="checkbox" class="integChk" checked> <b>#${a.id}</b> 新增锚定 <code>${esc(a.anchor)}</code>${a.sym?' · 符号 '+esc(a.sym):''}</label></div></div>`).join('')}</div></div>`);
+    if(noise.length)secs.push(`<div class="grp"><div class="gh"><b>噪声识别</b><span class="n">${noise.length} 条</span></div>
+      <div class="gbody">${noise.slice(0,4).map(m=>`<div class="rc noise"><div><label style="cursor:pointer"><input type="checkbox" class="integChk" checked> <b>#${m.id}</b> ${esc(tr(m.text,44))}</label></div></div>`).join('')}
+      <div class="note">共 ${noise.length} 条（此处列前 4 条）</div></div></div>`);
     document.getElementById('integRes').innerHTML=`<div class="report">
-      <div class="rstat"><span>共改动 <b>${total}</b> 项</span>
-        ${CAPS.verify.on?`<span style="color:var(--blue)">原文校验 <b>${verifyItems.length}</b></span>`:''}
-        ${CAPS.merge.on?`<span style="color:var(--purple)">语义合并 <b>${mergeGroups.length}</b></span>`:''}
-        ${CAPS.anchor.on?`<span style="color:#3b93d8">锚定补全 <b>${anchorItems.length}</b></span>`:''}
-        ${CAPS.noise.on?`<span style="color:var(--red)">噪声 <b>${noise.length}</b></span>`:''}</div>
-      ${offCaps.length?`<div class="note">已跳过（开关关闭）：${offCaps.join('、')}</div>`:''}
+      <div style="font-size:13px;margin-bottom:10px"><b>整理清单</b>（预览，尚未执行）
+        <span class="note" style="margin-left:8px">勾选要执行的项目，然后点下方按钮</span></div>
       ${secs.join('')}
-      <div class="acts"><button class="btn primary" onclick="applyInteg()">确认整理</button><button class="btn" onclick="document.getElementById('integRes').innerHTML=''">取消</button></div>
-      <p class="note">整理后：记忆库变干净 · 画像自动重算 · 本次改动可整批回滚</p></div>`;
-  },800);
+      <div class="acts">
+        <button class="btn primary" onclick="applyInteg()">② 执行整理</button>
+        <button class="btn" onclick="cancelInteg()">取消</button>
+      </div>
+      <p class="note">执行后可在内存中回滚。清单只是预览，现在还没有改动任何记忆。</p></div>`;
+  },700);
+}
+function cancelInteg(){
+  document.getElementById('integRes').innerHTML='';
 }
 function applyInteg(){
-  const noise=MEM.filter(m=>m.state==='active'&&isNoise(m));const prev=noise.map(m=>m.state);
+  // 第二步：执行（仅执行被勾选的项——原型里简化为按组执行）
+  const noise=MEM.filter(m=>m.state==='active'&&isNoise(m));
+  const prev=noise.map(m=>m.state);
   noise.forEach(m=>m.state='tombstone');
-  // 模拟合并：找两条 Biome 记忆
   const bm=MEM.filter(m=>m.state==='active'&&m.text.includes('Biome'));
   if(bm.length>=2){
     const newId=Math.max(...MEM.map(m=>m.id))+1;
@@ -1230,11 +1275,11 @@ function applyInteg(){
   }
   document.getElementById('integRes').innerHTML='';
   renderList();renderIns();renderCog();
-  toast(`整理完成：删除 ${noise.length} 条噪声 · 合并 1 组 · 画像已重算（可回滚）`,()=>{
+  toast(`已执行整理：删除 ${noise.length} 条噪声 · 合并 1 组（10 秒内可撤销）`,()=>{
     noise.forEach((m,i)=>m.state=prev[i]);renderList();renderIns();renderCog();});
 }
 
-/* ===== tabs ===== */
+
 function switchTab(t){
   S.tab=t;
   document.querySelectorAll('.tb').forEach((b,i)=>b.setAttribute('aria-selected',(i===['cog','lib','ins'].indexOf(t))?'true':'false'));
