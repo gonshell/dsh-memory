@@ -4,6 +4,18 @@
 
 ---
 
+## v0.14.18 (2026-11-29) — T76 切换导致 dsh web 重连修复
+
+- 现象：切换「手动指定 / 使用 DSH 默认模型」导致整个 dsh web 断开重连。
+- 根因：v0.14.17 改用 `configEditor.edit(ctx.fiber.entry, …)` 后，对 `- insert:` 注入的 entry **写错位置**——配置被写进下一个 top-level entry，并在 profile patch 末尾新建了**重复的 `- id: typert-gateway`** entry；api-gateway 配置改变触发重载，RPC 连接中断 → 浏览器重连。dsh-memory 自身配置反而没写进。
+- 修复：
+  - 新增 `src/patch-edit.ts`：**定向文本编辑** profile patch，只改 `- insert:` 内 `- id: dsh-memory` 块 `config:` 下的 `llmProvider/llmModel`（清除时删除），保留其余字节；原子写回，不调用 loader reconcile → 不重载、不重连；进程内 `manualRoute` 立即生效，下次启动由 Loader 读取。
+  - `setLlmRoute`：patch 文本写入（首选）→ settings.update（兜底）→ 内存生效（最后兜底，diag 记录）；移除 configEditor.edit 路径。
+  - 已修复测试机被写坏的 `cordis.patch.yml`（删除误加的重复 typert-gateway entry；dsh-memory 块恢复原状）。
+- 回归：smoke 新增 patch 文本编辑断言（缩进正确、不写下一个 entry、清除删键、重复保存不重复、其余字节不变）；双 tsc/build/smoke 全绿。
+
+---
+
 ## v0.14.17 (2026-11-29) — T76 真机根因：settings 拒写 patch 注入 entry
 
 - 真机 diag（v0.14.16）证据：`llm/settings-error` = `Configuration for "dsh-memory" is overridden by a home patch or command-line overlay` → 本插件由 `cordis.patch.yml` 的 `- insert:` 注入，DSH settings 服务拒绝写其配置；`setLlmRoute` 返回 ok=false → 前端回退到「DSH 默认」，表现为「选中手动指定后立刻跳回」。

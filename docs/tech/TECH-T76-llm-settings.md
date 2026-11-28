@@ -34,3 +34,10 @@ owner: AI-开发者
 - smoke：23 descriptors 契约；`getLlmOptions` 结果 strict codec；手动指定优先级/source=none/无 settings 时 `ok=false`；UI 静态守卫（折叠文案/影响范围/RPC 不硬编码）。
 - 双 tsc / build / noise-gate 5/5 / profile-aggregate / render-xss 全绿。
 - 真机：需 docker restart 后验证（settings 写入是否落到 profile 配置、面板折叠交互）。
+
+
+## 真机事故与修正（2026-11-29）
+1. `settings.update('dsh-memory', …)` 被宿主拒绝：`Configuration for "dsh-memory" is overridden by a home patch or command-line overlay`（插件是 `- insert:` patch 注入）。
+2. 改用 `configEditor.edit(ctx.fiber.entry, …)` 后：**写错 entry**——变更被写进下一个 top-level entry（新建了重复 `- id: typert-gateway`），网关 entry 重载 → **dsh web 断开重连**；且 dsh-memory 自身配置仍未写入。
+3. 最终实现：不经过 loader reconcile 的 **定向 patch 文本编辑**（`src/patch-edit.ts`）——只改 `- insert:` 内 `- id: dsh-memory` 块自己的 `config:` 下 `llmProvider/llmModel`，原子写回；进程内 `manualRoute` 立即生效，无需重载、不重连；下次启动 Loader 正常读取。
+4. 已修复测试机被写坏的 patch（删除误加的重复 typert-gateway entry）。

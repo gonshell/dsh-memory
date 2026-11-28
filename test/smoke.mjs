@@ -4,7 +4,7 @@
  * No test framework needed; uses plain assertions.
  */
 import assert from 'node:assert/strict'
-import { rmSync, readFileSync } from 'node:fs'
+import { rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
 import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
 import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, GATEWAY_METHODS, NO_ARG_METHODS } from '../dist/index.mjs'
@@ -514,30 +514,51 @@ assert.equal(cleared.ok, true, 'T76: 清除手动指定成功')
 const afterClear = await settingsRemote.getLlmOptions()
 assert.equal(afterClear.source, 'default', 'T76: 清除后回到 DSH 默认')
 assert.deepEqual(afterClear.custom, null, 'T76: 清除后 custom=null')
-// T76 真机修复：patch 注入 entry 的 settings.update 会被拒绝，改用 configEditor.edit 写回 profile patch
-const edits = []
-const editorCtx = {
+// T76 真机修复：patch 注入 entry 的 settings.update 会被拒绝；configEditor.edit 又会写错 entry
+// → 改为直接定向编辑 profile patch 文本（不触发 loader 重载，不重连）
+const patchTmp = '/tmp/dsh-memory-patch-test.yml'
+writeFileSync(patchTmp, [
+  '- id: ui-settings-general',
+  '  name: "@deepseek-ai/dsh-client-ui-settings-general"',
+  '  config:',
+  '    welcomeNoticeVersion: 2026-09-28.1',
+  '# dsh-memory bundle patch',
+  '- insert:',
+  '    - id: dsh-memory',
+  '      name: dsh-memory',
+  '      config:',
+  '        enabled: true',
+  '        topK: 4',
+  '- id: typert-gateway',
+  '  name: "@deepseek-ai/dsh-api-gateway"',
+  '  config:',
+  '    someKey: 1',
+  '',
+].join('\n'))
+const patchCtx = {
   reflect: { provide: () => () => {} },
-  fiber: { entry: { id: 'dsh-memory' } },
   get: (name) => {
-    if (name === 'configEditor') return {
-      edit: async (entry, fn) => { const next = fn({ enabled: true, llmProfile: true, topK: 4 }); edits.push({ entry, next }) },
-    }
-    if (name === 'settings') return { update: async () => { throw new Error('Configuration is overridden by a home patch') } }
+    if (name === 'configEditor') return { documentPath: patchTmp }
     if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'ds-default', model: 'default-model' }) }
     if (name === 'llm') return fakeLlm
     return undefined
   },
 }
-const editorRemote = new MemoryRemote(editorCtx, svc.store, undefined, undefined, () => ({ enabled: true, timeoutMs: 5000 }))
-assert.equal((await editorRemote.setLlmRoute({ provider: 'workbuddy', model: 'hy4flash-free' })).ok, true, 'T76: configEditor 路径保存成功（patch 注入 entry）')
-assert.equal(edits.length, 1, 'T76: 走 configEditor.edit 写回 profile patch')
-assert.equal(edits[0].next.llmProvider, 'workbuddy', 'T76: patch 写入 llmProvider')
-assert.equal(edits[0].next.llmModel, 'hy4flash-free', 'T76: patch 写入 llmModel')
-assert.equal((await editorRemote.getLlmOptions()).source, 'manual', 'T76: configEditor 保存后立即 manual（不跳回）')
-assert.equal((await editorRemote.setLlmRoute({ provider: null, model: null })).ok, true, 'T76: configEditor 清除成功')
-assert.ok(!('llmProvider' in edits[1].next) && !('llmModel' in edits[1].next), 'T76: 清除时从 patch 删除 llmProvider/llmModel')
-assert.equal((await editorRemote.getLlmOptions()).source, 'default', 'T76: 清除后回到 DSH 默认')
+const patchRemote = new MemoryRemote(patchCtx, svc.store, undefined, undefined, () => ({ enabled: true, timeoutMs: 5000 }))
+assert.equal((await patchRemote.setLlmRoute({ provider: 'workbuddy', model: 'hy4flash-free' })).ok, true, 'T76: patch 文本写入成功')
+const patched = readFileSync(patchTmp, 'utf8')
+assert.ok(patched.includes('        llmProvider: workbuddy\n        llmModel: hy4flash-free'), 'T76: 写进 dsh-memory 自己的 config（缩进正确）')
+assert.ok(!patched.includes('typert-gateway\n  name: "@deepseek-ai/dsh-api-gateway"\n  config:\n    llmProvider'), 'T76: 不得把配置写到下一个 top-level entry（曾导致网关重载/重连）')
+assert.equal((await patchRemote.getLlmOptions()).source, 'manual', 'T76: patch 写入后立即 manual（不跳回）')
+assert.equal((await patchRemote.setLlmRoute({ provider: null, model: null })).ok, true, 'T76: 清除成功')
+const clearedPatch = readFileSync(patchTmp, 'utf8')
+assert.ok(!clearedPatch.includes('llmProvider:') && !clearedPatch.includes('llmModel:'), 'T76: 清除时从 patch 删除 llmProvider/llmModel')
+assert.ok(clearedPatch.includes('        enabled: true\n        topK: 4'), 'T76: 其余 config 字节保持不变')
+assert.equal((await patchRemote.getLlmOptions()).source, 'default', 'T76: 清除后回到 DSH 默认')
+await patchRemote.setLlmRoute({ provider: 'workbuddy', model: 'hy4flash-free' })
+await patchRemote.setLlmRoute({ provider: 'workbuddy', model: 'hy4flash-free' })
+const dedup = readFileSync(patchTmp, 'utf8')
+assert.equal((dedup.match(/llmProvider:/g) ?? []).length, 1, 'T76: 重复保存不产生重复键')
 // 端点契约：新端点结果必须能过 strict codec
 const genDesc = TYPERT.invocations.find((d) => d.method === 'generateProfileParagraph')
 assert.ok(genDesc?.result?.create, 'generateProfileParagraph descriptor registered')

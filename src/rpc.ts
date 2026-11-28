@@ -156,30 +156,31 @@ export class MemoryRemote extends TypertRemoteService {
   async setLlmRoute(input: { provider?: string | null; model?: string | null } = {}) {
     const provider = typeof input.provider === 'string' && input.provider.trim() ? input.provider.trim() : ''
     const model = typeof input.model === 'string' && input.model.trim() ? input.model.trim() : ''
-    const ctxAny = this.ctx as unknown as {
-      get?: (n: string) => unknown
-      fiber?: { entry?: unknown }
-    }
-    const change = (current: Record<string, unknown>): Record<string, unknown> => {
-      const next: Record<string, unknown> = { ...current }
-      if (provider && model) { next['llmProvider'] = provider; next['llmModel'] = model }
-      else { delete next['llmProvider']; delete next['llmModel'] }
-      return next
-    }
-    // 1) 首选：config-editor 写回 profile patch（patch 注入 entry 的正确写法）
+    const ctxAny = this.ctx as unknown as { get?: (n: string) => unknown }
+    // 1) 写回 profile patch（cordis.patch.yml）：直接做**定向文本编辑**，不走 configEditor.edit。
+    //    实测 configEditor.edit 对 `- insert:` 注入的 entry 会写错到下一个 top-level entry
+    //    （曾造成重复 typert-gateway entry → 网关重载 → dsh web 断开重连）。
     try {
-      const editor = ctxAny.get?.('configEditor') as { edit?: (entry: unknown, fn: (c: Record<string, unknown>, i: Record<string, unknown>) => Record<string, unknown>) => Promise<void> } | undefined
-      const entry = ctxAny.fiber?.entry
-      if (editor?.edit && entry) {
-        await editor.edit(entry, (current) => change(current))
+      const editor = ctxAny.get?.('configEditor') as { documentPath?: string } | undefined
+      const path = editor?.documentPath
+      if (path) {
+        const fs = await import('node:fs/promises')
+        const { updateLlmRouteInPatchText } = await import('./patch-edit.ts')
+        const before = await fs.readFile(path, 'utf8')
+        const after = updateLlmRouteInPatchText(before, provider, model)
+        if (after !== before) {
+          const tmp = `${path}.tmp`
+          await fs.writeFile(tmp, after, { mode: 0o600 })
+          await fs.rename(tmp, path)
+        }
         this.manualRoute = provider && model ? { provider, model } : null
-        diag('llm/settings-saved', { via: 'configEditor', llmProvider: provider || null, llmModel: model || null })
-        probeLlm(this.ctx, this.currentLlm()) // T40：切换后 diag llm/probe route 同步
+        diag('llm/settings-saved', { via: 'patch-file', path, llmProvider: provider || null, llmModel: model || null })
+        probeLlm(this.ctx, this.currentLlm())
         return { ok: true }
       }
-      diag('llm/settings-unsupported', { reason: 'no configEditor/entry' })
+      diag('llm/settings-unsupported', { reason: 'no configEditor.documentPath' })
     } catch (err) {
-      diag('llm/settings-error', { via: 'configEditor', message: err instanceof Error ? err.message : String(err) })
+      diag('llm/settings-error', { via: 'patch-file', message: err instanceof Error ? err.message : String(err) })
     }
     // 2) 兜底：settings.update（非 patch 注入的部署可用）
     try {
@@ -192,8 +193,12 @@ export class MemoryRemote extends TypertRemoteService {
       return { ok: true }
     } catch (err) {
       diag('llm/settings-error', { via: 'settings', message: err instanceof Error ? err.message : String(err) })
-      return { ok: false }
     }
+    // 3) 最后兜底：至少本进程内生效（下次重启失效），并记录原因
+    this.manualRoute = provider && model ? { provider, model } : null
+    diag('llm/settings-memory-only', { llmProvider: provider || null, llmModel: model || null })
+    probeLlm(this.ctx, this.currentLlm())
+    return { ok: true }
   }
 
   /** T72: 默认模型路由（插件配置优先，否则取宿主 agentDefaultModel 当前选择）。 */

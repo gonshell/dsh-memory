@@ -1,0 +1,48 @@
+/**
+ * T76：把手动 LLM 路由写入 profile patch（cordis.patch.yml）的**纯文本编辑**。
+ *
+ * 为什么不用 configEditor.edit：dsh-memory 是 `- insert:` 注入的 entry，实测
+ * configEditor.edit(entry) 会把变更写到**下一个 top-level entry**（还新建了重复的
+ * typert-gateway entry），导致 profile 损坏 + 网关重载 → dsh web 断开重连。
+ * 因此这里直接按文本定位 dsh-memory 的 insert 块，只改它自己的 config，不做 loader reconcile
+ * （不触发重连；下次启动由 Loader 正常读取）。
+ */
+
+function indentOf(line: string): number {
+  return line.length - line.trimStart().length
+}
+
+/** 在 patch 文本中设置/清除 dsh-memory entry 的 llmProvider/llmModel（其余字节保持不变）。 */
+export function updateLlmRouteInPatchText(text: string, provider: string, model: string): string {
+  const lines = text.split('\n')
+  const start = lines.findIndex((ln) => /^\s*-\s*id:\s*dsh-memory\s*$/.test(ln))
+  if (start === -1) return text
+  const entryIndent = indentOf(lines[start])
+  // 块结束：第一个缩进 <= entryIndent 的非空行（即外层 insert item 或下一个 top-level entry）
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i++) {
+    const ln = lines[i]
+    if (!ln.trim()) continue
+    if (indentOf(ln) <= entryIndent) { end = i; break }
+  }
+  // 删除已有的 llmProvider/llmModel
+  const block: string[] = []
+  for (let i = start; i < end; i++) {
+    if (/^\s*llm(Provider|Model)\s*:/.test(lines[i])) continue
+    block.push(lines[i])
+  }
+  if (provider && model) {
+    const cfg = block.findIndex((ln) => /^\s*config\s*:\s*$/.test(ln))
+    if (cfg !== -1) {
+      const keyIndent = ' '.repeat(indentOf(block[cfg]) + 2)
+      block.splice(cfg + 1, 0, `${keyIndent}llmProvider: ${provider}`, `${keyIndent}llmModel: ${model}`)
+    } else {
+      const nameIdx = block.findIndex((ln) => /^\s*name\s*:/.test(ln))
+      const at = nameIdx === -1 ? block.length : nameIdx + 1
+      const cfgIndent = ' '.repeat(entryIndent + 2)
+      const keyIndent = ' '.repeat(entryIndent + 4)
+      block.splice(at, 0, `${cfgIndent}config:`, `${keyIndent}llmProvider: ${provider}`, `${keyIndent}llmModel: ${model}`)
+    }
+  }
+  return [...lines.slice(0, start), ...block, ...lines.slice(end)].join('\n')
+}
