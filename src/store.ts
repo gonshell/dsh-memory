@@ -580,7 +580,7 @@ export class MemoryStore {
     }
     return {
       enabled: get('enabled') ?? false,
-      autoOnTurnEnd: get('autoOnTurnEnd') ?? false,
+      autoOnTurnEnd: get('autoOnTurnEnd') ?? true, // 原型 data-on="true"：默认开启自动整理
       hour: get('hour') ?? 3,
       weekdays: get('weekdays') ?? [1, 2, 3, 4, 5],
       switches: get('switches') ?? { verify: true, merge: true, anchor: true, noise: true },

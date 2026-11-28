@@ -15,6 +15,7 @@ import { extractCandidates } from './extract.ts'
 import { registerFirstTurnInjection } from './inject.ts'
 import { registerMemoryRemote, MemoryRemote } from './rpc.ts'
 import { registerHttpRoutes } from './http.ts'
+import { runConsolidation } from './consolidate.ts'
 import { diag } from './diag.ts'
 
 /**
@@ -277,6 +278,8 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
   // T1/T3/T4: capture completed turns -> rule extract -> score -> store.
   // The listener only enqueues (sync); extraction runs off the sync path.
   let captureDispose: (() => boolean) | undefined
+  let autoPending = 0
+  const AUTO_THRESHOLD = 30 // 原型「累积 30 条新记忆时后台运行」
   if (options.capture) {
     captureDispose = registerCapture(
       ctx,
@@ -310,6 +313,23 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
       // were actually referenced in the assistant answer (anti-bias rule 6).
       (sessionId, assistantText) => {
         try { mem.confirmUsedInAnswer(sessionId, assistantText) } catch { /* fail-open */ }
+        // bug#94: 自动整理——会话结束（turn/end）且开关开启且累积新记忆达阈值时，
+        // 后台静默执行一次整理（不打断用户）。
+        try {
+          const cfg = mem.store.getConsolidationConfig()
+          if (cfg.autoOnTurnEnd) {
+            autoPending++
+            if (autoPending >= AUTO_THRESHOLD) {
+              autoPending = 0
+              setTimeout(() => {
+                try {
+                  const r = runConsolidation(mem.store, sessionService, Date.now(), true)
+                  diag('auto-consolidate', { archived: r.archived.length, merged: r.merged.length, flagged: r.flagged.length })
+                } catch { /* fail-open */ }
+              }, 0)
+            }
+          }
+        } catch { /* fail-open */ }
       },
     )
   }
