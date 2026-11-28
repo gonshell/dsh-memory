@@ -573,24 +573,26 @@ export class MemoryStore {
   }
 
   /** T58 (SPEC §6.5.2): consolidation schedule config (persisted). */
-  getConsolidationConfig(): { enabled: boolean; hour: number; weekdays: number[]; switches: Record<string, boolean> } {
+  getConsolidationConfig(): { enabled: boolean; autoOnTurnEnd: boolean; hour: number; weekdays: number[]; switches: Record<string, boolean> } {
     const get = (key: string) => {
       const r = this.db.prepare('SELECT value FROM consolidation_config WHERE key = ?').get(key) as { value: string } | undefined
       return r ? JSON.parse(r.value) : undefined
     }
     return {
       enabled: get('enabled') ?? false,
+      autoOnTurnEnd: get('autoOnTurnEnd') ?? false,
       hour: get('hour') ?? 3,
       weekdays: get('weekdays') ?? [1, 2, 3, 4, 5],
       switches: get('switches') ?? { verify: true, merge: true, anchor: true, noise: true },
     }
   }
 
-  setConsolidationConfig(cfg: { enabled?: boolean; hour?: number; weekdays?: number[]; switches?: Record<string, boolean> }, now = Date.now()): void {
+  setConsolidationConfig(cfg: { enabled?: boolean; autoOnTurnEnd?: boolean; hour?: number; weekdays?: number[]; switches?: Record<string, boolean> }, now = Date.now()): void {
     const put = (key: string, value: unknown) =>
       this.db.prepare('INSERT INTO consolidation_config (key, value, at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, at = excluded.at')
         .run(key, JSON.stringify(value), now)
     if (cfg.enabled !== undefined) put('enabled', cfg.enabled)
+    if (cfg.autoOnTurnEnd !== undefined) put('autoOnTurnEnd', cfg.autoOnTurnEnd)
     if (cfg.hour !== undefined) put('hour', cfg.hour)
     if (cfg.weekdays !== undefined) put('weekdays', cfg.weekdays)
     if (cfg.switches !== undefined) put('switches', cfg.switches)

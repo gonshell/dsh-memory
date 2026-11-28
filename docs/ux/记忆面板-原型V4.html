@@ -1250,10 +1250,31 @@ function toast(msg,undo){
   e.innerHTML=`<span>${msg}</span>${undo?'<span class="u" id="ub">撤销</span>':''}`;
   e.classList.add('show');
   if(undo)document.getElementById('ub').onclick=()=>{undo();e.classList.remove('show');toast('已撤销');};
-  clearTimeout(TT);TT=setTimeout(()=>e.classList.remove('show'),4200);
+  clearTimeout(TT);TT=setTimeout(()=>e.classList.remove('show'),10000);
 }
 /* init */
 MEM.forEach(m=>{m._lr=m._lr||Date.now()-Math.random()*2*864e5;m.scope_type=m.scope_type||'user';});
+
+/* 演示数据：模拟一次已发生的合并（让「已合并」诊断组可见）
+   真实产品里这由整合流程产生；这里仅用于原型展示该组的样子 */
+(function seedMergedDemo(){
+  if(MEM.some(m=>m.merged_into)) return;          // 已有合并数据则不重复造
+  const biome=MEM.filter(m=>m.state==='active'&&m.text.includes('Biome'));
+  if(biome.length<2) return;
+  const [a,b]=biome;
+  const newId=Math.max(...MEM.map(m=>m.id))+1;
+  MEM.push({
+    id:newId,
+    text:'决定统一使用 Biome 作为前端格式化工具，不再使用 Prettier。前端代码的格式化统一由 Biome 负责。',
+    kind:'semantic', tier:'ltm', state:'active',
+    scope_type:'user', scope_key:'',
+    value:0.92, stability:5.0, hits:2, origin:'auto', session:null,
+    merged_from:[a.id,b.id]
+  });
+  a.state='tombstone'; a.merged_into=newId;
+  b.state='tombstone'; b.merged_into=newId;
+})();
+
 renderCog();renderList();
 </script>
 </body>

@@ -128,7 +128,7 @@ async function loadExtras() {
 function toast(text: string, undo?: () => void): void {
   // 原型对齐：toast 独立于数据加载（避免 loadProfile 同帧重渲染造成卡顿感）。
   setState({ toast: { text, undo } })
-  window.setTimeout(() => { if (state.toast?.text === text) setState({ toast: null }) }, 1600)
+  window.setTimeout(() => { if (state.toast?.text === text) setState({ toast: null }) }, 10_000) // 约束4：批量操作影响多，撤销窗口 10 秒
 }
 
 async function loadProfile() {
@@ -637,13 +637,17 @@ async function diagAction(op: 'archive' | 'pin', id: number, _group?: string) {
 }
 
 /** T34: batch-archive a whole diagnostic group with confirmation. */
-async function diagBatchArchive(key: string) {
+async function diagBatchArchive(key: string, op: string = 'archive') {
   const dg = store.getSnapshot().diagnostics
   const items = (dg as any)?.[key] ?? []
   for (const it of items) {
-    const r = await rpc('mutateMemory', { op: 'archive', id: it.id })
+    const r = await rpc('mutateMemory', { op, id: it.id })
     if (!(r.ok && (r.value as any)?.ok)) break
   }
+  toast(`已${op === 'forget' ? '删除' : '归档'} ${items.length} 条`, async () => {
+    for (const it of items) await rpc('mutateMemory', { op: 'restore', id: it.id })
+    await loadInsights()
+  })
   await loadInsights()
 }
 
@@ -760,6 +764,9 @@ function ConsolidationSection() {
       记忆整理 <span className="dsh-memory__note">{integOpen ? '▾' : '▸'}（点击展开/折叠）</span>
     </h4>
     {integOpen && cfg ? <>
+      <label className="dsh-memory__row"><input type="checkbox" checked={cfg.autoOnTurnEnd ?? false}
+        onChange={(e) => void setCfg({ autoOnTurnEnd: e.target.checked })} /> 自动整理
+        <span className="dsh-memory__note">会话结束后或累积 30 条时运行</span></label>
       <label className="dsh-memory__row"><input type="checkbox" checked={cfg.enabled}
         onChange={(e) => void setCfg({ enabled: e.target.checked })} /> 定时整理</label>
       {cfg.enabled ? <>
@@ -787,12 +794,17 @@ function ConsolidationSection() {
             onChange={(e) => void setCfg({ switches: { ...cfg.switches, [key]: e.target.checked } })} />
           {label} <span className="dsh-memory__note">{desc}</span>
         </label>))}
-      <button type="button" className="dsh-memory__link" onClick={() => void consolidateRun()}>立即整理</button>
+      <button type="button" className="dsh-memory__link" onClick={() => void consolidateRun()}>立即整理（预演）</button>
       {s.actionError ? <p className="dsh-memory__error" role="alert">{s.actionError}</p> : null}
       {s.consolidResult ? <div className="dsh-memory__report">
         <strong>整理报告（批次 {s.consolidResult.batchId.replace('consolidate-', '')}）</strong>
         <p className="dsh-memory__note">共检查 {s.consolidResult.checked} 条 · 改动 {s.consolidResult.flagged.length + s.consolidResult.merged.length + s.consolidResult.archived.length} 条
           · 校验 {s.consolidResult.flagged.length} · 合并 {s.consolidResult.merged.length} 组 · 锚定补全 {s.consolidResult.anchored.length} · 淘汰 {s.consolidResult.archived.length}</p>
+        {(() => {
+          const sw = cfg.switches ?? {}
+          const skipped = [['verify', '原文校验'], ['merge', '语义合并'], ['anchor', '锚定补全'], ['noise', '噪声识别']].filter(([k]: any) => sw[k] === false).map(([, l]: any) => l)
+          return skipped.length ? <p className="dsh-memory__note">已跳过（开关关闭）：{skipped.join('、')}</p> : null
+        })()}
         {s.consolidResult.flagged.length ? <>
           <h4>① 原文校验（{s.consolidResult.flagged.length} 条）</h4>
           {s.consolidResult.flagged.map((f: any) => <p key={f.id} className="dsh-memory__note">#{f.id} {f.reason}</p>)}
@@ -820,16 +832,19 @@ function InsightsView() {
   useEffect(() => { void loadInsights() }, [])
   const st = s.stats
   const dg = s.diagnostics
-    // BUG #87 (原型 V4): 诊断三组 = 噪声记忆 / 从未被用 / 已合并（可追溯）。
-  const items = s.items
+    // BUG #87 + 说明§4.3: 诊断三组 = 噪声 / 从未被用 / 已合并。
+  // 显示条件：组空默认隐藏；噪声组例外（空也显示，正面反馈"健康"）。
   const diagGroups = [
-    { key: 'noise', title: '噪声记忆（本不该记录）', items: items.filter((r: any) => r.noise),
-      meaning: '请求/指令残句，被误抽取成偏好，不参与注入与画像。', advice: '建议：批量删除。根因是抽取规则把祈使句当陈述句。' },
-    { key: 'never', title: '从未被用', items: items.filter((r: any) => r.state === 'active' && (r.reinforcement_count ?? 0) <= 1 && !r.noise),
-      meaning: '写入后还没在回答中真正用到（强化 ≤1）。', advice: '建议：没价值归档；有价值的多用几次。' },
-    { key: 'merged', title: '已合并（可追溯）', items: items.filter((r: any) => r.merged_into),
-      meaning: '这些记忆已合并到其他记忆，保留痕迹可回滚。', advice: '无需操作，仅供追溯。' },
-  ]
+    { key: 'noise', title: '噪声记忆（本不该记录）', items: s.items.filter((r: any) => r.noise),
+      meaning: '请求/指令残句，被误抽取成偏好，不参与注入与画像。', advice: '建议：批量删除。根因是抽取规则把祈使句当陈述句。',
+      showWhenEmpty: true, batch: { label: '批量删除', op: 'forget' } },
+    { key: 'never', title: '从未被用', items: s.items.filter((r: any) => r.state === 'active' && (r.reinforcement_count ?? 0) <= 1 && !r.noise),
+      meaning: '写入后还没在回答中真正用到（强化 ≤1）。', advice: '建议：没价值归档；有价值的多用几次。',
+      showWhenEmpty: false, batch: { label: '批量归档', op: 'archive' } },
+    { key: 'merged', title: '已合并（可追溯）', items: s.items.filter((r: any) => r.merged_into),
+      meaning: '这些记忆已合并到其他记忆，保留痕迹可回滚。', advice: '无需操作，仅供追溯。',
+      showWhenEmpty: false, batch: null },
+  ].filter((g) => g.items.length > 0 || g.showWhenEmpty)
   return <div className="dsh-memory__insights">
     {s.error ? <p className="dsh-memory__error" role="alert">记忆服务暂不可用（{s.error}）</p> : null}
     {st && st.injected === 0 ? <p className="dsh-memory__empty dsh-memory__zero-hint">
@@ -848,7 +863,7 @@ function InsightsView() {
     {diagGroups.map((g) => <div key={g.key} className="dsh-memory__dg">
       <strong>{g.title}</strong>
       <p className="dsh-memory__note" style={{ margin: '2px 0 6px' }}>{g.meaning}。{g.advice}</p>
-      {g.items.length === 0 ? <p className="dsh-memory__empty">无此类记忆</p> : (
+      {g.items.length === 0 ? <div className="dsh-memory__dge">{g.key === 'noise' ? '✓ 无噪声记忆（健康）' : '无此类记忆'}</div> : (
         <table className="dsh-memory__diag-table">
           <thead><tr><th>ID</th><th>内容摘要</th><th>类型</th><th>更新时间</th><th>操作</th></tr></thead>
           <tbody>
