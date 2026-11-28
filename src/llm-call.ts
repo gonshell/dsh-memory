@@ -80,6 +80,17 @@ export async function collectStreamText(stream: AsyncIterable<StreamChunk>): Pro
   return assembler.blocks().filter((b) => b.type === 'text').map((b) => (b as { text: string }).text).join('').trim()
 }
 
+/**
+ * #112：整理 LLM 开关的**进程内共享状态**（设置页写入后，自动整理也立即生效，
+ * 不必重启；index.ts 与 MemoryRemote 读同一状态）。
+ */
+export const llmRuntimeState: { consolidateOverride?: boolean } = {}
+
+/** 解析整理 LLM 是否启用：进程内 override > 配置值。 */
+export function resolveConsolidateEnabled(configured: boolean | undefined): boolean {
+  return llmRuntimeState.consolidateOverride ?? configured === true
+}
+
 export interface LlmCaller {
   route: { provider: string; model: string }
   /**

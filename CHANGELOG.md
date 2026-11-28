@@ -4,6 +4,14 @@
 
 ---
 
+## v0.14.21 (2026-11-29) — 审查 v0.14.20 修复（#111/#112）
+
+- **#112（P2）LLM 整理开关即时生效**：新增共享状态 `llmRuntimeState.consolidateOverride`（`src/llm-call.ts`）与 `resolveConsolidateEnabled()`；`setLlmConsolidate` 写入 override，`index.ts` 自动整理与 `MemoryRemote.currentLlm()` 读同一状态 → 面板开启后**无需重启**即对自动整理生效（不再只写 patch 等待重启）。
+- **#111（P3）persisted 不再谎报**：`patch-edit.ts` 新增 `hasDshMemoryEntry()`；`setLlmRoute`/`setLlmConsolidate` 在 patch 找不到 dsh-memory entry 时返回 `{ok:false,persisted:false}` 且不改文件（原 #108 同类问题只修了 memory-only 分支）。
+- 回归：双 tsc、build、smoke（#112 共享 override 生效断言；#111 无 entry 文件不变且 persisted=false）、noise-gate、profile-aggregate、render-xss 全绿。
+
+---
+
 ## v0.14.20 (2026-11-29) — 审查 v0.14.19 修复（#109/#110）
 
 - **#109（P2）LLM 整理面板可达**：记忆整理设置区新增「LLM 整理（实验）」开关（如实说明关闭时仅规则、预演不调用模型）；`getLlmOptions` 增加 `consolidate`，新增 RPC `setLlmConsolidate({enabled})`（写 profile patch，返回 persisted；24 个端点）；`llmConsolidate` 改为 volatile 配置，切换即时生效；预演仍规则层 0 次 LLM 调用（#104 不回退）。

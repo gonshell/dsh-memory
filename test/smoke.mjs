@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
 import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
-import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, GATEWAY_METHODS, NO_ARG_METHODS } from '../dist/index.mjs'
+import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, resolveConsolidateEnabled, GATEWAY_METHODS, NO_ARG_METHODS } from '../dist/index.mjs'
 import { profileDigest, validateProfileParagraph, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProjectParagraph } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 
@@ -607,8 +607,22 @@ assert.equal(cons.ok, true, '#109: 开启 LLM 整理成功')
 assert.equal(cons.persisted, true, '#109: 开关写入 patch 持久化')
 assert.ok(readFileSync(patchTmp, 'utf8').includes('llmConsolidate: true'), '#109: patch 写入 llmConsolidate: true')
 assert.equal((await patchRemote.getLlmOptions()).consolidate, true, '#109: getLlmOptions.consolidate=true')
+// #112：开关对**自动整理**即时生效（共享 override，不依赖重启）
+assert.equal(resolveConsolidateEnabled(false), true, '#112: 进程内 override 优先于配置（自动整理立即生效）')
+assert.equal(resolveConsolidateEnabled(undefined), true, '#112: override=true 时未配置也视为开启')
 await patchRemote.setLlmConsolidate({ enabled: false })
 assert.equal((await patchRemote.getLlmOptions()).consolidate, false, '#109: 关闭生效')
+// #111：patch 中不存在 dsh-memory entry 时不得谎报 persisted
+const noEntryPatch = '/tmp/dsh-memory-patch-noentry.yml'
+writeFileSync(noEntryPatch, '- id: other\n  name: other\n  config:\n    a: 1\n')
+const noEntryCtx = {
+  reflect: { provide: () => () => {} },
+  get: (name) => name === 'configEditor' ? { documentPath: noEntryPatch } : undefined,
+}
+const noEntryRemote = new MemoryRemote(noEntryCtx, svc.store, undefined, undefined, () => ({ enabled: true, timeoutMs: 5000 }))
+const noEntryRes = await noEntryRemote.setLlmRoute({ provider: 'workbuddy', model: 'hy4flash-free' })
+assert.equal(noEntryRes.persisted, false, '#111: 未找到 entry 时 persisted=false（不谎报）')
+assert.equal(readFileSync(noEntryPatch, 'utf8'), '- id: other\n  name: other\n  config:\n    a: 1\n', '#111: 未找到 entry 时不改文件')
 assert.ok(clientSrc.includes('LLM 整理（实验）') && clientSrc.includes("rpc('setLlmConsolidate'"), '#109: 面板暴露开关（如实说明）')
 // 端点契约：新端点结果必须能过 strict codec
 const genDesc = TYPERT.invocations.find((d) => d.method === 'generateProfileParagraph')

@@ -13,6 +13,11 @@ export function isSafeRouteToken(v: string): boolean {
   return /^[A-Za-z0-9@/][A-Za-z0-9._@/-]{0,63}$/.test(v)
 }
 
+/** #111：patch 文本里是否存在 dsh-memory entry（不存在时 update* 不应谎报 persisted）。 */
+export function hasDshMemoryEntry(text: string): boolean {
+  return /^\s*-\s*id:\s*dsh-memory\s*$/m.test(text)
+}
+
 function indentOf(line: string): number {
   return line.length - line.trimStart().length
 }

@@ -14,7 +14,7 @@ import { registerCapture } from './capture.ts'
 import { extractCandidates } from './extract.ts'
 import { registerFirstTurnInjection } from './inject.ts'
 import { registerMemoryRemote, MemoryRemote, probeLlm } from './rpc.ts'
-import { createLlmCaller } from './llm-call.ts'
+import { createLlmCaller, resolveConsolidateEnabled } from './llm-call.ts'
 import { registerHttpRoutes } from './http.ts'
 import { runConsolidation } from './consolidate.ts'
 import { diag } from './diag.ts'
@@ -326,8 +326,10 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
               setTimeout(async () => {
                 try {
                   // T73~T75/T62：自动整理也走统一 LLM caller（失败由各能力降级）
-                  const caller = options.llmConsolidate
-                    ? createLlmCaller(ctx, { enabled: options.llmProfile, provider: options.llmProvider, model: options.llmModel, timeoutMs: options.llmTimeoutMs }) ?? undefined
+                  // #112：读共享 override（设置页开关立即生效），否则读 apply 时配置
+                  const llmEnabled = resolveConsolidateEnabled(readVolatileBoolean((config as MemoryConfig).llmConsolidate) ?? options.llmConsolidate)
+                  const caller = llmEnabled
+                    ? createLlmCaller(ctx, { enabled: options.llmProfile, provider: readVolatileString((config as MemoryConfig).llmProvider), model: readVolatileString((config as MemoryConfig).llmModel), timeoutMs: options.llmTimeoutMs }) ?? undefined
                     : undefined // bug#106：整理 LLM 默认关闭，自动整理不静默调用模型
                   const r = await runConsolidation(mem.store, sessionService, Date.now(), true, caller)
                   mem.store.setAutoConsolidationAnchor(mem.store.stats().total)
@@ -414,6 +416,7 @@ export { decideTier, initialTier } from './tier.ts'
 export { reinforceStability, REINFORCE_CAP } from './decay.ts'
 export { firstTurnQuery } from './inject.ts'
 export { MemoryRemote, probeLlm } from './rpc.ts'
+export { resolveConsolidateEnabled, llmRuntimeState } from './llm-call.ts'
 export { createMemoryRemoteInfo } from './typert-spec.ts'
 export { registerHttpRoutes, HTTP_ENDPOINTS } from './http.ts'
 
