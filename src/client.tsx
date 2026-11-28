@@ -312,7 +312,8 @@ function ConfirmDialog() {
 
 function DecayCurve({ item, history, lastReviewAt }: { item: MemoryItem; history: any[]; lastReviewAt?: number }) {
   const S = item.stability || 1
-  const width = 400, height = 140, pad = 22
+  // Bug#101（DSH-18 §2.10.5）：viewBox 宽与 CSS max-width 520 对齐，消除 1.3x 放大。
+  const width = 520, height = 140, pad = 22
   const maxT = Math.max(30, S * 3)
   const pts: string[] = []
   for (let i = 0; i <= 50; i++) {
@@ -342,7 +343,7 @@ function DecayCurve({ item, history, lastReviewAt }: { item: MemoryItem; history
       {/* horizontal gridlines at 100%/50%/0 */}
       <line x1={pad} y1={height - pad - (height - pad * 2)} x2={width - pad} y2={height - pad - (height - pad * 2)} stroke="currentColor" opacity="0.12" />
       <line x1={pad} y1={height - pad - (height - pad * 2) / 2} x2={width - pad} y2={height - pad - (height - pad * 2) / 2} stroke="currentColor" opacity="0.12" />
-      <polyline points={pts.join(' ')} fill="none" stroke="#5b8def" strokeWidth="2" />
+      <polyline points={pts.join(' ')} fill="none" stroke="#5b8def" strokeWidth="1.6" />
       {marks}
       <circle cx={todayX} cy={todayY} r="4" fill="#e05c5c" />
       <text x={Math.min(todayX, width - 120)} y={todayY - 8} fontSize="10" fill="#e05c5c">今天 R={todayR}%</text>
@@ -351,9 +352,9 @@ function DecayCurve({ item, history, lastReviewAt }: { item: MemoryItem; history
       <text x={pad} y={height - 5} fontSize="10" opacity="0.6">{tick0}天</text>
       <text x={width / 2} y={height - 6} fontSize="10" opacity="0.6" textAnchor="middle">距上次复习天数（0 → {maxT.toFixed(0)}）</text>
       <text x={width - pad} y={height - 5} textAnchor="end" fontSize="10" opacity="0.6">{maxT.toFixed(0)}天</text>
-      <text x={pad - 4} y={height - pad - (height - pad * 2) + 3} textAnchor="end" fontSize="9" opacity="0.6">100%</text>
-      <text x={pad - 4} y={height - pad - (height - pad * 2) / 2 + 3} textAnchor="end" fontSize="9" opacity="0.6">50%</text>
-      <text x={pad - 4} y={height - pad + 3} textAnchor="end" fontSize="9" opacity="0.6">0%</text>
+      <text x={pad - 4} y={height - pad - (height - pad * 2) + 3} textAnchor="end" fontSize="10" opacity="0.6">100%</text>
+      <text x={pad - 4} y={height - pad - (height - pad * 2) / 2 + 3} textAnchor="end" fontSize="10" opacity="0.6">50%</text>
+      <text x={pad - 4} y={height - pad + 3} textAnchor="end" fontSize="10" opacity="0.6">0%</text>
     </svg>
     <p className="dsh-memory__note" style={{ margin: '2px 0 0' }}>
       {item && item.state !== 'active'
@@ -580,67 +581,68 @@ function MetricCard({ label, value, sub, warn }: { label: string; value: string;
 }
 
 
-/** bug#87/#92 + 提示2（DSH-18 §2.10）: 等比缩放图表规范——
- * viewBox 720×230、无 preserveAspectRatio=none、Y轴0/50/100右对齐、
- * X轴每2天+末位「今天」、5条网格、数据点白底蓝边、面积填充、图例、字号≥11。 */
+/** bug#87/#92 + 提示2 + bug#101（DSH-18 §2.10）: 图表规范——
+ * viewBox≈实际渲染宽度（1000×210，1:1 不放大）、无 preserveAspectRatio=none、
+ * Y轴0/25/50/75/100 右对齐、X轴每2天+末位「今天」、5条网格（.07/基线.16）、
+ * 命中率线1.6/召回虚线1.2、数据点 r=2 白底蓝边1.3、面积 .05、图例 10.5、刻度10。 */
 function TrendChart({ trend }: { trend: Array<{ day: string; used: number; total: number }> }) {
-  const W = 720, H = 230, pad = 34
+  // Bug#101（DSH-18 §2.10.2）：viewBox 必须≈实际渲染宽度（≈1018px），否则整体放大 1.41x：
+  // 11px 字号实显 15.6px、2.2 线宽实显 3.1px。1000×210 + 分离内边距 → 缩放≈1.02x（≈1:1）。
+  const W = 1000, H = 210
+  const padL = 46, padR = 14, padT = 26, padB = 30
+  const plotW = W - padL - padR
+  const plotH = H - padT - padB
   const days = Math.max(1, trend.length)
   const volMax = Math.max(1, ...trend.map((t) => t.total))
   const els: React.JSX.Element[] = []
-  // Y 轴网格：0%/50%/100% 右对齐（原型基线 style）
+  // Y 轴网格：5 条（0/25/50/75/100%），opacity .07、基线 .16、线宽 1（§2.10.3）
   for (const f of [0, 0.25, 0.5, 0.75, 1]) {
-    const y = H - pad - f * (H - pad * 2)
-    els.push(<line key={`g${f}`} x1={pad} y1={y} x2={W - pad} y2={y} stroke="currentColor" opacity={0.22} />)
-    els.push(<text key={`t${f}`} x={pad - 6} y={y + 4} fontSize={11} opacity={0.5} textAnchor="end">{Math.round(f * 100)}%</text>)
+    const y = padT + (1 - f) * plotH
+    els.push(<line key={`g${f}`} x1={padL} y1={y} x2={W - padR} y2={y} stroke="currentColor" strokeWidth={1} opacity={f === 0 ? 0.16 : 0.07} />)
+    // 刻度只标 0%/50%/100%（§2.10.3；网格仍有 5 条）
+    if (f === 0 || f === 0.5 || f === 1) {
+      els.push(<text key={`t${f}`} x={padL - 6} y={y + 3.5} fontSize={10} fillOpacity={0.5} textAnchor="end">{Math.round(f * 100)}%</text>)
+    }
   }
   const pts: string[] = []
   const upts: string[] = []
   const dots: React.JSX.Element[] = []
   const xlabels: React.JSX.Element[] = []
   trend.forEach((t, i) => {
-    const x = pad + (i / Math.max(1, days - 1)) * (W - pad * 2)
+    const x = padL + (i / Math.max(1, days - 1)) * plotW
     const ratio = t.total ? Math.min(1, t.used / t.total) : 0
-    pts.push(`${x.toFixed(1)},${(H - pad - ratio * (H - pad * 2)).toFixed(1)}`)
-    upts.push(`${x.toFixed(1)},${(H - pad - (t.total / volMax) * (H - pad * 2)).toFixed(1)}`)
-    // X 轴：每 2 天一个，末位「今天」
+    pts.push(`${x.toFixed(1)},${(padT + (1 - ratio) * plotH).toFixed(1)}`)
+    upts.push(`${x.toFixed(1)},${(padT + (1 - t.total / volMax) * plotH).toFixed(1)}`)
+    // X 轴：每 2 天一个，末位「今天」（字号 10、fill-opacity .45）
     if (i % 2 === 0 || i === trend.length - 1) {
       const label = i === trend.length - 1 ? '今天' : `${i + 1}天前`
-      xlabels.push(<text key={`x${i}`} x={x} y={H - 8} fontSize={11} opacity={0.55} textAnchor="middle">{label}</text>)
+      xlabels.push(<text key={`x${i}`} x={x} y={H - 8} fontSize={10} fillOpacity={0.45} textAnchor="middle">{label}</text>)
     }
-    // 数据点：白底蓝边
-    dots.push(<circle key={`d${i}`} cx={x.toFixed(1)} cy={(H - pad - ratio * (H - pad * 2)).toFixed(1)} r={2.8}
-      fill="#fff" stroke="#3f74d8" strokeWidth={1.8} />)
+    // 数据点：r=2 白底蓝边 1.3
+    dots.push(<circle key={`d${i}`} cx={x.toFixed(1)} cy={(padT + (1 - ratio) * plotH).toFixed(1)} r={2}
+      fill="var(--dsh-panel-bg, #fff)" stroke="#3f74d8" strokeWidth={1.3} />)
   })
-  // 面积填充（曲线下方淡蓝）
-  const area = `${pad},${H - pad} ${pts.join(' ')} ${pad + (W - pad * 2)},${H - pad}`
+  // 面积填充（fill-opacity .05）
+  const area = `${padL},${H - padB} ${pts.join(' ')} ${padL + plotW},${H - padB}`
   return <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="近 14 天命中率趋势">
     {els}
-    <polygon points={area} fill="#3f74d8" fillOpacity={0.07} />
-    {/* 虚线=召回量级（灰 5 4 opacity .3） */}
-    <polyline points={upts.join(' ')} fill="none" stroke="currentColor" strokeWidth={1.5} strokeDasharray="5 4" opacity={0.3} />
-    {/* 实线=命中率（蓝 2.2 圆角） */}
-    <polyline points={pts.join(' ')} fill="none" stroke="#3f74d8" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+    <polygon points={area} fill="#3f74d8" fillOpacity={0.05} />
+    {/* 虚线=召回量级（灰 dash 4 3、opacity .22、宽 1.2） */}
+    <polyline points={upts.join(' ')} fill="none" stroke="currentColor" strokeWidth={1.2} strokeDasharray="4 3" opacity={0.22} />
+    {/* 实线=命中率（蓝 1.6 圆角） */}
+    <polyline points={pts.join(' ')} fill="none" stroke="#3f74d8" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
     {dots}
     {xlabels}
-    {/* 图例：顶部左侧 */}
+    {/* 图例：顶部左侧（字号 10.5、opacity .6） */}
     <g>
-      <line x1={pad + 2} y1={12} x2={pad + 26} y2={12} stroke="#3f74d8" strokeWidth={2.2} />
-      <text x={pad + 30} y={15} fontSize={11} opacity={0.7}>命中率</text>
-      <line x1={pad + 96} y1={12} x2={pad + 120} y2={12} stroke="currentColor" strokeWidth={1.5} strokeDasharray="5 4" opacity={0.3} />
-      <text x={pad + 124} y={15} fontSize={11} opacity={0.7}>召回量级</text>
+      <line x1={padL + 2} y1={12} x2={padL + 26} y2={12} stroke="#3f74d8" strokeWidth={1.6} />
+      <text x={padL + 30} y={15} fontSize={10.5} opacity={0.6}>命中率</text>
+      <line x1={padL + 96} y1={12} x2={padL + 120} y2={12} stroke="currentColor" strokeWidth={1.2} strokeDasharray="4 3" opacity={0.22} />
+      <text x={padL + 124} y={15} fontSize={10.5} opacity={0.6}>召回量级</text>
     </g>
   </svg>
 }
 
-/** T33: semantic copy per diagnostic group (aligned with store.diagnostics()). */
-const DIAG_GROUPS = [
-  { key: 'neverHit', title: '从未被用', meaning: '记忆注入后从未被用于回答（强化次数 ≤1）', advice: '若内容已过时可归档；仍相关则保留，会在后续会话中有机会被引用。' },
-  { key: 'longUnused', title: '久未复习', meaning: '超过 30 天没有被召回或复习', advice: '衰减引擎会自动降低其召回优先级；确定无用的可归档。' },
-  { key: 'lowValue', title: '低价值', meaning: '价值评分低于 0.3（内容偏临时性）', advice: '通常是临时任务细节，过期即可归档清理。' },
-] as const
-
-/** T34: archive/pin a diagnostic row in place via mutateMemory. */
 async function diagAction(op: 'archive' | 'pin', id: number, _group?: string) {
   const r = await rpc('mutateMemory', { op, id })
   if (r.ok && (r.value as any)?.ok) {

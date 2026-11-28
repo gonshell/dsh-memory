@@ -262,8 +262,22 @@ assert.equal(isUnparseableJsonArray('not-json'), true, '非法值可被 UI 标�
 assert.equal(isUnparseableJsonArray('[1]'), false, '合法值不标记 (bug#98)')
 // bug#95（v0.14.5 审查 A1）: 渲染路径不得把未转义文本拼进 innerHTML；静态守卫
 const clientSrc = readFileSync(new URL('../src/client.tsx', import.meta.url), 'utf8')
+const clientSrcCss = readFileSync(new URL('../src/client.css', import.meta.url), 'utf8')
 assert.ok(!clientSrc.includes('dangerouslySetInnerHTML'), '记忆单元格只用 React children 渲染，无裸 HTML 注入 (bug#95 XSS)')
 assert.ok(clientSrc.includes('highlightParts(m.text, it.tk)'), '命中高亮走 React 片段 (bug#95)')
+// bug#101（T36）: 趋势图/衰减曲线 viewBox≈实际宽度、参数按 §2.10.3、禁非等比拉伸
+const chartSrc = clientSrc
+assert.ok(chartSrc.includes('const W = 1000, H = 210'), '趋势图 viewBox 1000×210（≈实际宽，1:1）')
+assert.ok(chartSrc.includes('const padL = 46, padR = 14, padT = 26, padB = 30'), '趋势图分离内边距（§2.10.3）')
+assert.ok(chartSrc.includes('strokeWidth={1.6}') && chartSrc.includes('strokeDasharray="4 3"'), '命中率线 1.6 / 召回虚线 4 3')
+assert.ok(chartSrc.includes('strokeDasharray="4 3" opacity={0.22}'), '召回虚线 opacity .22')
+assert.ok(!chartSrc.includes('strokeWidth={2.2}') && !chartSrc.includes('r={2.8}'), '旧粗线/大圆点参数已移除')
+assert.ok(chartSrc.includes('const width = 520, height = 140'), '衰减曲线 viewBox 宽 520（与 CSS max-width 对齐）')
+assert.ok(!/preserveAspectRatio=["']none/.test(chartSrc + clientSrcCss), '禁非等比拉伸 preserveAspectRatio=none')
+const chartRule = (clientSrcCss.match(/\.dsh-memory__chart svg\s*\{[^}]*\}/) ?? [''])[0]
+assert.ok(chartRule.length > 0 && !/max-height/.test(chartRule), '禁 max-height 硬压趋势图高度')
+const curveRule = (clientSrcCss.match(/\.dsh-memory__curve\s*\{[^}]*\}/) ?? [''])[0]
+assert.ok(curveRule.length > 0 && !/max-height/.test(curveRule), '禁 max-height 硬压衰减曲线')
 // bug#99（v0.14.5 审查 A5）: UI 去 emoji（用户「不要用图标」）
 for (const emoji of ['👤', '⚠', '✓']) assert.ok(!clientSrc.includes(emoji), `UI 无 emoji (bug#99): ${emoji}`)
 
