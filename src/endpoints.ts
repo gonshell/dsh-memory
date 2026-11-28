@@ -24,6 +24,7 @@ export const ENDPOINTS: EndpointDef[] = [
   { method: 'rollback', noArgs: false },
   { method: 'getProfile', noArgs: true },
   { method: 'consolidate', noArgs: false }, // bug#94: 带 apply 参数（预演/执行）
+  { method: 'applyConsolidate', noArgs: false }, // 提示1②: 只执行勾选的整理项
   { method: 'getVersion', noArgs: true },
   { method: 'profileIgnoreSlot', noArgs: false },
   { method: 'profileConfirmSlot', noArgs: false },

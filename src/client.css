@@ -376,3 +376,9 @@ mark { background: #ffe58a; color: inherit; padding: 0 1px; border-radius: 2px; 
   .dsh-memory__met .dsh-memory__v, .dsh-memory__dgn b { color: #e5e7ec; }
   .dsh-memory__dbx { background: #1b1d21; }
 }
+
+/* 提示1 ②: 整理清单（原型 previewInteg）——清单标题 / 逐项勾选行 */
+.dsh-memory__rtitle { font-size: 13px; margin-bottom: 10px; }
+.dsh-memory__integ-lb { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font-size: 12px; }
+.dsh-memory__integ-chk { margin: 0; flex: 0 0 auto; accent-color: #3f74d8; cursor: pointer; }
+.dsh-memory__integ-chk:disabled { cursor: not-allowed; opacity: .45; }

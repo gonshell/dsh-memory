@@ -4,6 +4,18 @@
 
 ---
 
+## v0.14.x (2026-11-28) — 全局洞察/记忆整理 UIUE 修复批次
+
+- **v0.14.5 提示1② 勾选式整理**：清单逐项勾选框（原型 `.integChk`，默认全勾选）→ 只执行勾选项。新增 RPC `applyConsolidate`（endpoints.ts 单一来源，第 20 个 descriptor）：review/archive/merge/anchor 四类逐项落 audit（op='consolidate:*'）并返回 auditIds，客户端 toast「撤销」逐个 `rollback(auditId)`，10 秒窗口。reason：v0.14.3 声称的逐项勾选在组件重写时丢失（死代码 `toggleChecked`），属未验证声称的修复。
+- **v0.14.5 bug#92-8 就地抽屉**：`DetailDrawer`/`ConfirmDialog` 上移到面板级（position:fixed 全局浮层），`loadDetail` 不再强制切到记忆库视图——诊断区「查看」就地打开抽屉（原型 `openDetail`），关闭后停留在全局洞察。
+- **v0.14.4 提示2 图表规范**：`viewBox 720×230`、删除全部 `preserveAspectRatio="none"` 与 `max-height` 硬钳制；Y 轴 0~100% 右对齐、X 轴每 2 天 + 末日「今天」、5 条网格线 opacity .10/基线 .22、命中率实线 #3f74d8 width 2.2 round、召回虚线 `5 4` opacity .3、数据点 r=2.8 白底蓝边 1.8、面积 fill opacity .07、图例左上、最小字号 11px。
+- **v0.14.3 提示1① 只读清单**：「查看整理清单」+ 旁注「只查看，不改动任何记忆」；删除「立即整理（预演）」「预演不写改动」旧文案。
+- **v0.14.2 自动整理默认开启**：store 默认 `autoOnTurnEnd=true`（原型 `data-on="true"`），turn/end 累积 30 条新记忆后台执行 `runConsolidation(apply=true)`（不打断、不弹预演）。
+- **v0.14.1 字号污染修复**：全局 `.dsh-memory__lb`（10px/uppercase）污染整理设置行 → 独立类 `st-lb`/`st-ds`。
+- **v0.14.0 bug#94 整理卡片重建**：`.integ/.ih/.ib/.setting/.sw/.report/.rstat/.grp/.gh/.gbody/.rc` 按原型 CSS 逐字；后端 `consolidate` 增加 apply 参数（dry-run 不写库）。
+
+---
+
 ## v0.9.x (2026-11-26~27) — Sprint 2 完成（当前版本）
 
 - **v0.9.1 批次4**：T62 锚定补全（consolidate 回填 anchor_file/topic）、T60 整理报告四项分区渲染、T65~T68 测试用例文档（test/CASES-sprint2.md）

@@ -228,6 +228,26 @@ export function createMemoryRemoteInfo() {
           skipped: z.array(z.object({ id: z.number(), reason: z.string() })),
         }) },
       },
+      'dsh-memory/applyConsolidate': {
+        service: 'memoryRemote', description: '提示1 ②: execute ONLY the checked checklist items; each item is audited and undoable via rollback(auditId).',
+        implementation: 'applyConsolidate', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({
+            review: z.array(z.number()).optional(),
+            archive: z.array(z.number()).optional(),
+            merge: z.array(z.object({ keptId: z.number(), mergedIds: z.array(z.number()) })).optional(),
+            anchor: z.array(z.object({ id: z.number(), file: z.string().nullable(), topic: z.string().nullable() })).optional(),
+          }), 'dsh-memory/types#ApplyConsolidateInput'),
+          strictCodec: codec(() => z.object({
+            review: z.array(z.number()).optional(),
+            archive: z.array(z.number()).optional(),
+            merge: z.array(z.object({ keptId: z.number(), mergedIds: z.array(z.number()) })).optional(),
+            anchor: z.array(z.object({ id: z.number(), file: z.string().nullable(), topic: z.string().nullable() })).optional(),
+          }).strict(), 'dsh-memory/types#ApplyConsolidateInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ApplyConsolidateResult', create: () => z.object({
+          applied: z.number(), auditIds: z.array(z.number()),
+        }) },
+      },
       'dsh-memory/getConsolidationConfig': {
         service: 'memoryRemote', description: 'Consolidation schedule config (SPEC §6.5.2).',
         implementation: 'getConsolidationConfig', invocation: { kind: 'direct' }, parameters: [],

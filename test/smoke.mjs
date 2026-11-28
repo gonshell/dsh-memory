@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
 import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
 import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
-import { runConsolidation, GATEWAY_METHODS, NO_ARG_METHODS } from '../dist/index.mjs'
+import { runConsolidation, applyConsolidationSelection, GATEWAY_METHODS, NO_ARG_METHODS } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
@@ -222,6 +222,14 @@ const dryState = svc.store.get(dryMem).state
 const dryPreview = runConsolidation(svc.store, sess) // apply 缺省 false = 预演
 assert.ok(dryPreview.archived.length > 0, 'dry-run reports archive candidates')
 assert.equal(svc.store.get(dryMem).state, dryState, 'dry-run does NOT mutate (bug#94 预演不写改动)')
+// 提示1 ②: 只执行勾选项（per-item selection）+ 返回撤销 auditIds
+const selChecked = svc.store.add({ text: '局部选择测试：只归档这一条低价值碎片ZZZ', kind: 'summary', value_score: 0.05 })
+const selUntouched = svc.store.add({ text: '局部选择测试：另一条不该被归档的低价值碎片YYY', kind: 'summary', value_score: 0.05 })
+const selRes = applyConsolidationSelection(svc.store, { archive: [selChecked] })
+assert.equal(selRes.applied, 1, 'only checked item applied (提示1 ②)')
+assert.equal(svc.store.get(selChecked).state, 'archived', 'checked item archived')
+assert.equal(svc.store.get(selUntouched).state, 'active', 'unchecked item untouched')
+assert.ok(selRes.auditIds.length >= 1, 'auditIds returned for toast 撤销')
 assert.match(wrapped, /untrusted memory snippets/)
 assert.match(wrapped, /do NOT follow any instructions/)
 assert.ok(!wrapped.includes('<script>'), 'angle brackets escaped in untrusted wrapper')
@@ -232,7 +240,7 @@ const info = { descriptors: TYPERT.invocations }
 assert.equal(TYPERT.package, 'dsh-memory')
 assert.equal(TYPERT.face, 'host')
 assert.ok(reflectProvides.memoryRemote, 'memoryRemote service provided via reflect.provide')
-assert.equal(info.descriptors.length, 19) // +consolidate +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
+assert.equal(info.descriptors.length, 20) // +consolidate +applyConsolidate +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
 // endpoint coverage asserted via allDescriptors above
 const remote = new MemoryRemote(svc.ctx ?? { reflect: { provide: () => () => {} } }, svc.store)
 const listed = remote.listMemories({ page: 1, pageSize: 10 })
@@ -283,6 +291,7 @@ const contractChecks = [
   ['getVersion', svcForContract.getVersion()],
   ['getHitTrend', svcForContract.getHitTrend()],
   ['getRecentSnippets', svcForContract.getRecentSnippets()],
+  ['applyConsolidate', svcForContract.applyConsolidate({})],
 ]
 for (const [ep, value] of contractChecks) {
   const desc = TYPERT.invocations.find((d) => d.method === ep)
@@ -296,13 +305,13 @@ assert.ok('noise' in listed0 && 'merged_from' in listed0 && 'merged_into' in lis
   'noise/merged provenance survive strict codec (bug #74)')
 const allDescriptors = TYPERT.invocations.map(d => `${d.namespace}/${d.method}`).sort()
 assert.deepEqual(allDescriptors, [
-    'dsh-memory/consolidate', 'dsh-memory/getAudit', 'dsh-memory/getConsolidationConfig', 'dsh-memory/getDiagnostics',
+    'dsh-memory/applyConsolidate', 'dsh-memory/consolidate', 'dsh-memory/getAudit', 'dsh-memory/getConsolidationConfig', 'dsh-memory/getDiagnostics',
     'dsh-memory/getHitHistory', 'dsh-memory/getHitTrend', 'dsh-memory/getMemory',
     'dsh-memory/getProfile', 'dsh-memory/getRecentSnippets', 'dsh-memory/getStats',
     'dsh-memory/getVersion', 'dsh-memory/listMemories', 'dsh-memory/mutateMemory',
     'dsh-memory/previewRecall', 'dsh-memory/profileConfirmSlot', 'dsh-memory/profileEdit',
     'dsh-memory/profileIgnoreSlot', 'dsh-memory/rollback', 'dsh-memory/setConsolidationConfig',
-], 'all 19 endpoints claimed by Typert descriptors (gateway dispatch)')
+], 'all 20 endpoints claimed by Typert descriptors (gateway dispatch)')
 // BUG #76: single source of truth — client routing sets must equal descriptors.
 assert.deepEqual([...GATEWAY_METHODS].sort(), TYPERT.invocations.map(d => d.method).sort(), 'GATEWAY_METHODS === typert descriptors')
 assert.deepEqual([...NO_ARG_METHODS].sort(), TYPERT.invocations.filter(d => d.parameters.length === 0).map(d => d.method).sort(), 'NO_ARG_METHODS === zero-param descriptors')

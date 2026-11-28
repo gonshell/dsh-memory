@@ -10,7 +10,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-info'
 import type { MemoryStore, MemoryRow } from './store.ts'
 import { diag } from './diag.ts'
-import { runConsolidation, type SessionLookup } from './consolidate.ts'
+import { runConsolidation, applyConsolidationSelection, type SessionLookup, type ConsolidateSelection } from './consolidate.ts'
 import { aggregateProfile, renderProfileParagraph, type Profile } from './profile.ts'
 import { readFileSync } from 'node:fs'
 
@@ -83,6 +83,11 @@ export class MemoryRemote extends TypertRemoteService {
 
   /** T42~T45 (R6): run one offline consolidation batch (panel-triggered). */
   consolidate(input?: { apply?: boolean }) { return runConsolidation(this.store, this.sessions, Date.now(), !!input?.apply) }
+
+  /** 提示1 ②: 执行用户勾选的整理项（只写勾选项；返回 auditIds 供 10s 撤销）。 */
+  applyConsolidate(input: ConsolidateSelection = {}) {
+    return applyConsolidationSelection(this.store, input, Date.now())
+  }
 
   /** T51 (SPEC §2.5): three-choice resolution for a "待确定" slot. */
   profileConfirmSlot(input: { slotKey: string; action: 'keep' | 'switch'; value?: string }) {

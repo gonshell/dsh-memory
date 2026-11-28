@@ -151,3 +151,86 @@ export function runConsolidation(store: MemoryStore, sessions: SessionLookup | u
 
   return result
 }
+
+/**
+ * 提示1 ②: 用户勾选的整理项（只执行勾选项）。
+ * review = 原文校验项（只登记核对结论，不自动改写正文——改错属人工判断）
+ * archive = 低价值/噪声：软删除（store.archive）
+ * merge = 语义合并组：保留 keptId，其余 tombstone + merged_into
+ * anchor = 锚定补全：setAnchor
+ */
+export interface ConsolidateSelection {
+  review?: number[]
+  archive?: number[]
+  merge?: { keptId: number; mergedIds: number[] }[]
+  anchor?: { id: number; file: string | null; topic: string | null }[]
+}
+
+/**
+ * 提示1 ②: 执行用户勾选的整理项。每项都写 audit（op='consolidate:*'），
+ * 返回 auditIds 供客户端 toast「撤销」逐个 rollback（10 秒窗口）。
+ */
+export function applyConsolidationSelection(
+  store: MemoryStore,
+  sel: ConsolidateSelection,
+  now = Date.now(),
+): { applied: number; auditIds: number[] } {
+  let applied = 0
+  const auditIds: number[] = []
+  const log = (id: number, action: string, before: unknown, after: unknown) => {
+    store.logAudit(id, `consolidate:${action}`, 'auto', before, after, now)
+    const latest = store.auditOf(id, 1)[0]
+    if (latest) auditIds.push(latest.id)
+  }
+
+  // ① 原文校验：记录核对结论（不自动改写正文，正文修改走人工编辑）
+  for (const raw of sel.review ?? []) {
+    const row = store.get(Number(raw))
+    if (!row) continue
+    log(row.id, 'verify', { text: row.text }, { reviewed: true })
+    applied++
+  }
+
+  // ④ 低价值/噪声：软删除（可由 rollback 恢复 state）
+  for (const raw of sel.archive ?? []) {
+    const row = store.get(Number(raw))
+    if (!row || row.state !== 'active') continue
+    const before = { ...row }
+    if (!store.archive(row.id, now)) continue
+    log(row.id, 'archive', before, store.get(row.id))
+    applied++
+  }
+
+  // ② 语义合并：保留 keptId，其余并入（tombstone 软删除，merged_into 留痕）
+  for (const g of sel.merge ?? []) {
+    const kept = store.get(Number(g.keptId))
+    if (!kept || kept.state !== 'active') continue
+    const beforeKept = { ...kept }
+    const fromIds: number[] = []
+    for (const raw of g.mergedIds ?? []) {
+      const away = store.get(Number(raw))
+      if (!away || away.state !== 'active' || away.id === kept.id) continue
+      const beforeAway = { ...away }
+      store.forget(away.id, now)
+      store.setMergedInto(away.id, kept.id, now)
+      log(kept.id, 'merge', beforeKept, { mergedFrom: away.id, text: away.text })
+      log(away.id, 'merge-away', beforeAway, { mergedInto: kept.id })
+      fromIds.push(away.id)
+    }
+    if (!fromIds.length) continue
+    store.setMergedFrom(kept.id, fromIds, now)
+    applied++
+  }
+
+  // ③ 锚定补全：写入文件/主题锚点（rollback 用 before 快照还原为无锚点）
+  for (const a of sel.anchor ?? []) {
+    const row = store.get(Number(a.id))
+    if (!row) continue
+    const before = { ...row }
+    if (!store.setAnchor(row.id, { file: a.file ?? null, topic: a.topic ?? null }, now)) continue
+    log(row.id, 'anchor', before, store.get(row.id))
+    applied++
+  }
+
+  return { applied, auditIds }
+}
