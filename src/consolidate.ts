@@ -70,11 +70,15 @@ function humanTextOf(events: readonly { type: string; data?: { source?: { kind?:
  * op='consolidate:<action>' and a reason — rollback via the existing
  * audit-rollback path (story #45 AC).
  */
-export function runConsolidation(store: MemoryStore, sessions: SessionLookup | undefined, now = Date.now()): ConsolidateResult {
+export function runConsolidation(store: MemoryStore, sessions: SessionLookup | undefined, now = Date.now(), apply = false): ConsolidateResult {
+  // bug#94（原型 runInteg）：apply=false 是「预演」——只产报告不写任何改动；
+  // apply=true 才真正执行（forget/archive/setAnchor/setMerged*）。
+  const writing = apply
   const batchId = `consolidate-${now}`
   const result: ConsolidateResult = { batchId, checked: 0, flagged: [], merged: [], archived: [], anchored: [], skipped: [] }
-  const audit = (id: number, action: string, reason: string, before: unknown, after: unknown) =>
-    store.logAudit(id, `consolidate:${action}`, 'auto', before, after, now)
+  const audit = (id: number, action: string, reason: string, before: unknown, after: unknown) => {
+    if (writing) store.logAudit(id, `consolidate:${action}`, 'auto', before, after, now)
+  }
 
   const active = store.activeMemories()
 
@@ -112,10 +116,9 @@ export function runConsolidation(store: MemoryStore, sessions: SessionLookup | u
       const away = a.text.length >= b.text.length ? b : a
       audit(keep.id, 'merge', `合并重复记忆 #${away.id}（同一事实的不同表述，Jaccard≥0.7；来源链保留于本审计）`, store.get(keep.id), { mergedFrom: away.id, text: away.text })
       audit(away.id, 'merge-away', `内容并入 #${keep.id}，按规则 7 软删除（tombstone 非物理删除）`, store.get(away.id), { mergedInto: keep.id })
-      store.forget(away.id, now) // tombstone (soft delete, rule 7)
+      if (writing) store.forget(away.id, now) // tombstone (soft delete, rule 7)
       // T53 (SPEC §5.1): provenance columns — kept.merged_from=[away], away.merged_into=kept
-      store.setMergedFrom(keep.id, [away.id], now)
-      store.setMergedInto(away.id, keep.id, now)
+      if (writing) { store.setMergedFrom(keep.id, [away.id], now); store.setMergedInto(away.id, keep.id, now) }
       result.merged.push({ keptId: keep.id, mergedIds: [away.id] })
       consumed.add(away.id)
       break // a is settled; move to next a
@@ -127,7 +130,7 @@ export function runConsolidation(store: MemoryStore, sessions: SessionLookup | u
     const files = extractFileAnchors(m.text)
     const topic = deriveTopicAnchor(m.text)
     if (files.length || topic) {
-      store.setAnchor(m.id, { file: files[0] ?? null, topic })
+      if (writing) store.setAnchor(m.id, { file: files[0] ?? null, topic })
       result.anchored.push({ id: m.id, file: files[0] ?? null, topic })
     }
   }
@@ -138,7 +141,7 @@ export function runConsolidation(store: MemoryStore, sessions: SessionLookup | u
     if (m.tier === 'ltm') continue // 已晋升长期的不按质量淘汰
     if (m.value_score < 0.3 && m.reinforcement_count <= 1) {
       const before = store.get(m.id)
-      const ok = store.archive(m.id, now)
+      const ok = writing ? store.archive(m.id, now) : true
       if (ok) {
         audit(m.id, 'archive', `低价值淘汰：value_score=${m.value_score} 且强化≤1（story #44 按内容质量判断，与 decaySweep 的时间维度不重叠）`, before, store.get(m.id))
         result.archived.push(m.id)

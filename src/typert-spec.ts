@@ -214,8 +214,11 @@ export function createMemoryRemoteInfo() {
         result: { mode: 'strict', typeSymbol: 'dsh-memory/types#IgnoreResult', create: () => z.object({ ignored: z.string() }) },
       },
       'dsh-memory/consolidate': {
-        service: 'memoryRemote', description: 'R6 offline consolidation batch (verify/merge/archive/rollback-ready).',
-        implementation: 'consolidate', invocation: { kind: 'direct' }, parameters: [],
+        service: 'memoryRemote', description: 'R6 offline consolidation: dry-run preview (apply=false) or execute (apply=true).',
+        implementation: 'consolidate', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ apply: z.boolean().optional() }), 'dsh-memory/types#ConsolidateInput'),
+          strictCodec: codec(() => z.object({ apply: z.boolean().optional() }).strict(), 'dsh-memory/types#ConsolidateInputStrict') }],
         result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ConsolidateResult', create: () => z.object({
           batchId: z.string(), checked: z.number(),
           flagged: z.array(z.object({ id: z.number(), reason: z.string() })),

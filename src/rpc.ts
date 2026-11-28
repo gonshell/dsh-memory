@@ -82,7 +82,7 @@ export class MemoryRemote extends TypertRemoteService {
   getVersion() { return { version: PLUGIN_VERSION_REMOTE } }
 
   /** T42~T45 (R6): run one offline consolidation batch (panel-triggered). */
-  consolidate() { return runConsolidation(this.store, this.sessions) }
+  consolidate(input?: { apply?: boolean }) { return runConsolidation(this.store, this.sessions, Date.now(), !!input?.apply) }
 
   /** T51 (SPEC §2.5): three-choice resolution for a "待确定" slot. */
   profileConfirmSlot(input: { slotKey: string; action: 'keep' | 'switch'; value?: string }) {

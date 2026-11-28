@@ -23,7 +23,7 @@ export const ENDPOINTS: EndpointDef[] = [
   { method: 'getRecentSnippets', noArgs: true },
   { method: 'rollback', noArgs: false },
   { method: 'getProfile', noArgs: true },
-  { method: 'consolidate', noArgs: true },
+  { method: 'consolidate', noArgs: false }, // bug#94: 带 apply 参数（预演/执行）
   { method: 'getVersion', noArgs: true },
   { method: 'profileIgnoreSlot', noArgs: false },
   { method: 'profileConfirmSlot', noArgs: false },

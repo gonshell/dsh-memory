@@ -147,7 +147,7 @@ async function setConsolidationConfig(cfg: Record<string, unknown>) {
   if (r.ok) setState({ consolidCfg: r.value })
 }
 async function consolidateRun() {
-  const r = await rpc('consolidate')
+  const r = await rpc('consolidate', {}) // 预演（apply 缺省 false）
   if (r.ok) {
     setState({ actionError: null, consolidResult: r.value }) // T60: report covers all four
     await loadProfile()
@@ -560,7 +560,8 @@ function MetricCard({ label, value, sub, warn }: { label: string; value: string;
 
 /** bug#87/#92（原型 renderIns 趋势）: 实线=用于回答占比，虚线=召回量级，0/50/100 网格，X轴"N天前" */
 function TrendChart({ trend }: { trend: Array<{ day: string; used: number; total: number }> }) {
-  const W = 720, H = 160, pad = 26
+  // 原型 viewBox 720×190（H=190 与原型一致——160 会压扁曲线）
+  const W = 720, H = 190, pad = 26
   const days = Math.max(1, trend.length)
   const volMax = Math.max(1, ...trend.map((t) => t.total))
   const pts: string[] = []
@@ -723,86 +724,159 @@ function ProfileView() {
   </div>
 }
 
-/** T58/T59/T60: 记忆整理区（全局洞察底部，SPEC §6.5）——自含配置加载/开关/报告。 */
+/** bug#94（原型 renderInteg/toggleInteg/runInteg/applyInteg 逐字）: 记忆整理卡片 */
 function ConsolidationSection() {
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   const [integOpen, setIntegOpen] = useState(false)
+  const [preview, setPreview] = useState<any | null>(null)   // 预演结果（未确认前不写库）
+  const [busy, setBusy] = useState(false)
   useEffect(() => { void loadProfile() }, [])
   const cfg = s.consolidCfg
   async function setCfg(c: Record<string, unknown>) {
     const r = await rpc('setConsolidationConfig', c)
     if (r.ok) setState({ consolidCfg: r.value })
   }
-  async function consolidateRun() {
-    const r = await rpc('consolidate')
-    if (r.ok) { setState({ actionError: null, consolidResult: r.value }); await loadProfile() }
-    else setState({ actionError: r.error?.message ?? '整理失败' })
+  /** 预演：只读 consolidate（consolidate 本身不写库），产出报告 */
+  async function runIntegPreview() {
+    setBusy(true)
+    setPreview(null)
+    const r = await rpc('consolidate', {}) // 预演（apply 缺省 false）
+    setBusy(false)
+    if (!r.ok) { setState({ actionError: r.error?.message ?? '预演失败' }); return }
+    setPreview(r.value)
   }
-  return <>
-    <h4 style={{ cursor: 'pointer' }} onClick={() => setIntegOpen(!integOpen)}>
-      记忆整理 <span className="dsh-memory__note">{integOpen ? '▾' : '▸'}（点击展开/折叠）</span>
-    </h4>
-    {integOpen && cfg ? <>
-      <label className="dsh-memory__row"><input type="checkbox" checked={cfg.autoOnTurnEnd ?? false}
-        onChange={(e) => void setCfg({ autoOnTurnEnd: e.target.checked })} /> 自动整理
-        <span className="dsh-memory__note">会话结束后或累积 30 条时运行</span></label>
-      <label className="dsh-memory__row"><input type="checkbox" checked={cfg.enabled}
-        onChange={(e) => void setCfg({ enabled: e.target.checked })} /> 定时整理</label>
-      {cfg.enabled ? <>
-        <label className="dsh-memory__row">每天
-          <select value={cfg.hour} onChange={(e) => void setCfg({ hour: Number(e.target.value) })}>
-            {Array.from({ length: 48 }, (_, i) => <option key={i} value={i / 2}>{`${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`}</option>)}
-          </select>
-          <span className="dsh-memory__note">（30 分钟一档）</span>
-        </label>
-        <label className="dsh-memory__row">星期：
-          {[1, 2, 3, 4, 5, 6, 0].map((w) => <span key={w} className="dsh-memory__weekday">
-            <input type="checkbox" checked={cfg.weekdays.includes(w)}
-              onChange={(e) => void setCfg({ weekdays: e.target.checked ? [...cfg.weekdays, w] : cfg.weekdays.filter((x: number) => x !== w) })} />
-            {['日', '一', '二', '三', '四', '五', '六'][w]}</span>)}
-        </label>
-        <p className="dsh-memory__note">下次运行：下一个选定的星期 {cfg.hour}:00</p>
-      </> : null}
-      <h4>整理能力</h4>
-      {[['verify', '原文校验', '用大模型对比记忆与原文，发现说错的'],
-        ['merge', '语义合并', '用大模型判断同一事实并合并'],
-        ['anchor', '锚定补全', '补全记忆与文件/符号/主题的关联'],
-        ['noise', '噪声识别', '识别请求/指令残句（不参与注入）']].map(([key, label, desc]) => (
-        <label key={key} className="dsh-memory__row">
-          <input type="checkbox" checked={cfg.switches[key] ?? true}
-            onChange={(e) => void setCfg({ switches: { ...cfg.switches, [key]: e.target.checked } })} />
-          {label} <span className="dsh-memory__note">{desc}</span>
-        </label>))}
-      <button type="button" className="dsh-memory__link" onClick={() => void consolidateRun()}>立即整理（预演）</button>
-      {s.actionError ? <p className="dsh-memory__error" role="alert">{s.actionError}</p> : null}
-      {s.consolidResult ? <div className="dsh-memory__report">
-        <strong>整理报告（批次 {s.consolidResult.batchId.replace('consolidate-', '')}）</strong>
-        <p className="dsh-memory__note">共检查 {s.consolidResult.checked} 条 · 改动 {s.consolidResult.flagged.length + s.consolidResult.merged.length + s.consolidResult.archived.length} 条
-          · 校验 {s.consolidResult.flagged.length} · 合并 {s.consolidResult.merged.length} 组 · 锚定补全 {s.consolidResult.anchored.length} · 淘汰 {s.consolidResult.archived.length}</p>
-        {(() => {
-          const sw = cfg.switches ?? {}
-          const skipped = [['verify', '原文校验'], ['merge', '语义合并'], ['anchor', '锚定补全'], ['noise', '噪声识别']].filter(([k]: any) => sw[k] === false).map(([, l]: any) => l)
-          return skipped.length ? <p className="dsh-memory__note">已跳过（开关关闭）：{skipped.join('、')}</p> : null
-        })()}
-        {s.consolidResult.flagged.length ? <>
-          <h4>① 原文校验（{s.consolidResult.flagged.length} 条）</h4>
-          {s.consolidResult.flagged.map((f: any) => <p key={f.id} className="dsh-memory__note">#{f.id} {f.reason}</p>)}
-        </> : null}
-        {s.consolidResult.merged.length ? <>
-          <h4>② 语义合并（{s.consolidResult.merged.length} 组）</h4>
-          {s.consolidResult.merged.map((m: any) => <p key={m.keptId} className="dsh-memory__note">#{m.mergedIds.join(' + #')} → 保留 #{m.keptId}</p>)}
-        </> : null}
-        {s.consolidResult.anchored.length ? <>
-          <h4>③ 锚定补全（{s.consolidResult.anchored.length} 条）</h4>
-          {s.consolidResult.anchored.map((a: any) => <p key={a.id} className="dsh-memory__note">#{a.id} 锚定：{a.file ?? a.topic}</p>)}
-        </> : null}
-        {s.consolidResult.archived.length ? <>
-          <h4>④ 淘汰（{s.consolidResult.archived.length} 条）</h4>
-          <p className="dsh-memory__note">已归档（可从审计回滚恢复）：#{s.consolidResult.archived.join(' #')}</p>
-        </> : null}
-      </div> : null}
-    </> : <p className="dsh-memory__empty">配置加载中…</p>}
-  </>
+  /** 确认整理：按预演结果执行（写库），并给出可撤销 toast */
+  async function applyInteg() {
+    if (!preview) return
+    setBusy(true)
+    const r = await rpc('consolidate', { apply: true })
+    setBusy(false)
+    if (!r.ok) { setState({ actionError: r.error?.message ?? '整理失败' }); return }
+    toast(`整理完成：删除 ${preview.archived.length} 条 · 合并 ${preview.merged.length} 组 · 画像已重算（可回滚）`)
+    setPreview(null)
+    await loadProfile()
+    await loadInsights()
+  }
+  const CAPS: [string, string, string][] = [
+    ['verify', '原文校验', '用大模型对比记忆与来源原文，发现说错/漂移/过度概括'],
+    ['merge', '语义合并', '用大模型判断同一事实的多条记忆并合并'],
+    ['anchor', '锚定补全', '补全记忆与文件/符号/主题的关联'],
+    ['noise', '噪声识别', '识别请求/指令残句（不参与注入）'],
+  ]
+  const timeOpts = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`)
+  const dnames = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+  const lastRun = (s as any).lastConsolidation
+  return <div className="dsh-memory__integ">
+    <div className="dsh-memory__ih" onClick={() => setIntegOpen(!integOpen)}>
+      <strong>记忆整理</strong>
+      <span className="dsh-memory__cn">{lastRun ? `上次：${lastRun.at} · 改动 ${lastRun.count} 条` : '尚未运行'}</span>
+      <span style={{ fontSize: 12, color: '#868d98' }}>{integOpen ? '▾' : '▸'}</span>
+    </div>
+    {!integOpen ? null : <div className="dsh-memory__ib">
+      {!cfg ? <p className="dsh-memory__dge">配置加载中…</p> : <>
+        {/* 自动整理 */}
+        <div className="dsh-memory__setting">
+          <div className="dsh-memory__lb">自动整理<div className="dsh-memory__ds">会话结束后或累积 30 条新记忆时后台运行（不打断你）</div></div>
+          <div className="dsh-memory__sw" data-on={cfg.autoOnTurnEnd ?? false}
+            onClick={() => void setCfg({ autoOnTurnEnd: !(cfg.autoOnTurnEnd ?? false) })} />
+        </div>
+        {/* 定时整理 */}
+        <div className="dsh-memory__setting">
+          <div className="dsh-memory__lb">定时整理
+            <div className="dsh-memory__ds">{cfg.enabled ? `下次运行：明天 ${String(cfg.hour).padStart(2, '0')}:00` : '关闭时不定期运行'}</div>
+          </div>
+          <div className="dsh-memory__sw" data-on={cfg.enabled} onClick={() => void setCfg({ enabled: !cfg.enabled })} />
+        </div>
+        {cfg.enabled ? <div style={{ padding: '11px 13px', borderBottom: '1px solid #e4e6eb', background: '#f5f6f8' }}>
+          <div style={{ fontSize: 12, marginBottom: 7 }}>每天 <select value={`${String(cfg.hour).padStart(2, '0')}:00`}
+            onChange={(e) => void setCfg({ hour: Number(e.target.value.split(':')[0]) })} style={{ padding: '3px 6px' }}>
+            {timeOpts.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select> 运行</div>
+          <div style={{ fontSize: 12 }}>运行日 {dnames.map((n, idx) => <label key={n} style={{ marginRight: 8, cursor: 'pointer' }}>
+            <input type="checkbox" checked={cfg.weekdays.includes(idx === 6 ? 0 : idx + 1)}
+              onChange={(e) => {
+                const w = idx === 6 ? 0 : idx + 1
+                void setCfg({ weekdays: e.target.checked ? [...cfg.weekdays, w] : cfg.weekdays.filter((x: number) => x !== w) })
+              }} /> {n}</label>)}</div>
+        </div> : null}
+        {/* 整理能力 */}
+        <div className="dsh-memory__setting" style={{ borderBottom: 0 }}>
+          <div className="dsh-memory__lb" style={{ fontWeight: 600 }}>整理能力</div>
+          <div className="dsh-memory__ds">每项可单独关闭</div>
+        </div>
+        {CAPS.map(([key, cn, ds]) => <div key={key} className="dsh-memory__setting">
+          <div className="dsh-memory__lb">{cn}<div className="dsh-memory__ds">{ds}</div></div>
+          <div className="dsh-memory__sw" data-on={(cfg.switches ?? {})[key] ?? true}
+            onClick={() => {
+              const next = !((cfg.switches ?? {})[key] ?? true)
+              void setCfg({ switches: { ...(cfg.switches ?? {}), [key]: next } })
+            }} />
+        </div>)}
+        <div style={{ padding: '12px 13px' }}>
+          <button type="button" className="dsh-memory__btn dsh-memory__btn-primary" disabled={busy}
+            onClick={() => void runIntegPreview()}>立即整理（预演）</button>
+          <span className="dsh-memory__note" style={{ marginLeft: 8 }}>预演不写改动</span>
+        </div>
+        <div style={{ padding: '0 13px 13px' }}>
+          {busy ? <div className="dsh-memory__note">预演中…（按已开启的能力逐项执行）</div> : null}
+          {s.actionError ? <p className="dsh-memory__error" role="alert">{s.actionError}</p> : null}
+          {preview ? <div className="dsh-memory__report">
+            <div className="dsh-memory__rstat">
+              <span>共改动 <b>{preview.flagged.length + preview.merged.length + preview.archived.length + preview.anchored.length}</b> 项</span>
+              {[['verify', '原文校验', '#3f74d8', preview.flagged.length], ['merge', '语义合并', '#7357c4', preview.merged.length],
+                ['anchor', '锚定补全', '#3b93d8', preview.anchored.length], ['noise', '噪声识别', '#cf4141', preview.archived.length]]
+                .filter(([k, , , n]: any) => (cfg.switches ?? {})[k as string] !== false && (n as number) > 0)
+                .map(([k, cn, color, n]: any) => <span key={k} style={{ color }}>{cn} <b>{n}</b></span>)}
+            </div>
+            {(() => {
+              const off = CAPS.filter(([k]) => (cfg.switches ?? {})[k] === false).map(([, cn]) => cn)
+              return off.length ? <div className="dsh-memory__note">已跳过（开关关闭）：{off.join('、')}</div> : null
+            })()}
+            {preview.flagged.length ? <div className="dsh-memory__grp">
+              <div className="dsh-memory__gh"><b>① 原文校验</b><span className="dsh-memory__n">{preview.flagged.length} 条 · 与原文不符</span></div>
+              <div className="dsh-memory__gbody">{preview.flagged.map((v: any) => <div key={v.id} className="dsh-memory__rc dsh-memory__rc-corr">
+                <div className="dsh-memory__rr">{v.reason}</div>
+              </div>)}</div></div> : null}
+            {preview.merged.length ? <div className="dsh-memory__grp">
+              <div className="dsh-memory__gh"><b>② 语义合并</b><span className="dsh-memory__n">{preview.merged.length} 组</span></div>
+              <div className="dsh-memory__gbody">{preview.merged.map((g: any) => <div key={g.keptId} className="dsh-memory__rc dsh-memory__rc-merge">
+                <div>{'#' + g.mergedIds.join(' + #')} → 保留 #{g.keptId}</div>
+                <div className="dsh-memory__rr">旧记忆标记「已合并到 #{g.keptId}」，可回溯可回滚</div>
+              </div>)}</div></div> : null}
+            {preview.anchored.length ? <div className="dsh-memory__grp">
+              <div className="dsh-memory__gh"><b>③ 锚定补全</b><span className="dsh-memory__n">{preview.anchored.length} 条 · 新增锚点</span></div>
+              <div className="dsh-memory__gbody">{preview.anchored.map((a: any) => <div key={a.id} className="dsh-memory__rc" style={{ borderLeftColor: '#3b93d8' }}>
+                <div><b>#{a.id}</b> 新增锚定：<code>{a.file ?? a.topic}</code></div>
+                <div className="dsh-memory__rr">类型：{a.file ? '文件（正则提取）' : '主题（大模型抽取）'}</div>
+              </div>)}</div></div> : null}
+            {preview.archived.length ? <div className="dsh-memory__grp">
+              <div className="dsh-memory__gh"><b>④ 噪声识别</b><span className="dsh-memory__n">{preview.archived.length} 条 · 建议删除 · 不参与注入</span></div>
+              <div className="dsh-memory__gbody">
+                {preview.archived.slice(0, 4).map((id: number) => <div key={id} className="dsh-memory__rc dsh-memory__rc-noise">
+                  <div><b>#{id}</b> 低价值/噪声记忆</div>
+                  <div className="dsh-memory__rr">理由：请求/指令残句或价值不足，非偏好陈述</div>
+                </div>)}
+                <div className="dsh-memory__note">共 {preview.archived.length} 条，点「确认整理」全部软删除（可回滚）</div>
+              </div></div> : null}
+            {(() => {
+              const pend = preview.flagged.filter((f: any) => f.reason?.includes('疑似') || f.reason?.includes('矛盾'))
+              return pend.length ? <div className="dsh-memory__grp">
+                <div className="dsh-memory__gh"><b>⑤ 待你确认</b><span className="dsh-memory__n">{pend.length} 条</span></div>
+                <div className="dsh-memory__gbody">{pend.map((p: any) => <div key={p.id} className="dsh-memory__rc dsh-memory__rc-pend">
+                  <div><b>#{p.id}</b> {p.reason}</div>
+                </div>)}</div></div> : null
+            })()}
+            <div className="dsh-memory__acts">
+              <button type="button" className="dsh-memory__btn dsh-memory__btn-primary" disabled={busy}
+                onClick={() => void applyInteg()}>确认整理</button>
+              <button type="button" className="dsh-memory__btn" onClick={() => setPreview(null)}>取消</button>
+            </div>
+            <p className="dsh-memory__note">整理后：记忆库变干净 · 画像自动重算 · 本次改动可整批回滚</p>
+          </div> : null}
+        </div>
+      </>}
+    </div>}
+  </div>
 }
 
 function InsightsView() {
