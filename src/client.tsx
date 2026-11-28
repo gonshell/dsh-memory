@@ -776,14 +776,14 @@ function ConsolidationSection() {
       {!cfg ? <p className="dsh-memory__dge">配置加载中…</p> : <>
         {/* 自动整理 */}
         <div className="dsh-memory__setting">
-          <div className="dsh-memory__lb">自动整理<div className="dsh-memory__ds">会话结束后或累积 30 条新记忆时后台运行（不打断你）</div></div>
+          <div className="dsh-memory__st-lb">自动整理<div className="dsh-memory__st-ds">会话结束后或累积 30 条新记忆时后台运行（不打断你）</div></div>
           <div className="dsh-memory__sw" data-on={cfg.autoOnTurnEnd ?? false}
             onClick={() => void setCfg({ autoOnTurnEnd: !(cfg.autoOnTurnEnd ?? false) })} />
         </div>
         {/* 定时整理 */}
         <div className="dsh-memory__setting">
-          <div className="dsh-memory__lb">定时整理
-            <div className="dsh-memory__ds">{cfg.enabled ? `下次运行：明天 ${String(cfg.hour).padStart(2, '0')}:00` : '关闭时不定期运行'}</div>
+          <div className="dsh-memory__st-lb">定时整理
+            <div className="dsh-memory__st-ds">{cfg.enabled ? `下次运行：明天 ${String(cfg.hour).padStart(2, '0')}:00` : '关闭时不定期运行'}</div>
           </div>
           <div className="dsh-memory__sw" data-on={cfg.enabled} onClick={() => void setCfg({ enabled: !cfg.enabled })} />
         </div>
@@ -801,11 +801,11 @@ function ConsolidationSection() {
         </div> : null}
         {/* 整理能力 */}
         <div className="dsh-memory__setting" style={{ borderBottom: 0 }}>
-          <div className="dsh-memory__lb" style={{ fontWeight: 600 }}>整理能力</div>
-          <div className="dsh-memory__ds">每项可单独关闭</div>
+          <div className="dsh-memory__st-lb" style={{ fontWeight: 600 }}>整理能力</div>
+          <div className="dsh-memory__st-ds">每项可单独关闭</div>
         </div>
         {CAPS.map(([key, cn, ds]) => <div key={key} className="dsh-memory__setting">
-          <div className="dsh-memory__lb">{cn}<div className="dsh-memory__ds">{ds}</div></div>
+          <div className="dsh-memory__st-lb">{cn}<div className="dsh-memory__st-ds">{ds}</div></div>
           <div className="dsh-memory__sw" data-on={(cfg.switches ?? {})[key] ?? true}
             onClick={() => {
               const next = !((cfg.switches ?? {})[key] ?? true)

@@ -344,8 +344,10 @@ mark { background: #ffe58a; color: inherit; padding: 0 1px; border-radius: 2px; 
 .dsh-memory__ih .dsh-memory__cn { margin-left: auto; }
 .dsh-memory__ib { border-top: 1px solid #e4e6eb; }
 .dsh-memory__setting { display: flex; align-items: center; gap: 10px; padding: 10px 13px; border-bottom: 1px solid #e4e6eb; font-size: 13px; flex-wrap: wrap; }
-.dsh-memory__setting .dsh-memory__lb { flex: 1; }
-.dsh-memory__setting .dsh-memory__ds { font-size: 11px; color: #868d98; }
+/* 原型 .setting .lb（继承 .setting 的 13px，flex:1）+ .ds（11px muted）——独立类名避免被全局 .ds-memory__lb 污染 */
+.dsh-memory__st-lb { flex: 1; }
+.dsh-memory__st-ds { font-size: 11px; color: #868d98; }
+@media (prefers-color-scheme: dark) { .dsh-memory__st-ds { color: #8a9099; } }
 .dsh-memory__sw { position: relative; width: 38px; height: 21px; border-radius: 11px; background: #e4e6eb; cursor: pointer; transition: 0.16s; flex-shrink: 0; }
 .dsh-memory__sw[data-on="true"] { background: #3f74d8; }
 .dsh-memory__sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 17px; height: 17px; border-radius: 50%; background: #fff; transition: 0.16s; box-shadow: 0 1px 3px rgba(0,0,0,0.2); }
