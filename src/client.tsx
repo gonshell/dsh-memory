@@ -902,7 +902,22 @@ function ConsolidationSection() {
   const [preview, setPreview] = useState<any | null>(null)   // 预演结果（未勾选执行前不写库）
   const [busy, setBusy] = useState(false)
   const [checked, setChecked] = useState<Set<string>>(new Set()) // 勾选键：`review:id` / `merge:keptId` / `anchor:id` / `archive:id`
-  useEffect(() => { void loadProfile() }, [])
+  // #109：LLM 整理开关（整理能力 LLM 化；默认关，避免后台静默调用）
+  const [llmCfg, setLlmCfg] = useState<any | null>(null)
+  async function loadLlmCfg() {
+    const r = await rpc('getLlmOptions')
+    if (r.ok && r.value) setLlmCfg(r.value)
+  }
+  async function toggleLlmConsolidate() {
+    const next = !(llmCfg?.consolidate ?? false)
+    const r = await rpc('setLlmConsolidate', { enabled: next })
+    if (r.ok && (r.value as { ok?: boolean })?.ok) {
+      const v = r.value as { persisted?: boolean }
+      await loadLlmCfg()
+      toast(v.persisted === false ? '已在本机生效（未能写入配置，重启后会回退）' : `LLM 整理已${next ? '开启' : '关闭'}`)
+    } else setState({ actionError: '保存 LLM 整理开关失败' })
+  }
+  useEffect(() => { void loadProfile(); void loadLlmCfg() }, [])
   const cfg = s.consolidCfg
   const capOn = (key: string) => ((cfg?.switches ?? {}) as Record<string, boolean>)[key] !== false
   async function setCfg(c: Record<string, unknown>) {
@@ -991,7 +1006,12 @@ function ConsolidationSection() {
           <div className="dsh-memory__sw" data-on={cfg.autoOnTurnEnd ?? false}
             onClick={() => void setCfg({ autoOnTurnEnd: !(cfg.autoOnTurnEnd ?? false) })} />
         </div>
-        {/* 定时整理 */}
+        {/* #109: LLM 整理开关 */}
+        <div className="dsh-memory__setting">
+          <div className="dsh-memory__st-lb">LLM 整理（实验）<div className="dsh-memory__st-ds">原文校验/语义合并/锚定主题/噪声语义改由模型判断；关闭时仅规则（清单预演不调用模型）</div></div>
+          <div className="dsh-memory__sw" data-on={llmCfg?.consolidate === true} onClick={() => void toggleLlmConsolidate()} />
+        </div>
+                {/* 定时整理 */}
         <div className="dsh-memory__setting">
           <div className="dsh-memory__st-lb">定时整理
             <div className="dsh-memory__st-ds">{cfg.enabled ? `下次运行：明天 ${String(cfg.hour).padStart(2, '0')}:00` : '关闭时不定期运行'}</div>
@@ -1090,7 +1110,7 @@ function ConsolidationSection() {
                 onClick={() => void applySelected()}>执行整理</button>
               <button type="button" className="dsh-memory__btn" onClick={() => setPreview(null)}>取消</button>
             </div>
-            <p className="dsh-memory__note">清单只是预览，现在还没有改动任何记忆；执行后 10 秒内可整批撤销。</p>
+            <p className="dsh-memory__note">清单只是预览（规则层，不调用模型），现在还没有改动任何记忆；执行后 10 秒内可整批撤销。LLM 整理在开启上方开关后于自动整理执行。</p>
           </div> : null}
         </div>
       </>}

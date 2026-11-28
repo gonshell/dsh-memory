@@ -22,11 +22,22 @@ export const Config = z.object({
   decaySweepIntervalMs: z.number(),
   inject: z.boolean(),
   llmProfile: z.boolean(),
-  llmConsolidate: z.boolean(),
+  llmConsolidate: z.boolean().volatile(),
   llmProvider: z.string().volatile(),
   llmModel: z.string().volatile(),
   llmTimeoutMs: z.number(),
 })
+
+/** 读取 volatile 布尔字段（T76/#109）。 */
+export function readVolatileBoolean(v: unknown): boolean | undefined {
+  if (v == null) return undefined
+  if (typeof v === 'boolean') return v
+  if (typeof v === 'object' && typeof (v as { get?: () => unknown }).get === 'function') {
+    const got = (v as { get: () => unknown }).get()
+    return typeof got === 'boolean' ? got : undefined
+  }
+  return undefined
+}
 
 /** 读取 volatile 配置字段的当前值（volatile 字段在 apply 时是引用对象）。 */
 export function readVolatileString(v: unknown): string | undefined {
@@ -62,7 +73,7 @@ export interface MemoryConfig {
   /** T72（DSH-18 §2.4）: 描述段 LLM 生成开关（默认 true；失败静默退回模板）。 */
   llmProfile?: boolean
   /** T73~T75/T62：整理能力 LLM 开关（默认关；自动整理不静默产生模型调用，bug#106）。 */
-  llmConsolidate?: boolean
+  llmConsolidate?: VolatileLike<boolean>
   /** 可选：覆盖默认模型路由（缺省取 agentDefaultModel 当前选择）。 */
   llmProvider?: VolatileLike<string>
   llmModel?: VolatileLike<string>
@@ -124,7 +135,7 @@ export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {
     decaySweepIntervalMs: config.decaySweepIntervalMs ?? DEFAULT_OPTIONS.decaySweepIntervalMs,
     inject: config.inject ?? DEFAULT_OPTIONS.inject,
     llmProfile: config.llmProfile ?? DEFAULT_OPTIONS.llmProfile,
-    llmConsolidate: config.llmConsolidate ?? DEFAULT_OPTIONS.llmConsolidate,
+    llmConsolidate: readVolatileBoolean(config.llmConsolidate) ?? DEFAULT_OPTIONS.llmConsolidate,
     llmProvider: readVolatileString(config.llmProvider),
     llmModel: readVolatileString(config.llmModel),
     llmTimeoutMs: config.llmTimeoutMs ?? DEFAULT_OPTIONS.llmTimeoutMs,

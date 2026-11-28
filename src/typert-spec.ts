@@ -209,7 +209,18 @@ export function createMemoryRemoteInfo() {
           defaultRoute: z.object({ provider: z.string(), model: z.string() }).nullable(),
           providers: z.array(z.object({ id: z.string(), models: z.array(z.string()) })),
           custom: z.object({ provider: z.string(), model: z.string() }).nullable(),
+          consolidate: z.boolean(),
         }) },
+      },
+
+
+      'dsh-memory/setLlmConsolidate': {
+        service: 'memoryRemote', description: '#109: enable/disable LLM-based consolidation capabilities (persisted to profile patch).',
+        implementation: 'setLlmConsolidate', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ enabled: z.boolean().optional() }), 'dsh-memory/types#SetLlmConsolidateInput'),
+          strictCodec: codec(() => z.object({ enabled: z.boolean().optional() }).strict(), 'dsh-memory/types#SetLlmConsolidateInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#SetLlmConsolidateResult', create: () => z.object({ ok: z.boolean(), persisted: z.boolean() }) },
       },
       'dsh-memory/setLlmRoute': {
         service: 'memoryRemote', description: 'T76: set/clear the manual LLM route (null clears → use DSH default) via settings.',

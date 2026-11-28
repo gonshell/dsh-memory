@@ -4,6 +4,14 @@
 
 ---
 
+## v0.14.20 (2026-11-29) — 审查 v0.14.19 修复（#109/#110）
+
+- **#109（P2）LLM 整理面板可达**：记忆整理设置区新增「LLM 整理（实验）」开关（如实说明关闭时仅规则、预演不调用模型）；`getLlmOptions` 增加 `consolidate`，新增 RPC `setLlmConsolidate({enabled})`（写 profile patch，返回 persisted；24 个端点）；`llmConsolidate` 改为 volatile 配置，切换即时生效；预演仍规则层 0 次 LLM 调用（#104 不回退）。
+- **#110（P3）patch 值类型/白名单**：写入值统一 `JSON.stringify` 加双引号（`123`/`true`/`null` 不再被 YAML 解析成非字符串）；白名单放宽为 `^[A-Za-z0-9@/][A-Za-z0-9._@/-]{0,63}$`（允许 `deepseek-ai/DeepSeek-V3` 类 id），仍拒绝空白/冒号/#/引号/换行。
+- 回归：双 tsc、build、smoke（24 descriptors、#109 开关持久化/面板可达断言、#110 引号与 / 断言）、noise-gate、profile-aggregate、render-xss 全绿。
+
+---
+
 ## v0.14.19 (2026-11-29) — 审查 v0.14.18 修复（#103~#108）
 
 - **#103（P1）** patch 写入防 YAML 注入：provider/model 白名单 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`（拒绝空白/冒号/#/换行/引号），非法输入直接拒绝且不改文件；写前自动备份 `.bak-<ts>`，原子替换。

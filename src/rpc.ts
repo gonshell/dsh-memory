@@ -87,6 +87,8 @@ export class MemoryRemote extends TypertRemoteService {
    * settings 写入后 volatile 配置的传播可能滞后或被宿主忽略，若立刻重读会「跳回 DSH 默认」。
    */
   private manualRoute?: { provider: string; model: string } | null
+  /** #109：llmConsolidate 的设置页覆盖值（进程内立即生效）。 */
+  private consolidateOverride?: boolean
 
   constructor(ctx: Context, store: MemoryStore, service?: import('./service.ts').MemoryService, sessions?: SessionLookup, llmOptions?: () => LlmOptions) {
     super(ctx, 'memoryRemote', { namespace: 'dsh-memory' })
@@ -98,10 +100,11 @@ export class MemoryRemote extends TypertRemoteService {
 
   private currentLlm(): LlmOptions {
     const base = this.llmOptions?.() ?? { enabled: false, consolidate: false, timeoutMs: 5000 }
+    const consolidate = this.consolidateOverride ?? base.consolidate === true
     if (this.manualRoute !== undefined) {
-      return { ...base, provider: this.manualRoute?.provider, model: this.manualRoute?.model }
+      return { ...base, consolidate, provider: this.manualRoute?.provider, model: this.manualRoute?.model }
     }
-    return base
+    return { ...base, consolidate }
   }
 
   /** T76：AI 模型设置数据（优先级：手动指定 > DSH 全局默认 > 未配置）。 */
@@ -143,7 +146,7 @@ export class MemoryRemote extends TypertRemoteService {
       custom,
       providers: providers.map((p) => ({ id: p.id, models: p.models.length })),
     })
-    return { current, source, defaultRoute, providers, custom }
+    return { current, source, defaultRoute, providers, custom, consolidate: this.currentLlm().consolidate === true }
   }
 
   /**
@@ -467,6 +470,48 @@ export class MemoryRemote extends TypertRemoteService {
       diag('profile-llm/error', { kind, scopeKey, route, message: err instanceof Error ? err.message : String(err) })
       return { paragraph: template, source: 'template' as const }
     }
+  }
+
+  /** #109：开启/关闭整理能力 LLM（写入 profile patch；persisted 表示是否持久化）。 */
+  async setLlmConsolidate(input: { enabled?: boolean } = {}) {
+    const enabled = input.enabled === true
+    const ctxAny = this.ctx as unknown as { get?: (n: string) => unknown }
+    try {
+      const editor = ctxAny.get?.('configEditor') as { documentPath?: string } | undefined
+      const path = editor?.documentPath
+      if (path) {
+        const fs = await import('node:fs/promises')
+        const { updateLlmConsolidateInPatchText } = await import('./patch-edit.ts')
+        const before = await fs.readFile(path, 'utf8')
+        const after = updateLlmConsolidateInPatchText(before, enabled)
+        if (after !== before) {
+          try { await fs.copyFile(path, `${path}.bak-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`) } catch { /* best-effort */ }
+          const tmp = `${path}.tmp`
+          await fs.writeFile(tmp, after, { mode: 0o600 })
+          await fs.rename(tmp, path)
+        }
+        this.consolidateOverride = enabled
+        diag('llm/consolidate-saved', { via: 'patch-file', enabled })
+        probeLlm(this.ctx, this.currentLlm())
+        return { ok: true, persisted: true }
+      }
+    } catch (err) {
+      diag('llm/consolidate-error', { via: 'patch-file', message: err instanceof Error ? err.message : String(err) })
+    }
+    try {
+      const settings = ctxAny.get?.('settings') as { update?: (ns: string, p: object) => Promise<void> } | undefined
+      if (typeof settings?.update === 'function') {
+        await settings.update('dsh-memory', { llmConsolidate: enabled })
+        this.consolidateOverride = enabled
+        diag('llm/consolidate-saved', { via: 'settings', enabled })
+        return { ok: true, persisted: true }
+      }
+    } catch (err) {
+      diag('llm/consolidate-error', { via: 'settings', message: err instanceof Error ? err.message : String(err) })
+    }
+    this.consolidateOverride = enabled
+    diag('llm/consolidate-memory-only', { enabled })
+    return { ok: true, persisted: false }
   }
 
   getDiagnostics() {

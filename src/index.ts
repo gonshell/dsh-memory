@@ -7,7 +7,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { resolveConfig, readVolatileString, Config, type MemoryConfig } from './config.ts'
+import { resolveConfig, readVolatileString, readVolatileBoolean, Config, type MemoryConfig } from './config.ts'
 import { defaultDbPath, openStore, type MemoryKind, type ScopeType } from './store.ts'
 import { MemoryService , escapeUnsafeText } from './service.ts'
 import { registerCapture } from './capture.ts'
@@ -346,7 +346,7 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
   // T72/T76（DSH-18 §2.4/§2.11.2）: LLM 选项按需读取（volatile 字段可在运行期由设置页改写）
   const llmOptions = () => ({
     enabled: options.llmProfile,
-    consolidate: options.llmConsolidate,
+    consolidate: readVolatileBoolean((config as MemoryConfig).llmConsolidate) ?? options.llmConsolidate,
     provider: readVolatileString((config as MemoryConfig).llmProvider),
     model: readVolatileString((config as MemoryConfig).llmModel),
     timeoutMs: options.llmTimeoutMs,

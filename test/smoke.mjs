@@ -558,13 +558,19 @@ for (const bad of ['a: b', 'prov # comment', 'p\n    - id: evil', 'x"y', '']) {
 assert.equal(readFileSync(patchTmp, 'utf8'), beforeInject, 'bug#103: 非法输入不修改 patch 文件')
 assert.ok(!beforeInject.includes('id: evil'), 'bug#103: 不会向 profile 注入任意 entry')
 const patched = readFileSync(patchTmp, 'utf8')
-assert.ok(patched.includes('        llmProvider: workbuddy\n        llmModel: hy4flash-free'), 'T76: 写进 dsh-memory 自己的 config（缩进正确）')
+assert.ok(patched.includes('        llmProvider: "workbuddy"\n        llmModel: "hy4flash-free"'), 'bug#110: 值加双引号（YAML 字符串，缩进正确）')
 assert.ok(!patched.includes('typert-gateway\n  name: "@deepseek-ai/dsh-api-gateway"\n  config:\n    llmProvider'), 'T76: 不得把配置写到下一个 top-level entry（曾导致网关重载/重连）')
 assert.equal((await patchRemote.getLlmOptions()).source, 'manual', 'T76: patch 写入后立即 manual（不跳回）')
 assert.equal((await patchRemote.setLlmRoute({ provider: null, model: null })).ok, true, 'T76: 清除成功')
 const clearedPatch = readFileSync(patchTmp, 'utf8')
 assert.ok(!clearedPatch.includes('llmProvider:') && !clearedPatch.includes('llmModel:'), 'T76: 清除时从 patch 删除 llmProvider/llmModel')
 assert.ok(clearedPatch.includes('        enabled: true\n        topK: 4'), 'T76: 其余 config 字节保持不变')
+// bug#110：白名单放宽到 / 与 @（合法 model id），且数字/布尔字面量被引号保护为字符串
+const idRemote = new MemoryRemote(patchCtx, svc.store, undefined, undefined, () => ({ enabled: true, timeoutMs: 5000 }))
+assert.equal((await idRemote.setLlmRoute({ provider: 'deepseek-ai/DeepSeek-V3', model: '123' })).ok, true, 'bug#110: 含 / 的合法 id 可保存')
+const idSaved = readFileSync(patchTmp, 'utf8')
+assert.ok(idSaved.includes('llmProvider: "deepseek-ai/DeepSeek-V3"') && idSaved.includes('llmModel: "123"'), 'bug#110: / 允许 + 数字加引号仍是字符串')
+await idRemote.setLlmRoute({ provider: null, model: null })
 assert.equal((await patchRemote.getLlmOptions()).source, 'default', 'T76: 清除后回到 DSH 默认')
 await patchRemote.setLlmRoute({ provider: 'workbuddy', model: 'hy4flash-free' })
 await patchRemote.setLlmRoute({ provider: 'workbuddy', model: 'hy4flash-free' })
@@ -594,6 +600,16 @@ const m105b = svc.store.add({ text: '105 合并测试乙：用 pnpm 安装依赖
 const sel105 = applyConsolidationSelection(svc.store, { merge: [{ keptId: m105a, mergedIds: [m105b], mergedText: '105 合并测试：统一用 pnpm 管理并安装依赖' }] })
 assert.ok(sel105.applied >= 1, 'bug#105: 勾选执行合并成功')
 assert.equal(svc.store.get(m105a).text, '105 合并测试：统一用 pnpm 管理并安装依赖', 'bug#105: 面板路径写回 mergedText')
+// #109（P2）：LLM 整理开关——面板可达 + patch 持久化 + 预演仍 0 次调用
+assert.equal((await patchRemote.getLlmOptions()).consolidate, false, '#109: 默认 llmConsolidate=false')
+const cons = await patchRemote.setLlmConsolidate({ enabled: true })
+assert.equal(cons.ok, true, '#109: 开启 LLM 整理成功')
+assert.equal(cons.persisted, true, '#109: 开关写入 patch 持久化')
+assert.ok(readFileSync(patchTmp, 'utf8').includes('llmConsolidate: true'), '#109: patch 写入 llmConsolidate: true')
+assert.equal((await patchRemote.getLlmOptions()).consolidate, true, '#109: getLlmOptions.consolidate=true')
+await patchRemote.setLlmConsolidate({ enabled: false })
+assert.equal((await patchRemote.getLlmOptions()).consolidate, false, '#109: 关闭生效')
+assert.ok(clientSrc.includes('LLM 整理（实验）') && clientSrc.includes("rpc('setLlmConsolidate'"), '#109: 面板暴露开关（如实说明）')
 // 端点契约：新端点结果必须能过 strict codec
 const genDesc = TYPERT.invocations.find((d) => d.method === 'generateProfileParagraph')
 assert.ok(genDesc?.result?.create, 'generateProfileParagraph descriptor registered')
@@ -611,7 +627,7 @@ const info = { descriptors: TYPERT.invocations }
 assert.equal(TYPERT.package, 'dsh-memory')
 assert.equal(TYPERT.face, 'host')
 assert.ok(reflectProvides.memoryRemote, 'memoryRemote service provided via reflect.provide')
-assert.equal(info.descriptors.length, 23) // +consolidate +applyConsolidate +generateProfileParagraph +getLlmOptions +setLlmRoute +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
+assert.equal(info.descriptors.length, 24) // +consolidate +applyConsolidate +generateProfileParagraph +getLlmOptions +setLlmRoute +setLlmConsolidate +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
 // endpoint coverage asserted via allDescriptors above
 const remote = new MemoryRemote(svc.ctx ?? { reflect: { provide: () => () => {} } }, svc.store)
 const listed = remote.listMemories({ page: 1, pageSize: 10 })
@@ -683,8 +699,8 @@ assert.deepEqual(allDescriptors, [
     'dsh-memory/getVersion', 'dsh-memory/listMemories', 'dsh-memory/mutateMemory',
     'dsh-memory/previewRecall', 'dsh-memory/profileConfirmSlot', 'dsh-memory/profileEdit',
     'dsh-memory/profileIgnoreSlot', 'dsh-memory/rollback', 'dsh-memory/setConsolidationConfig',
-    'dsh-memory/setLlmRoute',
-], 'all 23 endpoints claimed by Typert descriptors (gateway dispatch)')
+    'dsh-memory/setLlmConsolidate', 'dsh-memory/setLlmRoute',
+], 'all 24 endpoints claimed by Typert descriptors (gateway dispatch)')
 // BUG #76: single source of truth — client routing sets must equal descriptors.
 assert.deepEqual([...GATEWAY_METHODS].sort(), TYPERT.invocations.map(d => d.method).sort(), 'GATEWAY_METHODS === typert descriptors')
 assert.deepEqual([...NO_ARG_METHODS].sort(), TYPERT.invocations.filter(d => d.parameters.length === 0).map(d => d.method).sort(), 'NO_ARG_METHODS === zero-param descriptors')

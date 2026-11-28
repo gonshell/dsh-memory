@@ -10,7 +10,7 @@
 
 /** bug#103：provider/model 白名单（YAML 安全标量，禁止空白/冒号/#/换行）。 */
 export function isSafeRouteToken(v: string): boolean {
-  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(v)
+  return /^[A-Za-z0-9@/][A-Za-z0-9._@/-]{0,63}$/.test(v)
 }
 
 function indentOf(line: string): number {
@@ -44,14 +44,43 @@ export function updateLlmRouteInPatchText(text: string, provider: string, model:
     const cfg = block.findIndex((ln) => /^\s*config\s*:\s*$/.test(ln))
     if (cfg !== -1) {
       const keyIndent = ' '.repeat(indentOf(block[cfg]) + 2)
-      block.splice(cfg + 1, 0, `${keyIndent}llmProvider: ${provider}`, `${keyIndent}llmModel: ${model}`)
+      block.splice(cfg + 1, 0, `${keyIndent}llmProvider: ${JSON.stringify(provider)}`, `${keyIndent}llmModel: ${JSON.stringify(model)}`)
     } else {
       const nameIdx = block.findIndex((ln) => /^\s*name\s*:/.test(ln))
       const at = nameIdx === -1 ? block.length : nameIdx + 1
       const cfgIndent = ' '.repeat(entryIndent + 2)
       const keyIndent = ' '.repeat(entryIndent + 4)
-      block.splice(at, 0, `${cfgIndent}config:`, `${keyIndent}llmProvider: ${provider}`, `${keyIndent}llmModel: ${model}`)
+      block.splice(at, 0, `${cfgIndent}config:`, `${keyIndent}llmProvider: ${JSON.stringify(provider)}`, `${keyIndent}llmModel: ${JSON.stringify(model)}`)
     }
+  }
+  return [...lines.slice(0, start), ...block, ...lines.slice(end)].join('\n')
+}
+
+
+/** T76/#109：设置/清除 dsh-memory 的 llmConsolidate（布尔写入为 true/false 字面量）。 */
+export function updateLlmConsolidateInPatchText(text: string, enabled: boolean): string {
+  const lines = text.split('\n')
+  const start = lines.findIndex((ln) => /^\s*-\s*id:\s*dsh-memory\s*$/.test(ln))
+  if (start === -1) return text
+  const entryIndent = indentOf(lines[start])
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i++) {
+    const ln = lines[i]
+    if (!ln.trim()) continue
+    if (indentOf(ln) <= entryIndent) { end = i; break }
+  }
+  const block: string[] = []
+  for (let i = start; i < end; i++) {
+    if (/^\s*llmConsolidate\s*:/.test(lines[i])) continue
+    block.push(lines[i])
+  }
+  const cfg = block.findIndex((ln) => /^\s*config\s*:\s*$/.test(ln))
+  const keyIndent = cfg !== -1 ? ' '.repeat(indentOf(block[cfg]) + 2) : ' '.repeat(entryIndent + 4)
+  if (cfg !== -1) block.splice(cfg + 1, 0, `${keyIndent}llmConsolidate: ${enabled ? 'true' : 'false'}`)
+  else {
+    const nameIdx = block.findIndex((ln) => /^\s*name\s*:/.test(ln))
+    const at = nameIdx === -1 ? block.length : nameIdx + 1
+    block.splice(at, 0, `${' '.repeat(entryIndent + 2)}config:`, `${keyIndent}llmConsolidate: ${enabled ? 'true' : 'false'}`)
   }
   return [...lines.slice(0, start), ...block, ...lines.slice(end)].join('\n')
 }
