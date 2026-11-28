@@ -16,6 +16,13 @@ export interface MemoryConfig {
   valueThreshold?: number
   decaySweepIntervalMs?: number
   inject?: boolean
+  /** T72（DSH-18 §2.4）: 描述段 LLM 生成开关（默认 true；失败静默退回模板）。 */
+  llmProfile?: boolean
+  /** 可选：覆盖默认模型路由（缺省取 agentDefaultModel 当前选择）。 */
+  llmProvider?: string
+  llmModel?: string
+  /** LLM 描述段超时（默认 5000ms，SPEC §2.4.2）。 */
+  llmTimeoutMs?: number
 }
 
 export interface MemoryOptions {
@@ -32,6 +39,10 @@ export interface MemoryOptions {
   valueThreshold: number
   decaySweepIntervalMs: number
   inject: boolean
+  llmProfile: boolean
+  llmProvider?: string
+  llmModel?: string
+  llmTimeoutMs: number
 }
 
 export const DEFAULT_OPTIONS: MemoryOptions = {
@@ -47,6 +58,8 @@ export const DEFAULT_OPTIONS: MemoryOptions = {
   valueThreshold: 0.3,
   decaySweepIntervalMs: 86_400_000, // daily
   inject: true,
+  llmProfile: true,
+  llmTimeoutMs: 5000,
 }
 
 export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {
@@ -63,5 +76,9 @@ export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {
     valueThreshold: config.valueThreshold ?? DEFAULT_OPTIONS.valueThreshold,
     decaySweepIntervalMs: config.decaySweepIntervalMs ?? DEFAULT_OPTIONS.decaySweepIntervalMs,
     inject: config.inject ?? DEFAULT_OPTIONS.inject,
+    llmProfile: config.llmProfile ?? DEFAULT_OPTIONS.llmProfile,
+    llmProvider: config.llmProvider,
+    llmModel: config.llmModel,
+    llmTimeoutMs: config.llmTimeoutMs ?? DEFAULT_OPTIONS.llmTimeoutMs,
   }
 }

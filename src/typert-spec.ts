@@ -185,8 +185,19 @@ export function createMemoryRemoteInfo() {
             confidence: z.enum(['strong', 'weak']), conflicts: z.array(z.string()),
           })),
           projects: z.array(z.object({ scopeKey: z.string(), name: z.string(),
-            slots: z.array(z.record(z.string(), z.any())), memories: z.number(), anchoredFiles: z.number() })),
+            slots: z.array(z.record(z.string(), z.any())), memories: z.number(), anchoredFiles: z.number(),
+            desc: z.string().optional() })),
           paragraph: z.string(),
+        }) },
+      },
+      'dsh-memory/generateProfileParagraph': {
+        service: 'memoryRemote', description: 'T72 (DSH-18 §2.4): lazy LLM-generated profile paragraph with source_digest cache and silent template fallback (never errors).',
+        implementation: 'generateProfileParagraph', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ kind: z.enum(['user', 'project']).optional(), scopeKey: z.string().optional() }), 'dsh-memory/types#GenerateProfileDescInput'),
+          strictCodec: codec(() => z.object({ kind: z.enum(['user', 'project']).optional(), scopeKey: z.string().optional() }).strict(), 'dsh-memory/types#GenerateProfileDescInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#GenerateProfileDescResult', create: () => z.object({
+          paragraph: z.string(), source: z.enum(['llm', 'cache', 'template']),
         }) },
       },
       'dsh-memory/profileConfirmSlot': {

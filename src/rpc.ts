@@ -11,7 +11,8 @@ import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-
 import type { MemoryStore, MemoryRow } from './store.ts'
 import { diag } from './diag.ts'
 import { runConsolidation, applyConsolidationSelection, type SessionLookup, type ConsolidateSelection } from './consolidate.ts'
-import { aggregateProfile, renderProfileParagraph, type Profile } from './profile.ts'
+import { aggregateProfile, renderProfileParagraph, renderProjectParagraph, type Profile } from './profile.ts'
+import { generateProfileDesc, profileDigest, type ProfileLabel } from './profile-llm.ts'
 import { readFileSync } from 'node:fs'
 
 const PLUGIN_VERSION_REMOTE: string = (() => {
@@ -33,11 +34,64 @@ export class MemoryRemote extends TypertRemoteService {
   readonly store: MemoryStore
   private readonly service?: import('./service.ts').MemoryService
   private readonly sessions?: SessionLookup
-  constructor(ctx: Context, store: MemoryStore, service?: import('./service.ts').MemoryService, sessions?: SessionLookup) {
+  /** T72（DSH-18 §2.4）：描述段 LLM 选项（undefined = 未启用 LLM，只用模板兜底）。 */
+  private readonly llm?: { enabled: boolean; provider?: string; model?: string; timeoutMs: number }
+
+  constructor(ctx: Context, store: MemoryStore, service?: import('./service.ts').MemoryService, sessions?: SessionLookup, llm?: { enabled: boolean; provider?: string; model?: string; timeoutMs: number }) {
     super(ctx, 'memoryRemote', { namespace: 'dsh-memory' })
     this.store = store
     this.service = service
     this.sessions = sessions
+    this.llm = llm
+  }
+
+  /** T72: 默认模型路由（插件配置优先，否则取宿主 agentDefaultModel 当前选择）。 */
+  private resolveLlmRoute(): { provider: string; model: string } | null {
+    if (this.llm?.provider && this.llm?.model) return { provider: this.llm.provider, model: this.llm.model }
+    try {
+      const sel = (this.ctx as unknown as { get?: (name: string) => { currentSelection?: () => { provider?: string; model?: string } } }).get?.('agentDefaultModel')?.currentSelection?.()
+      if (sel?.provider && sel.model) return { provider: String(sel.provider), model: String(sel.model) }
+    } catch { /* fail-open：无宿主默认模型时退回模板 */ }
+    return null
+  }
+
+  /** T72: 用户画像描述段输入（与 getProfile 的 6 槽位聚合完全同源）。 */
+  private userDescSource() {
+    const rows = this.store.activeMemories().filter((m) => !m.noise) // 约束②：噪声不参与画像
+    const profile = aggregateProfile(rows, (slotKey) => this.store.ignoredSlots().includes(slotKey))
+    const labels: ProfileLabel[] = profile.user.map((p) => ({
+      slot_key: p.slot_key, name: p.name, value: p.value, evidence: p.evidence.length, confidence: p.confidence,
+    }))
+    return { labels, template: renderProfileParagraph(profile.user), digest: profileDigest({ kind: 'user', labels }) }
+  }
+
+  /** T72: 项目画像描述段输入（技术栈/团队约定/已知陷阱；已知陷阱必须保留）。 */
+  private projectDescSource(scopeKey: string) {
+    const rows = this.store.activeMemories().filter((m) => !m.noise && m.scope_type === 'project' && m.scope_key === scopeKey)
+    const name = scopeKey.split('/').filter(Boolean).pop() ?? scopeKey
+    const tech = new Map<string, number>()
+    const pkgs = new Map<string, number>()
+    const tests = new Map<string, number>()
+    const fmts = new Map<string, number>()
+    const pits: string[] = []
+    for (const r of rows) {
+      for (const m of r.text.matchAll(/(SQLite|FTS5|Node(?:\.js)?|React|Vite|TypeScript|esbuild|Cordis)/gi)) tech.set(m[1], (tech.get(m[1]) ?? 0) + 1)
+      const pkg = r.text.match(/(pnpm|yarn|npm|cargo|pip|poetry)/i); if (pkg) pkgs.set(pkg[1], (pkgs.get(pkg[1]) ?? 0) + 1)
+      const tf = r.text.match(/(vitest|jest|pytest|mocha)/i); if (tf) tests.set(tf[1], (tests.get(tf[1]) ?? 0) + 1)
+      const fmt = r.text.match(/(biome|prettier|eslint|ruff|black)/i); if (fmt) fmts.set(fmt[1], (fmts.get(fmt[1]) ?? 0) + 1)
+      if (r.kind === 'lesson') pits.push(r.text.slice(0, 80))
+    }
+    const sum = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0)
+    const labels: ProfileLabel[] = []
+    if (tech.size) labels.push({ name: '技术栈', value: [...tech.keys()].join('、'), evidence: sum(tech), confidence: 'strong' })
+    const conv: string[] = []
+    if (pkgs.size) conv.push(`包管理用 ${[...pkgs.keys()].join('、')}`)
+    if (tests.size) conv.push(`测试用 ${[...tests.keys()].join('、')}`)
+    if (fmts.size) conv.push(`格式化用 ${[...fmts.keys()].join('、')}`)
+    if (conv.length) labels.push({ name: '团队约定', value: conv.join('、'), evidence: sum(pkgs) + sum(tests) + sum(fmts), confidence: 'strong' })
+    const template = renderProjectParagraph(labels, pits)
+    const digest = profileDigest({ kind: 'project', scopeKey, labels, pits })
+    return { name, path: scopeKey, labels, pits, template, digest }
   }
 
   listMemories(input: { kind?: string; tier?: string; state?: string; query?: string; page?: number; pageSize?: number } = {}) {
@@ -154,7 +208,11 @@ export class MemoryRemote extends TypertRemoteService {
           const tech = r.text.match(/(SQLite|Node(?:\.js)?|React|Vite|TypeScript|esbuild|pnpm|Vitest)/i)
           if (tech) slots.tech_stack = slots.tech_stack ? slots.tech_stack : tech[1]
         }
-        return { scopeKey, name, slots: [slots], memories: list.length, anchoredFiles: anchored }
+        // T72（DSH-18 §2.4）: 项目描述段——缓存指纹一致复用 LLM 文案，否则模板兜底。
+        const descSource = this.projectDescSource(scopeKey)
+        const descCache = this.store.getProfileDesc('project', scopeKey)
+        const desc = descCache && descCache.digest === descSource.digest ? descCache.text : descSource.template
+        return { scopeKey, name, slots: [slots], memories: list.length, anchoredFiles: anchored, desc }
       })
     // BUG #69: expose noise samples (layer-3 feedback loop — tuning source).
     const noiseSamples = this.store.db
@@ -173,7 +231,59 @@ export class MemoryRemote extends TypertRemoteService {
         }
       }
     } catch { /* fail-open */ }
-    return { ...profile, projects, paragraph: renderProfileParagraph(profile.user), noiseSamples, currentWorkspace }
+    // T72（DSH-18 §2.4）: 描述段——缓存指纹一致用 LLM 结果，否则模板（首屏不阻塞 LLM）。
+    const labels: ProfileLabel[] = profile.user.map((p) => ({
+      slot_key: p.slot_key, name: p.name, value: p.value, evidence: p.evidence.length, confidence: p.confidence,
+    }))
+    const digest = profileDigest({ kind: 'user', labels })
+    const userCache = this.store.getProfileDesc('user')
+    const paragraph = userCache && userCache.digest === digest ? userCache.text : renderProfileParagraph(profile.user)
+    return { ...profile, projects, paragraph, noiseSamples, currentWorkspace }
+  }
+
+  /**
+   * T72（DSH-18 §2.4）：惰性生成描述段（打开「认知」Tab 时调用）。
+   * 缓存命中 → 直接复用；否则 LLM（5s 超时）+ 输出校验；任何失败静默退回模板，绝不报错。
+   */
+  async generateProfileParagraph(input: { kind?: string; scopeKey?: string } = {}) {
+    const kind: 'user' | 'project' = input.kind === 'project' ? 'project' : 'user'
+    const scopeKey = kind === 'project' ? String(input.scopeKey ?? '') : ''
+    let labels: ProfileLabel[]
+    let template: string
+    let digest: string
+    let pits: string[] = []
+    let project: { name: string; path: string } | undefined
+    if (kind === 'user') {
+      const src = this.userDescSource()
+      labels = src.labels; template = src.template; digest = src.digest
+    } else {
+      const src = this.projectDescSource(scopeKey)
+      labels = src.labels; template = src.template; digest = src.digest; pits = src.pits
+      project = { name: src.name, path: src.path }
+    }
+    const cached = this.store.getProfileDesc(kind, scopeKey)
+    if (cached && cached.digest === digest) return { paragraph: cached.text, source: 'cache' as const }
+    try {
+      if (!this.llm?.enabled) throw new Error('profile llm disabled')
+      const llm = (this.ctx as unknown as { llm?: { stream?: (o: unknown) => AsyncIterable<unknown> } }).llm
+      if (typeof llm?.stream !== 'function') throw new Error('llm service unavailable')
+      const route = this.resolveLlmRoute()
+      if (!route) throw new Error('no model route')
+      const baseInput = { labels, pits }
+      const desc = await generateProfileDesc({
+        input: kind === 'user' ? { kind, labels } : { kind, scopeKey, labels, pits },
+        project,
+        route,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- host stream bound to its runtime
+        streamFn: (options) => (llm.stream as (o: unknown) => AsyncIterable<any>).call(llm, options),
+        timeoutMs: this.llm.timeoutMs,
+      })
+      this.store.setProfileDesc(kind, scopeKey, digest, desc)
+      return { paragraph: desc, source: 'llm' as const }
+    } catch {
+      // 降级兜底：LLM 不可用/超时/输出不合格 → 模板，不向用户报错
+      return { paragraph: template, source: 'template' as const }
+    }
   }
 
   getDiagnostics() {
@@ -403,12 +513,12 @@ Object.defineProperty(MemoryRemote.prototype, REMOTE_METHOD_DESCRIPTOR, {
  * Register the read-only remote namespace. Returns a disposer if the context
  * supports provide; callers may ignore it (Cordis unloads services with fiber).
  */
-export function registerMemoryRemote(ctx: Context, store: MemoryStore, service?: import('./service.ts').MemoryService, sessions?: SessionLookup): () => void {
+export function registerMemoryRemote(ctx: Context, store: MemoryStore, service?: import('./service.ts').MemoryService, sessions?: SessionLookup, llm?: { enabled: boolean; provider?: string; model?: string; timeoutMs: number }): () => void {
   diag('remote/register-start')
   // TypertRemoteService constructor registers itself via reflect.provide AND
   // sets typertRemote = bindTypertRemote(this, 'memoryRemote',
   // {namespace:'dsh-memory'}) — consistent receiver for gateway readBinding.
-  const remote = new MemoryRemote(ctx, store, service, sessions)
+  const remote = new MemoryRemote(ctx, store, service, sessions, llm)
   const info = createMemoryRemoteInfo()
   ;(remote as unknown as { info: unknown }).info = info
   diag('remote/provided', { name: remote.name, namespace: remote.typertRemote.namespace })

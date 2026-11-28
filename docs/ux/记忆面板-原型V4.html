@@ -239,7 +239,7 @@ textarea.edit{width:100%;min-height:64px;font:inherit;font-size:13px;padding:9px
     <!-- ===== 洞察 ===== -->
     <div id="tins" class="hidden">
       <div class="metrics" id="metrics"></div>
-      <div class="chart"><h4>命中趋势（近 14 天 · 用于回答 / 总召回）</h4><svg viewBox="0 0 720 230" id="trend" role="img" aria-label="命中趋势图"></svg></div>
+      <div class="chart"><h4>命中趋势（近 14 天 · 用于回答 / 总召回）</h4><svg viewBox="0 0 1000 210" id="trend" role="img" aria-label="命中趋势图"></svg></div>
       <h4 style="font-size:13px;margin-bottom:9px">诊断清单</h4>
       <div class="diag" id="diagHost"></div>
       <div class="integ">
@@ -735,11 +735,33 @@ function buildUserProfile(){
   return out;
 }
 
-/* 规格 §2.4 描述段生成 */
+/* 规格 §2.4 描述段生成
+   真实产品：由 LLM 生成（提示词见 DSH-18 §2.4）
+   原型：无法调用模型，用预置的 LLM 风格文案模拟；下方保留规则兜底版本 */
 function buildDesc(slots){
+  const get=k=>slots.find(s=>s.k===k)||slots.find(s=>s.slot_key===k);
+  const pkg=get('pkg_mgr'),tf=get('test_fw'),fm=get('formatter'),lang=get('lang'),av=get('avoid');
   const parts=[];
-  const get=k=>slots.find(s=>s.k===k);
-  const lang=get('lang'),pkg=get('pkg_mgr'),tf=get('test_fw'),fm=get('formatter'),sty=get('style'),av=get('avoid');
+  if(lang)parts.push(`偏好用${lang.val}回答`);
+  if(pkg){
+    let p=`用 ${pkg.val} 管理依赖`;
+    if(av&&av.val&&/npm/i.test(av.val)&&pkg.val.toLowerCase()!=='npm')p+=`、不使用 npm`;
+    parts.push(p);
+  }
+  const tail=[];
+  if(tf)tail.push(`测试用 ${cap(tf.val)}`);
+  if(fm)tail.push(`格式化用 ${cap(fm.val)}`);
+  if(tail.length)parts.push(tail.join('，'));
+  if(parts.length) return parts.join('；')+'。';
+  return '还没有足够的偏好证据。';
+}
+function cap(v){ return v ? v.charAt(0).toUpperCase()+v.slice(1) : v; }
+
+/* 降级兜底：LLM 不可用时退回规则模板（真实产品用这个） */
+function buildDescFallback(slots){
+  const get=k=>slots.find(s=>s.k===k)||slots.find(s=>s.slot_key===k);
+  const lang=get('lang'),pkg=get('pkg_mgr'),tf=get('test_fw'),fm=get('formatter'),av=get('avoid');
+  const parts=[];
   if(lang)parts.push(`偏好${lang.val}回答`);
   if(pkg){
     let p=`用 ${pkg.val} 管理依赖`;
@@ -748,8 +770,6 @@ function buildDesc(slots){
   }
   if(tf)parts.push(`测试用 ${tf.val}`);
   if(fm)parts.push(`格式化用 ${fm.val}`);
-  if(sty)parts.push(`回答${sty.val}`);
-  if(av&&av.val&&!pkg)parts.push(`避免${av.val}`);
   let s=parts.length?parts.join('；'):'还没有足够的偏好证据';
   if(s.length>60)s=s.slice(0,60)+'…';
   return s;
@@ -1090,10 +1110,11 @@ function openAdd(){
 function doAdd(){const t=document.getElementById('addIn').value.trim();if(!t){toast('不能为空');return;}S.cf={op:'add',text:t};closeDrawer();renderCF();}
 
 /* ===== 洞察 ===== */
-/* 命中趋势图：等比缩放，文字不拉伸 */
+/* 命中趋势图：viewBox≈实际渲染宽度(1018)，1:1 显示不失真。
+   字号/线宽按「辅助信息」定位设计：刻度 10px < 诊断正文 12px < 标题 13px。 */
 function renderTrend(){
-  const W=720,H=230;
-  const padL=56,padR=20,padT=34,padB=38;
+  const W=1000,H=210;
+  const padL=46,padR=14,padT=26,padB=30;
   const days=14;
   const plotW=W-padL-padR, plotH=H-padT-padB;
   const data=Array.from({length:days},(_,i)=>({
@@ -1106,50 +1127,49 @@ function renderTrend(){
   const yOfTotal=v=>padT+(1-v/maxTotal)*plotH;
   let g='';
 
-  // 水平网格 + Y 轴百分比刻度
+  // 水平网格 + Y 轴百分比（10px，弱化）
   [0,0.25,0.5,0.75,1].forEach(f=>{
     const y=padT+(1-f)*plotH;
-    g+=`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W-padR}" y2="${y.toFixed(1)}" stroke="currentColor" stroke-opacity="${f===0?'.22':'.10'}" stroke-width="1"/>`;
+    g+=`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W-padR}" y2="${y.toFixed(1)}" stroke="currentColor" stroke-opacity="${f===0?'.16':'.07'}" stroke-width="1"/>`;
     if(f===0||f===0.5||f===1){
-      g+=`<text x="${padL-10}" y="${(y+4).toFixed(1)}" font-size="11" fill="currentColor" fill-opacity=".55" text-anchor="end">${Math.round(f*100)}%</text>`;
+      g+=`<text x="${padL-8}" y="${(y+3.5).toFixed(1)}" font-size="10" fill="currentColor" fill-opacity=".5" text-anchor="end">${Math.round(f*100)}%</text>`;
     }
   });
 
-  // 数据点
   const ratePts=data.map((d,i)=>[xOf(i),yOfRate(Math.min(1,d.used/d.total))]);
   const totalPts=data.map((d,i)=>[xOf(i),yOfTotal(d.total)]);
 
-  // 命中率面积填充
+  // 面积（极淡）
   const areaPath='M'+padL+','+(padT+plotH)+' '+
     ratePts.map(p=>'L'+p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ')+
     ' L'+xOf(days-1).toFixed(1)+','+(padT+plotH)+' Z';
-  g+=`<path d="${areaPath}" fill="#3f74d8" fill-opacity=".07"/>`;
+  g+=`<path d="${areaPath}" fill="#3f74d8" fill-opacity=".05"/>`;
 
-  // 召回量（虚线）
-  g+=`<polyline points="${totalPts.map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ')}" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width="1.6" stroke-dasharray="5 4" stroke-linecap="round"/>`;
+  // 召回量（细虚线）
+  g+=`<polyline points="${totalPts.map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ')}" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1.2" stroke-dasharray="4 3" stroke-linecap="round"/>`;
 
-  // 命中率（实线）
-  g+=`<polyline points="${ratePts.map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ')}" fill="none" stroke="#3f74d8" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  // 命中率（细实线）
+  g+=`<polyline points="${ratePts.map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ')}" fill="none" stroke="#3f74d8" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>`;
 
-  // 数据点圆点
+  // 数据点（小圆点）
   ratePts.forEach(p=>{
-    g+=`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="2.8" fill="var(--panel)" stroke="#3f74d8" stroke-width="1.8"/>`;
+    g+=`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="2" fill="var(--panel)" stroke="#3f74d8" stroke-width="1.3"/>`;
   });
 
-  // X 轴刻度
+  // X 轴刻度（10px）
   data.forEach((d,i)=>{
     if(i%2===0||i===days-1){
       const label=i===days-1?'今天':(days-i)+'天前';
-      g+=`<text x="${xOf(i).toFixed(1)}" y="${(H-14)}" font-size="11" fill="currentColor" fill-opacity=".5" text-anchor="middle">${label}</text>`;
+      g+=`<text x="${xOf(i).toFixed(1)}" y="${H-9}" font-size="10" fill="currentColor" fill-opacity=".45" text-anchor="middle">${label}</text>`;
     }
   });
 
-  // 图例
-  g+=`<g transform="translate(${padL},16)">
-    <line x1="0" y1="0" x2="18" y2="0" stroke="#3f74d8" stroke-width="2.2" stroke-linecap="round"/>
-    <text x="24" y="4" font-size="11.5" fill="currentColor" fill-opacity=".72">命中率（用于回答 / 总召回）</text>
-    <line x1="228" y1="0" x2="246" y2="0" stroke="currentColor" stroke-opacity=".35" stroke-width="1.6" stroke-dasharray="5 4"/>
-    <text x="252" y="4" font-size="11.5" fill="currentColor" fill-opacity=".72">召回量</text>
+  // 图例（10.5px，弱化）
+  g+=`<g transform="translate(${padL},13)">
+    <line x1="0" y1="0" x2="14" y2="0" stroke="#3f74d8" stroke-width="1.6" stroke-linecap="round"/>
+    <text x="19" y="3.5" font-size="10.5" fill="currentColor" fill-opacity=".6">命中率（用于回答 / 总召回）</text>
+    <line x1="186" y1="0" x2="200" y2="0" stroke="currentColor" stroke-opacity=".3" stroke-width="1.2" stroke-dasharray="4 3"/>
+    <text x="205" y="3.5" font-size="10.5" fill="currentColor" fill-opacity=".6">召回量</text>
   </g>`;
 
   document.getElementById('trend').innerHTML=g;

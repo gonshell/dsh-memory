@@ -337,12 +337,14 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
 
   // T17: read-only visualization RPC (ctx.remote.memory.*), fail-open.
   diag('apply/remote-before')
-  try { registerMemoryRemote(ctx, mem.store, mem, sessionService); diag('apply/remote-after') } catch (err) { diag('apply/remote-ERROR', err instanceof Error ? err.message : String(err)) }
+  // T72（DSH-18 §2.4）: 描述段 LLM 选项（默认开启；LLM 不可用时 handler 内静默退回模板）
+  const llmOptions = { enabled: options.llmProfile, provider: options.llmProvider, model: options.llmModel, timeoutMs: options.llmTimeoutMs }
+  try { registerMemoryRemote(ctx, mem.store, mem, sessionService, llmOptions); diag('apply/remote-after') } catch (err) { diag('apply/remote-ERROR', err instanceof Error ? err.message : String(err)) }
 
   // T18: native RPC transport for the browser panel (ctx.connection.fetch),
   // reusing the same MemoryRemote business methods. Fail-open.
   try {
-    const httpRemote = new MemoryRemote(ctx, mem.store, mem)
+    const httpRemote = new MemoryRemote(ctx, mem.store, mem, undefined, llmOptions)
     const disposeHttp = registerHttpRoutes(ctx, httpRemote)
     ctx.effect(() => () => disposeHttp(), 'dsh-memory/http-routes')
   } catch { /* fail-open */ }
@@ -378,7 +380,11 @@ export { extractFileAnchors, deriveTopicAnchor } from './capture.ts'
 export { GATEWAY_METHODS, NO_ARG_METHODS } from './endpoints.ts'
 export { runConsolidation, applyConsolidationSelection } from './consolidate.ts'
 export { safeJsonArray, isUnparseableJsonArray } from './safe-json.ts'
-export { aggregateProfile, renderProfileParagraph, SLOTS } from './profile.ts'
+export { aggregateProfile, renderProfileParagraph, renderProjectParagraph, SLOTS } from './profile.ts'
+export {
+  profileDigest, validateProfileParagraph, buildUserInput, buildProjectInput, normalizeDesc,
+  USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, generateProfileDesc, descLengthBounds,
+} from './profile-llm.ts'
 /**
  * bug#97（v0.14.5 审查 A3）：自动整理阈值判定——「自上次自动整理以来新增记忆条数」
  * ≥ threshold 才触发（anchor 未建立时返回 false，由调用方先建基线）。

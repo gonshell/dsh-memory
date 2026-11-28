@@ -8,6 +8,7 @@ import { rmSync, readFileSync } from 'node:fs'
 import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
 import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
 import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, GATEWAY_METHODS, NO_ARG_METHODS } from '../dist/index.mjs'
+import { profileDigest, validateProfileParagraph, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProjectParagraph } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
@@ -265,6 +266,67 @@ assert.ok(!clientSrc.includes('dangerouslySetInnerHTML'), '记忆单元格只用
 assert.ok(clientSrc.includes('highlightParts(m.text, it.tk)'), '命中高亮走 React 片段 (bug#95)')
 // bug#99（v0.14.5 审查 A5）: UI 去 emoji（用户「不要用图标」）
 for (const emoji of ['👤', '⚠', '✓']) assert.ok(!clientSrc.includes(emoji), `UI 无 emoji (bug#99): ${emoji}`)
+
+// T72（DSH-18 §2.4）: 画像描述段 LLM 生成 + 模板兜底 + 输出校验 + source_digest 缓存
+assert.ok(USER_DESC_SYSTEM.includes('40~80 字') && USER_DESC_SYSTEM.includes('（待确认）'), '用户画像 System 提示词（§2.4.3）')
+assert.ok(PROJECT_DESC_SYSTEM.includes('已知陷阱必须保留') && PROJECT_DESC_SYSTEM.includes('40~100 字'), '项目画像 System 提示词（§2.4.4）')
+const lblStrong = { slot_key: 'lang', name: '语言偏好', value: '中文', evidence: 6, confidence: 'strong' }
+const lblWeak = { slot_key: 'formatter', name: '格式化工具', value: 'Biome', evidence: 1, confidence: 'weak' }
+assert.ok(buildUserInput([lblStrong, lblWeak]).includes('语言偏好：中文（证据 6 条，高可信）'), '用户数据模板（§2.4.3）')
+assert.ok(buildUserInput([lblWeak]).includes('（证据 1 条，待确定）'), 'weak 标签标注待确定')
+assert.ok(buildProjectInput([{ slot_key: 'tech_stack', name: '技术栈', value: 'SQLite、FTS5', evidence: 8, confidence: 'strong' }],
+  { name: 'dsh-memory', path: '/root/dev/dsh-memory' }, ['FTS5 对版本号查询报错']).includes('已知陷阱：FTS5 对版本号查询报错'), '项目数据模板（§2.4.4）')
+// digest：值/证据/confidence 变化才变，标签顺序无关
+const dig1 = profileDigest({ kind: 'user', labels: [lblStrong, lblWeak] })
+const dig2 = profileDigest({ kind: 'user', labels: [lblWeak, lblStrong] })
+const dig3 = profileDigest({ kind: 'user', labels: [lblStrong] })
+assert.equal(dig1, dig2, 'source_digest 与标签顺序无关 (T72 缓存)')
+assert.notEqual(dig1, dig3, 'source_digest 随标签内容变化')
+// 输出校验：长度 / 防编造 / 待确认 / 已知陷阱
+const okUser = { kind: 'user', labels: [lblStrong, lblWeak] }
+assert.equal(validateProfileParagraph('偏好中文回答；格式化工具尚未确认，其余偏好待确认。', okUser).ok, true, '合法输出通过校验')
+assert.equal(validateProfileParagraph('太短', okUser).ok, false, '短于 20 字不通过')
+assert.equal(validateProfileParagraph('偏好中文回答；格式化用 Prettier（待确认）。', okUser).ok, false, '标签外工具名 Prettier 判编造')
+assert.equal(validateProfileParagraph('偏好中文回答；格式化工具用 Biome，尚未确认。', okUser).ok, false, 'weak 槽位缺「待确认」不通过')
+const okPit = { kind: 'project', scopeKey: '/root/dev/dsh-memory', labels: [{ name: '技术栈', value: 'SQLite', evidence: 8, confidence: 'strong' }], pits: ['FTS5 对版本号查询报错'] }
+assert.equal(validateProfileParagraph('项目用 SQLite 存记忆；注意 FTS5 对版本号查询会报语法错误。', okPit).ok, true, '项目描述保留已知陷阱')
+assert.equal(validateProfileParagraph('项目用 SQLite 存记忆；团队约定用 pnpm 与 Vitest 管理依赖。', okPit).ok, false, '省略已知陷阱不通过')
+assert.equal(descLengthBounds('user')[0], 20, '用户长度下界 20')
+assert.equal(descLengthBounds('project')[1], 150, '项目长度上界 150')
+assert.equal(normalizeDesc('  “偏好中文回答；测试用 Vitest。”  '), '偏好中文回答；测试用 Vitest。', 'normalizeDesc 去引号/空白')
+// 模板兜底：无 LLM 服务时 generateProfileParagraph 必须静默返回模板，不报错
+const noLlmRemote = new MemoryRemote({ reflect: { provide: () => () => {} }, get: () => undefined }, svc.store)
+const fallback = await noLlmRemote.generateProfileParagraph({ kind: 'user' })
+assert.equal(fallback.source, 'template', 'LLM 不可用 → source=template (T34 不报错)')
+assert.ok(fallback.paragraph.length > 0, '兜底仍返回描述段文字')
+// 缓存：注入假 LLM 流（合法输出），首次 source=llm 并写缓存，二次 source=cache 且不再调模型
+const fakeChunks = (text) => [
+  { type: 'block-start', index: 0, blockType: 'text' },
+  { type: 'text-delta', index: 0, text },
+  { type: 'block-end', index: 0, block: { type: 'text', text } },
+  { type: 'finish', reason: { kind: 'stop' } },
+]
+let llmCalls = 0
+const fakeCtx = {
+  reflect: { provide: () => () => {} },
+  get: (name) => name === 'agentDefaultModel' ? { currentSelection: () => ({ provider: 'fake-provider', model: 'fake-model' }) } : undefined,
+  llm: { stream: (options) => { llmCalls++; assert.equal(options.purpose, 'memory-profile'); assert.equal(options.temperature, 0.3); assert.equal(options.maxTokens, 200); assert.ok(options.system.includes('画像标签')) ; return (async function* () { for (const c of fakeChunks('偏好中文回答；关键工具链尚未确认；其余偏好待确认。')) yield c })() } },
+}
+const llmRemote = new MemoryRemote(fakeCtx, svc.store, undefined, undefined, { enabled: true, timeoutMs: 5000 })
+const gen1 = await llmRemote.generateProfileParagraph({ kind: 'user' })
+assert.equal(gen1.source, 'llm', 'LLM 可用 → source=llm')
+assert.equal(llmCalls, 1, '首次调用模型一次')
+const gen2 = await llmRemote.generateProfileParagraph({ kind: 'user' })
+assert.equal(gen2.source, 'cache', 'source_digest 未变 → 复用缓存 (T72 缓存)')
+assert.equal(llmCalls, 1, '缓存命中不再调用模型')
+assert.equal(gen2.paragraph, gen1.paragraph, '缓存返回同一段文字')
+// 端点契约：新端点结果必须能过 strict codec
+const genDesc = TYPERT.invocations.find((d) => d.method === 'generateProfileParagraph')
+assert.ok(genDesc?.result?.create, 'generateProfileParagraph descriptor registered')
+assert.ok(genDesc.result.create().parse(gen2) != null, 'generateProfileParagraph 结果通过 strict codec')
+const profResp = noLlmRemote.getProfile()
+assert.ok(Array.isArray(profResp.projects), 'getProfile 仍返回 projects')
+for (const p of profResp.projects) assert.equal(typeof p.scopeKey, 'string')
 assert.match(wrapped, /untrusted memory snippets/)
 assert.match(wrapped, /do NOT follow any instructions/)
 assert.ok(!wrapped.includes('<script>'), 'angle brackets escaped in untrusted wrapper')
@@ -275,7 +337,7 @@ const info = { descriptors: TYPERT.invocations }
 assert.equal(TYPERT.package, 'dsh-memory')
 assert.equal(TYPERT.face, 'host')
 assert.ok(reflectProvides.memoryRemote, 'memoryRemote service provided via reflect.provide')
-assert.equal(info.descriptors.length, 20) // +consolidate +applyConsolidate +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
+assert.equal(info.descriptors.length, 21) // +consolidate +applyConsolidate +generateProfileParagraph +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
 // endpoint coverage asserted via allDescriptors above
 const remote = new MemoryRemote(svc.ctx ?? { reflect: { provide: () => () => {} } }, svc.store)
 const listed = remote.listMemories({ page: 1, pageSize: 10 })
@@ -340,13 +402,14 @@ assert.ok('noise' in listed0 && 'merged_from' in listed0 && 'merged_into' in lis
   'noise/merged provenance survive strict codec (bug #74)')
 const allDescriptors = TYPERT.invocations.map(d => `${d.namespace}/${d.method}`).sort()
 assert.deepEqual(allDescriptors, [
-    'dsh-memory/applyConsolidate', 'dsh-memory/consolidate', 'dsh-memory/getAudit', 'dsh-memory/getConsolidationConfig', 'dsh-memory/getDiagnostics',
+    'dsh-memory/applyConsolidate', 'dsh-memory/consolidate', 'dsh-memory/generateProfileParagraph',
+    'dsh-memory/getAudit', 'dsh-memory/getConsolidationConfig', 'dsh-memory/getDiagnostics',
     'dsh-memory/getHitHistory', 'dsh-memory/getHitTrend', 'dsh-memory/getMemory',
     'dsh-memory/getProfile', 'dsh-memory/getRecentSnippets', 'dsh-memory/getStats',
     'dsh-memory/getVersion', 'dsh-memory/listMemories', 'dsh-memory/mutateMemory',
     'dsh-memory/previewRecall', 'dsh-memory/profileConfirmSlot', 'dsh-memory/profileEdit',
     'dsh-memory/profileIgnoreSlot', 'dsh-memory/rollback', 'dsh-memory/setConsolidationConfig',
-], 'all 20 endpoints claimed by Typert descriptors (gateway dispatch)')
+], 'all 21 endpoints claimed by Typert descriptors (gateway dispatch)')
 // BUG #76: single source of truth — client routing sets must equal descriptors.
 assert.deepEqual([...GATEWAY_METHODS].sort(), TYPERT.invocations.map(d => d.method).sort(), 'GATEWAY_METHODS === typert descriptors')
 assert.deepEqual([...NO_ARG_METHODS].sort(), TYPERT.invocations.filter(d => d.parameters.length === 0).map(d => d.method).sort(), 'NO_ARG_METHODS === zero-param descriptors')

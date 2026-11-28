@@ -681,8 +681,26 @@ function ProfileView() {
   const [openWeakSlot, setOpenWeakSlot] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const [editValue, setEditValue] = useState('')
+  // T72（DSH-18 §2.4）：描述段由 LLM 生成——首屏先用模板/缓存（s.profile），
+  // 打开认知 Tab 后惰性请求；失败静默保留模板，不出现任何「生成失败」提示。
+  const [userDesc, setUserDesc] = useState<string | null>(null)
+  const [projDesc, setProjDesc] = useState<Record<string, string>>({})
   useEffect(() => { void loadProfile() }, [])
   const prof = s.profile
+  useEffect(() => {
+    let alive = true
+    const current = s.profile
+    if (!current) return
+    void (async () => {
+      const u = await rpc('generateProfileParagraph', { kind: 'user' })
+      if (alive && u.ok && u.value) setUserDesc(String((u.value as { paragraph?: string }).paragraph ?? ''))
+      for (const proj of (current.projects ?? []) as { scopeKey: string }[]) {
+        const r = await rpc('generateProfileParagraph', { kind: 'project', scopeKey: proj.scopeKey })
+        if (alive && r.ok && r.value) setProjDesc((prev) => ({ ...prev, [proj.scopeKey]: String((r.value as { paragraph?: string }).paragraph ?? '') }))
+      }
+    })()
+    return () => { alive = false }
+  }, [s.profile])
   const slots = prof?.user ?? []
   const strongCount = slots.filter((p: any) => p.confidence === 'strong').length
   const weakCount = slots.filter((p: any) => p.confidence === 'weak').length
@@ -707,7 +725,7 @@ function ProfileView() {
           onClick={() => { void loadProfile(); toast('画像已重新计算') }}>刷新</button></div>
       <div className="dsh-memory__card-b">
         <div className="dsh-memory__desc"><div className="dsh-memory__lb">描述段 · 注入给模型</div>
-          <div className="dsh-memory__tx">{prof?.paragraph ?? '—'}</div></div>
+          <div className="dsh-memory__tx">{userDesc ?? prof?.paragraph ?? '—'}</div></div>
         <div className="dsh-memory__tagrow">
           {slots.length === 0 ? <span className="dsh-memory__note">暂无标签</span> : slots.map((p: any) =>
             <span key={p.slot_key} className={`dsh-memory__pill${p.confidence === 'weak' ? ' dsh-memory__pill-weak' : ''}`}>
@@ -747,6 +765,9 @@ function ProfileView() {
         <div className="dsh-memory__card-h">项目画像 · {p.name}
           <span className="dsh-memory__meta">{p.scopeKey} · {p.memories} 条记忆{p.anchoredFiles ? ` · ${p.anchoredFiles} 条锚定` : ''}</span></div>
         <div className="dsh-memory__card-b">
+          {/* T72: 项目画像描述段（原型 V4 .desc；LLM 生成，失败/未生成时用 getProfile 的模板/缓存） */}
+          <div className="dsh-memory__desc"><div className="dsh-memory__lb">描述段 · 注入给模型</div>
+            <div className="dsh-memory__tx">{projDesc[p.scopeKey] ?? (p as { desc?: string }).desc ?? '（该项目暂无足够记忆形成描述）'}</div></div>
           {p.slots?.map((sl: any, idx: number) => <p key={idx} className="dsh-memory__note">{Object.entries(sl).map(([k2, v2]) => `${k2}：${v2}`).join('；')}</p>)}
         </div>
       </div>) : <>

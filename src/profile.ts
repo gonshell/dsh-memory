@@ -114,6 +114,18 @@ export function renderProfileParagraph(profile: ProfileSlot[]): string {
   return parts.join('；').slice(0, 60)
 }
 
+/** T72（DSH-18 §2.4.4）: 项目画像描述段——规则模板兜底（LLM 失败/关闭时使用）。 */
+export function renderProjectParagraph(labels: { name: string; value: string }[], pits: string[]): string {
+  const by = new Map(labels.map((l) => [l.name, l.value]))
+  const parts: string[] = []
+  const stack = by.get('技术栈')
+  if (stack) parts.push(`项目用 ${stack}`)
+  const conv = by.get('团队约定')
+  if (conv) parts.push(conv)
+  if (pits.length) parts.push(`注意：${pits[0]}`)
+  return parts.join('；').slice(0, 100) || '（该项目暂无足够记忆形成描述）'
+}
+
 /** profile_ignored 表（SPEC §2.5 忽略操作）的内存态 helper（表在 store 建）。 */
 export function ignoredFilter(rows: { slot_key: string }[]): (slotKey: string) => boolean {
   const set = new Set(rows.map((r) => r.slot_key))

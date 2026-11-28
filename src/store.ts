@@ -111,6 +111,15 @@ CREATE TABLE IF NOT EXISTS reviews (
   used_in_answer INTEGER DEFAULT 0,
   score_snapshot TEXT
 );
+-- T72（DSH-18 §2.4）: 画像描述段 LLM 结果缓存（source_digest 未变则复用）。
+CREATE TABLE IF NOT EXISTS profile_desc_cache (
+  kind TEXT NOT NULL,
+  scope_key TEXT NOT NULL DEFAULT '',
+  digest TEXT NOT NULL,
+  text TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (kind, scope_key)
+);
 -- Injection log for hit-rate / precision / staleness metrics (DSH-04 §2.3).
 CREATE TABLE IF NOT EXISTS injections (
   id INTEGER PRIMARY KEY,
@@ -596,6 +605,19 @@ export class MemoryStore {
     if (cfg.hour !== undefined) put('hour', cfg.hour)
     if (cfg.weekdays !== undefined) put('weekdays', cfg.weekdays)
     if (cfg.switches !== undefined) put('switches', cfg.switches)
+  }
+
+  /** T72（DSH-18 §2.4）: 画像描述段缓存（kind='user'|'project'，project 按 scope_key 分域）。 */
+  getProfileDesc(kind: string, scopeKey = ''): { digest: string; text: string; at: number } | undefined {
+    return this.db.prepare('SELECT digest, text, at FROM profile_desc_cache WHERE kind = ? AND scope_key = ?')
+      .get(kind, scopeKey) as { digest: string; text: string; at: number } | undefined
+  }
+
+  setProfileDesc(kind: string, scopeKey: string, digest: string, text: string, now = Date.now()): void {
+    this.db.prepare(
+      'INSERT INTO profile_desc_cache (kind, scope_key, digest, text, at) VALUES (?, ?, ?, ?, ?) ' +
+      'ON CONFLICT(kind, scope_key) DO UPDATE SET digest = excluded.digest, text = excluded.text, at = excluded.at'
+    ).run(kind, scopeKey, digest, text, now)
   }
 
   /** bug#97: 上次自动整理时的记忆总数（持久化；自动整理按「新增条数」而非 turn 次数触发）。 */

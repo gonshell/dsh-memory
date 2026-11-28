@@ -4,6 +4,18 @@
 
 ---
 
+## v0.14.7 (2026-11-28) — T72 画像描述段 LLM 生成
+
+- 「认知」Tab 用户画像/项目画像的「描述段 · 注入给模型」由 LLM 生成（DSH-18 §2.4.3/§2.4.4 两套 System 提示词逐字），6 槽位聚合/标签行/证据/待确定交互/UI 结构不变。
+- 调用：`ctx.llm.stream({ provider, model, system, messages, temperature:0.3, maxTokens:200, purpose:'memory-profile', signal })`（5s 超时；无 `ctx.llm.generate` 一次性 API，按 rc.1 的 prepare/stream 事实实现）。
+- 降级：LLM 不可用/无默认模型/超时/finish 非 stop/输出校验失败 → 模板兜底（renderProfileParagraph / 新增 renderProjectParagraph），UI 不报错、无「生成失败」提示。
+- 校验：长度（用户 20~120、项目 20~150）、防编造工具名、weak 必须标注「待确认」、项目画像必须保留「已知陷阱」（T35）。
+- 缓存：`profile_desc_cache` 表 + `source_digest`（标签值/证据/可信度/陷阱哈希），未变不重复调 LLM；打开「认知」Tab 惰性触发。
+- 模型路由：插件配置 `llmProvider/llmModel` 优先，否则 `ctx.get('agentDefaultModel').currentSelection()`。
+- 回归：tsc×2、build、smoke（新增 21 descriptors + T72 断言）、noise-gate、profile-aggregate、render-xss 全绿。
+
+---
+
 ## v0.14.6 (2026-11-28) — 审查 A1~A5 安全/规格修复
 
 - **#95 存储型 XSS（P1）**：记忆库浏览模式此前把原文直接拼进 `dangerouslySetInnerHTML`。修复：彻底移除该属性——浏览模式用 React children 纯文本，命中测试模式用 `highlightParts()` 返回 React 片段（`<mark>` 真元素）渲染；顺带修正 `<` 曾被显示成 `\u003c` 的观感问题。新增 `test/render-xss.mjs`（esbuild+react-dom/server 真实渲染）断言两种模式都不产生 `<img>` 元素。
