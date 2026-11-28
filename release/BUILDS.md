@@ -53,4 +53,4 @@
 | v0.14.2 | 2026-11-28 | — | 自动整理默认开启（原型 data-on=true）+ turn/end 自动触发整理（累积 30 条） | artifacts/dsh-memory-0.14.2.tgz | — | tag v0.14.2；**待测试人验证**（docker restart 生效） |
 | v0.14.3 | 2026-11-28 | — | 提示1 两步流程：查看清单(只读)→勾选→执行(N项)+10s撤销；删预演旧按钮 | artifacts/dsh-memory-0.14.3.tgz | — | tag v0.14.3；**待测试人验证**（docker restart 生效） |
 | v0.14.4 | 2026-11-28 | — | 提示2 图表规范：viewBox 720×230、无 preserveAspectRatio=none、chart svg 去 max-height、衰减曲线同步 | artifacts/dsh-memory-0.14.4.tgz | — | tag v0.14.4；**待测试人验证**（docker restart 生效） |
-| v0.14.5 | 2026-11-28 | — | 提示1②补全：整理清单逐项勾选（原型 .integChk）→ 只执行勾选项（新 RPC applyConsolidate：review/archive/merge/anchor 逐项 audit，auditIds 供 10s 撤销 rollback）+ bug#92-8 详情抽屉就地打开不切视图 | artifacts/dsh-memory-0.14.5.tgz sha 7f5721583a108646 | — | tag v0.14.5；**待测试人验证**（docker restart 生效） |
+| v0.14.5 | 2026-11-28 | — | 提示1②补全：整理清单逐项勾选（原型 .integChk）→ 只执行勾选项（新 RPC applyConsolidate：review/archive/merge/anchor 逐项 audit，auditIds 供 10s 撤销 rollback）+ bug#92-8 详情抽屉就地打开不切视图 | artifacts/dsh-memory-0.14.5.tgz sha 7f5721583a108646 | testtask#4（build#7） | tag v0.14.5；**待测试人验证**（docker restart 生效） |
