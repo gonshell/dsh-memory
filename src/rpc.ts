@@ -10,6 +10,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-info'
 import type { MemoryStore, MemoryRow } from './store.ts'
 import { diag } from './diag.ts'
+import { createLlmCaller, type LlmCaller } from './llm-call.ts'
 /** T72/#102：Cordis reflect.get 读取服务（豁免 inject 要求；strict 默认 true，仅返回 active 提供者）。 */
 type LlmLike = {
   stream?: (options: unknown) => AsyncIterable<unknown>
@@ -176,7 +177,11 @@ export class MemoryRemote extends TypertRemoteService {
   getVersion() { return { version: PLUGIN_VERSION_REMOTE } }
 
   /** T42~T45 (R6): run one offline consolidation batch (panel-triggered). */
-  consolidate(input?: { apply?: boolean }) { return runConsolidation(this.store, this.sessions, Date.now(), !!input?.apply) }
+  consolidate(input?: { apply?: boolean }) {
+    // T73~T75/T62（DSH-18 §2.11）：整理流程的 LLM 调用统一走 caller；未启用/无 llm 时 caller=undefined → 规则降级
+    const caller: LlmCaller | undefined = createLlmCaller(this.ctx, this.llm ?? { enabled: false }) ?? undefined
+    return runConsolidation(this.store, this.sessions, Date.now(), !!input?.apply, caller)
+  }
 
   /** 提示1 ②: 执行用户勾选的整理项（只写勾选项；返回 auditIds 供 10s 撤销）。 */
   applyConsolidate(input: ConsolidateSelection = {}) {
@@ -389,7 +394,10 @@ export class MemoryRemote extends TypertRemoteService {
           this.store.restoreSnapshot(after.mergedFrom, { state: 'active', valid_to: null, merged_into: null }, Date.now())
         }
       } catch { /* fail-open */ }
-      this.store.restoreSnapshot(audit.memory_id, { merged_from: null }, Date.now())
+      // T74：LLM 合并会改写 kept 文本 → 回滚时一并还原（audit.before 为合并前快照）
+      let beforeText: string | undefined
+      try { if (audit.before) beforeText = (JSON.parse(audit.before) as { text?: string }).text } catch { /* fail-open */ }
+      this.store.restoreSnapshot(audit.memory_id, { merged_from: null, ...(beforeText != null ? { text: beforeText } : {}) }, Date.now())
       this.store.logAudit(audit.memory_id, 'rollback', 'manual', current, this.store.get(audit.memory_id), Date.now())
       return { ok: true as const, id: audit.memory_id }
     }

@@ -836,6 +836,7 @@ function ConsolidationSection() {
     if (capOn('merge')) (p.merged ?? []).forEach((g: any) => keys.push(`merge:${g.keptId}`))
     if (capOn('anchor')) (p.anchored ?? []).forEach((a: any) => keys.push(`anchor:${a.id}`))
     if (capOn('noise')) (p.archived ?? []).forEach((id: number) => keys.push(`archive:${id}`))
+    if (capOn('noise')) (p.noiseMarked ?? []).forEach((id: number) => keys.push(`noise:${id}`))
     return new Set(keys)
   }
   /** 提示1 ①: 查看整理清单——只读 consolidate（不写任何改动） */
@@ -854,12 +855,13 @@ function ConsolidationSection() {
   async function applySelected() {
     if (!preview || checked.size === 0) return
     setBusy(true)
-    const sel: { review: number[]; archive: number[]; merge: any[]; anchor: any[] } = { review: [], archive: [], merge: [], anchor: [] }
+    const sel: { review: number[]; archive: number[]; noise: number[]; merge: any[]; anchor: any[] } = { review: [], archive: [], noise: [], merge: [], anchor: [] }
     for (const key of checked) {
       const [op, idStr] = key.split(':')
       const id = Number(idStr)
       if (op === 'review') sel.review.push(id)
       else if (op === 'archive') sel.archive.push(id)
+      else if (op === 'noise') sel.noise.push(id)
       else if (op === 'merge') { const g = (preview.merged ?? []).find((x: any) => x.keptId === id); if (g) sel.merge.push(g) }
       else if (op === 'anchor') { const a = (preview.anchored ?? []).find((x: any) => x.id === id); if (a) sel.anchor.push({ id: a.id, file: a.file ?? null, topic: a.topic ?? null }) }
     }
@@ -953,9 +955,9 @@ function ConsolidationSection() {
             <div className="dsh-memory__rtitle"><b>整理清单</b>（预览，尚未执行）
               <span className="dsh-memory__note" style={{ marginLeft: 8 }}>勾选要执行的项目，然后点下方按钮</span></div>
             <div className="dsh-memory__rstat">
-              <span>共改动 <b>{preview.flagged.length + preview.merged.length + preview.archived.length + preview.anchored.length}</b> 项</span>
+              <span>共改动 <b>{preview.flagged.length + preview.merged.length + preview.archived.length + (preview.noiseMarked?.length ?? 0) + preview.anchored.length}</b> 项</span>
               {[['verify', '原文校验', '#3f74d8', preview.flagged.length], ['merge', '语义合并', '#7357c4', preview.merged.length],
-                ['anchor', '锚定补全', '#3b93d8', preview.anchored.length], ['noise', '噪声识别', '#cf4141', preview.archived.length]]
+                ['anchor', '锚定补全', '#3b93d8', preview.anchored.length], ['noise', '噪声识别', '#cf4141', preview.archived.length + (preview.noiseMarked?.length ?? 0)]]
                 .filter(([k, , , n]: any) => (cfg.switches ?? {})[k as string] !== false && (n as number) > 0)
                 .map(([k, cn, color, n]: any) => <span key={k} style={{ color }}>{cn} <b>{n}</b></span>)}
             </div>
@@ -981,14 +983,18 @@ function ConsolidationSection() {
                 <div><label className="dsh-memory__integ-lb">{chk(`anchor:${a.id}`, !capOn('anchor'))} <b>#{a.id}</b> 新增锚定 <code>{a.file ?? a.topic}</code></label></div>
                 <div className="dsh-memory__rr">类型：{a.file ? '文件（正则提取）' : '主题（大模型抽取）'}</div>
               </div>)}</div></div> : null}
-            {preview.archived.length ? <div className="dsh-memory__grp">
-              <div className="dsh-memory__gh"><b>④ 噪声识别</b><span className="dsh-memory__n">{preview.archived.length} 条 · 建议删除 · 不参与注入</span></div>
+            {preview.archived.length || (preview.noiseMarked?.length ?? 0) ? <div className="dsh-memory__grp">
+              <div className="dsh-memory__gh"><b>④ 噪声识别</b><span className="dsh-memory__n">{preview.archived.length + (preview.noiseMarked?.length ?? 0)} 条 · 建议删除 · 不参与注入</span></div>
               <div className="dsh-memory__gbody">
-                {preview.archived.map((id: number) => <div key={id} className="dsh-memory__rc dsh-memory__rc-noise">
+                {(preview.noiseMarked ?? []).map((id: number) => <div key={`n${id}`} className="dsh-memory__rc dsh-memory__rc-noise">
+                  <div><label className="dsh-memory__integ-lb">{chk(`noise:${id}`, !capOn('noise'))} <b>#{id}</b> 语义判定：指令/请求残句</label></div>
+                  <div className="dsh-memory__rr">理由：LLM 层2 判定为向助手下达的指令/请求（非偏好或事实），标记后不参与注入/画像</div>
+                </div>)}
+                {preview.archived.map((id: number) => <div key={`a${id}`} className="dsh-memory__rc dsh-memory__rc-noise">
                   <div><label className="dsh-memory__integ-lb">{chk(`archive:${id}`, !capOn('noise'))} <b>#{id}</b> 低价值/噪声记忆</label></div>
                   <div className="dsh-memory__rr">理由：请求/指令残句或价值不足，非偏好陈述</div>
                 </div>)}
-                <div className="dsh-memory__note">共 {preview.archived.length} 条，只执行勾选项（软删除，可回滚）</div>
+                <div className="dsh-memory__note">共 {preview.archived.length + (preview.noiseMarked?.length ?? 0)} 条，只执行勾选项（可回滚）</div>
               </div></div> : null}
             {(() => {
               const pend = preview.flagged.filter((f: any) => f.reason?.includes('疑似') || f.reason?.includes('矛盾'))

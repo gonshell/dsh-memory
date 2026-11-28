@@ -14,6 +14,7 @@ import { registerCapture } from './capture.ts'
 import { extractCandidates } from './extract.ts'
 import { registerFirstTurnInjection } from './inject.ts'
 import { registerMemoryRemote, MemoryRemote, probeLlm } from './rpc.ts'
+import { createLlmCaller } from './llm-call.ts'
 import { registerHttpRoutes } from './http.ts'
 import { runConsolidation } from './consolidate.ts'
 import { diag } from './diag.ts'
@@ -321,11 +322,13 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
             const anchor = mem.store.autoConsolidationAnchor()
             if (anchor == null) mem.store.setAutoConsolidationAnchor(total) // 首次建立基线，不触发
             else if (shouldRunAutoConsolidation(total, anchor, AUTO_THRESHOLD)) {
-              setTimeout(() => {
+              setTimeout(async () => {
                 try {
-                  const r = runConsolidation(mem.store, sessionService, Date.now(), true)
+                  // T73~T75/T62：自动整理也走统一 LLM caller（失败由各能力降级）
+                  const caller = createLlmCaller(ctx, { enabled: options.llmProfile, provider: options.llmProvider, model: options.llmModel, timeoutMs: options.llmTimeoutMs }) ?? undefined
+                  const r = await runConsolidation(mem.store, sessionService, Date.now(), true, caller)
                   mem.store.setAutoConsolidationAnchor(mem.store.stats().total)
-                  diag('auto-consolidate', { archived: r.archived.length, merged: r.merged.length, flagged: r.flagged.length })
+                  diag('auto-consolidate', { archived: r.archived.length, merged: r.merged.length, flagged: r.flagged.length, noiseMarked: r.noiseMarked.length })
                 } catch { /* fail-open */ }
               }, 0)
             }

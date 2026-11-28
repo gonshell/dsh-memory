@@ -649,6 +649,13 @@ export class MemoryStore {
     this.db.prepare('UPDATE memories SET merged_from = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(fromIds), now, id)
   }
 
+  /** T74: 合并后的最佳表述写回（保留 origin/kind/tier，仅更新 text + FTS 索引）。 */
+  setMergedText(id: number, text: string, now = Date.now()): boolean {
+    const info = this.db.prepare("UPDATE memories SET text = ?, updated_at = ? WHERE id = ? AND state = 'active'").run(text, now, id)
+    if (info.changes > 0) this.db.prepare('UPDATE memories_fts SET text = ? WHERE rowid = ?').run(ftsIndexText(text), id)
+    return info.changes > 0
+  }
+
   setMergedInto(id: number, intoId: number, now = Date.now()): void {
     this.db.prepare('UPDATE memories SET merged_into = ?, updated_at = ? WHERE id = ?').run(intoId, now, id) // state 由 forget(tombstone) 设置，不覆盖
   }

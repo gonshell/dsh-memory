@@ -200,7 +200,7 @@ assert.equal(svc.store.countByAnchor('src/store.ts'), 1, 'anchor size guard (AC3
 svc.store.add({ text: '决定统一使用 pnpm 管理所有依赖' })
 svc.store.add({ text: '决定统一使用 pnpm 管理全部依赖' })
 const sess = { get: (id) => undefined } // 无 transcript → 校验跳过（fail-open）
-const batch = runConsolidation(svc.store, sess, Date.now(), true) // apply=true 真正执行
+const batch = await runConsolidation(svc.store, sess, Date.now(), true) // apply=true 真正执行
 assert.ok(batch.batchId.startsWith('consolidate-'), 'batch id present (story #45 AC1)')
 assert.ok(batch.merged.length >= 1, 'near-duplicates merged (story #43 AC1)')
 const firstMerge = batch.merged[0]
@@ -210,17 +210,17 @@ assert.ok(svc.store.auditOf(firstMerge.keptId).some((a) => a.op === 'consolidate
 assert.ok(svc.store.auditOf(firstMerge.keptId).some((a) => a.op === 'consolidate:merge' && a.before != null), 'before snapshot present for rollback (AC2)')
 // #44 淘汰：低价值非偏好记忆被归档
 const lowMem = svc.store.add({ text: '临时随机笔记碎片XYZ', kind: 'summary', value_score: 0.1 })
-const batch2 = runConsolidation(svc.store, sess, Date.now(), true)
+const batch2 = await runConsolidation(svc.store, sess, Date.now(), true)
 assert.ok(batch2.archived.includes(lowMem), 'low-value non-preference archived (story #44 AC1)')
 assert.equal(svc.store.get(lowMem).state, 'archived')
 // 偏好不淘汰（story #33 豁免）
 const pref = svc.store.add({ text: '用户偏好深色主题', kind: 'preference', value_score: 0.1 })
-runConsolidation(svc.store, sess, Date.now(), true)
+await runConsolidation(svc.store, sess, Date.now(), true)
 assert.equal(svc.store.get(pref).state, 'active', 'preference never consolidated away (story #33)')
 // bug#94: 预演（apply=false）不写任何改动
 const dryMem = svc.store.add({ text: '临时低价值碎片ABC', kind: 'summary', value_score: 0.05 })
 const dryState = svc.store.get(dryMem).state
-const dryPreview = runConsolidation(svc.store, sess) // apply 缺省 false = 预演
+const dryPreview = await runConsolidation(svc.store, sess) // apply 缺省 false = 预演
 assert.ok(dryPreview.archived.length > 0, 'dry-run reports archive candidates')
 assert.equal(svc.store.get(dryMem).state, dryState, 'dry-run does NOT mutate (bug#94 预演不写改动)')
 // 提示1 ②: 只执行勾选项（per-item selection）+ 返回撤销 auditIds
@@ -236,7 +236,7 @@ svc.store.setConsolidationConfig({ switches: { verify: false, merge: false, anch
 const swA = svc.store.add({ text: '开关测试：决定统一使用 pnpm 管理依赖甲' })
 const swB = svc.store.add({ text: '开关测试：决定统一使用 pnpm 管理依赖乙' })
 const swLow = svc.store.add({ text: '开关测试：低价值碎片QWE', kind: 'summary', value_score: 0.05 })
-const swRes = runConsolidation(svc.store, sess, Date.now(), true)
+const swRes = await runConsolidation(svc.store, sess, Date.now(), true)
 assert.equal(swRes.merged.length, 0, 'switch merge=false → 不合并 (bug#96)')
 assert.equal(swRes.anchored.length, 0, 'switch anchor=false → 不写锚点 (bug#96)')
 assert.equal(swRes.archived.length, 0, 'switch noise=false → 不淘汰 (bug#96)')
@@ -245,6 +245,89 @@ assert.equal(svc.store.get(swLow).state, 'active', '开关关闭时不写库 (bu
 const swSel = applyConsolidationSelection(svc.store, { archive: [swLow], merge: [{ keptId: swA, mergedIds: [swB] }] })
 assert.equal(swSel.applied, 0, 'applyConsolidate 也遵守开关 (bug#96)')
 assert.equal(svc.store.get(swB).state, 'active', '开关关闭时勾选也不执行 (bug#96)')
+svc.store.setConsolidationConfig({ switches: { verify: true, merge: true, anchor: true, noise: true } })
+
+// T73~T75/T62（DSH-18 §2.11）: 整理流程 4 个 LLM 调用点——用途/校验/降级/开关（5s 超时由 createLlmCaller 统一）
+const llmPurposes = []
+const fakeConsolidateCaller = (route) => ({
+  route: { provider: 'fake', model: 'fake' },
+  json: async (req, validate) => {
+    llmPurposes.push(req.purpose)
+    const obj = route(req)
+    if (obj == null) return null
+    return validate(obj)
+  },
+})
+const verifySess = { get: (id) => id === 'sess-verify' ? { snapshotEvents: () => [
+  { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '部署使用 docker compose，未禁止其他方式。' }] } },
+] } : undefined }
+// T73：LLM 判定「漂移」→ flagged（reason 带问题类型+建议）
+const verifyMem = svc.store.add({ text: '过度概括：所有部署都必须 docker compose，禁止其他方式', source_session: 'sess-verify' })
+const verRes = await runConsolidation(svc.store, verifySess, Date.now(), true, fakeConsolidateCaller((req) => {
+  if (req.purpose === 'memory-verify') return { problem: '漂移', suggested: '部署使用 docker compose', reason: '原文未禁止其他方式' }
+  if (req.purpose === 'memory-noise') return { isInstruction: false, reason: '陈述句' }
+  if (req.purpose === 'memory-anchor') return { topic: '' }
+  return { isSame: false, merged: '' }
+}))
+assert.ok(llmPurposes.includes('memory-verify'), 'T73: 原文校验调用 LLM（purpose=memory-verify）')
+const verFlag = verRes.flagged.find((f) => f.id === verifyMem)
+assert.ok(verFlag && verFlag.reason.includes('漂移') && verFlag.reason.includes('建议：部署使用 docker compose'), 'T73: 输出{问题类型,建议,理由}进报告')
+// T73 降级：LLM 返回不合格/失败 → 退回规则近似
+llmPurposes.length = 0
+await runConsolidation(svc.store, verifySess, Date.now(), true, fakeConsolidateCaller(() => null))
+assert.ok(llmPurposes.includes('memory-verify'), 'T73: LLM 失败仍尝试过调用')
+// T74：Jaccard 0.3~0.7 预筛 + LLM 判同一事实 → 合并并写回最佳表述
+const mergeA = svc.store.add({ text: '用 pnpm 安装依赖', value_score: 0.2 })
+const mergeB = svc.store.add({ text: '用 pnpm 管理依赖', value_score: 0.2 })
+llmPurposes.length = 0
+const mergeRes = await runConsolidation(svc.store, verifySess, Date.now(), true, fakeConsolidateCaller((req) => {
+  if (req.purpose === 'memory-merge') {
+    return req.input.includes('用 pnpm 安装依赖') && req.input.includes('用 pnpm 管理依赖')
+      ? { isSame: true, merged: '统一用 pnpm 安装并管理依赖' } : { isSame: false, merged: '' }
+  }
+  if (req.purpose === 'memory-noise') return { isInstruction: false, reason: '陈述句' }
+  if (req.purpose === 'memory-anchor') return { topic: '' }
+  return { problem: '无', suggested: '', reason: '一致' }
+}))
+assert.ok(llmPurposes.includes('memory-merge'), 'T74: 语义合并调用 LLM（purpose=memory-merge）')
+const mergeGroup = mergeRes.merged.find((g) => g.mergedIds.length === 1 && (g.keptId === mergeA || g.keptId === mergeB || g.keptId === mergeA || g.keptId === mergeB))
+assert.ok(mergeGroup, 'T74: LLM 判定同一事实后执行合并')
+const keptText = svc.store.get(mergeGroup.keptId).text
+assert.equal(keptText, '统一用 pnpm 安装并管理依赖', 'T74: kept 记忆文本=LLM 合并表述（互补信息不丢失）')
+// T75：层2 语义判定为指令 → noise=1（不参与注入/画像）
+llmPurposes.length = 0
+const noiseMem = svc.store.add({ text: '能检查一下这个吗', kind: 'semantic' })
+const noiseRes = await runConsolidation(svc.store, verifySess, Date.now(), true, fakeConsolidateCaller((req) => {
+  if (req.purpose === 'memory-noise') {
+    return req.input.includes('能检查一下这个吗') ? { isInstruction: true, reason: '向助手请求检查' } : { isInstruction: false, reason: '陈述句' }
+  }
+  if (req.purpose === 'memory-anchor') return { topic: '' }
+  if (req.purpose === 'memory-merge') return { isSame: false, merged: '' }
+  return { problem: '无', suggested: '', reason: '一致' }
+}))
+assert.ok(llmPurposes.includes('memory-noise'), 'T75: 噪声层2 调用 LLM（purpose=memory-noise）')
+assert.ok(noiseRes.noiseMarked.includes(noiseMem), 'T75: 指令句被标记为噪声')
+assert.equal(svc.store.get(noiseMem).noise, 1, 'T75: noise=1 落库')
+// T62：主题抽取走 LLM（2~12 字），file 锚定仍由正则
+llmPurposes.length = 0
+const anchorMem = svc.store.add({ text: '数据库迁移方案需要分批执行', kind: 'semantic' })
+const anchorRes = await runConsolidation(svc.store, verifySess, Date.now(), true, fakeConsolidateCaller((req) => {
+  if (req.purpose === 'memory-anchor') {
+    return req.input.includes('数据库迁移方案') ? { topic: '数据库迁移' } : { topic: '' }
+  }
+  if (req.purpose === 'memory-noise') return { isInstruction: false, reason: '陈述句' }
+  if (req.purpose === 'memory-merge') return { isSame: false, merged: '' }
+  return { problem: '无', suggested: '', reason: '一致' }
+}))
+assert.ok(llmPurposes.includes('memory-anchor'), 'T62: 主题抽取调用 LLM（purpose=memory-anchor）')
+const anchorHit = anchorRes.anchored.find((a) => a.id === anchorMem)
+assert.ok(anchorHit && anchorHit.topic === '数据库迁移', 'T62: LLM 主题词 2~12 字（数据库迁移）')
+// 四条硬约束④：能力开关关闭 → 对应 LLM 调用不发生（成本控制）
+svc.store.setConsolidationConfig({ switches: { verify: false, merge: false, anchor: false, noise: false } })
+llmPurposes.length = 0
+const offRes = await runConsolidation(svc.store, verifySess, Date.now(), true, fakeConsolidateCaller(() => null))
+assert.equal(llmPurposes.length, 0, '§2.11.2: 开关全关时 0 次 LLM 调用')
+assert.equal(offRes.merged.length, 0, '§2.11.2: 开关全关无合并')
 svc.store.setConsolidationConfig({ switches: { verify: true, merge: true, anchor: true, noise: true } })
 // bug#97（v0.14.5 审查 A3）: 阈值按「新增记忆条数」而非 turn 次数，锚点持久化
 assert.equal(shouldRunAutoConsolidation(105, 100), false, '新增5条 <30 → 不触发 (bug#97)')

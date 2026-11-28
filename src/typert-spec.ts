@@ -236,6 +236,7 @@ export function createMemoryRemoteInfo() {
           merged: z.array(z.object({ keptId: z.number(), mergedIds: z.array(z.number()) })),
           archived: z.array(z.number()),
           anchored: z.array(z.object({ id: z.number(), file: z.string().nullable(), topic: z.string().nullable() })),
+          noiseMarked: z.array(z.number()),
           skipped: z.array(z.object({ id: z.number(), reason: z.string() })),
         }) },
       },
@@ -246,12 +247,14 @@ export function createMemoryRemoteInfo() {
           codec: codec(() => z.object({
             review: z.array(z.number()).optional(),
             archive: z.array(z.number()).optional(),
+            noise: z.array(z.number()).optional(),
             merge: z.array(z.object({ keptId: z.number(), mergedIds: z.array(z.number()) })).optional(),
             anchor: z.array(z.object({ id: z.number(), file: z.string().nullable(), topic: z.string().nullable() })).optional(),
           }), 'dsh-memory/types#ApplyConsolidateInput'),
           strictCodec: codec(() => z.object({
             review: z.array(z.number()).optional(),
             archive: z.array(z.number()).optional(),
+            noise: z.array(z.number()).optional(),
             merge: z.array(z.object({ keptId: z.number(), mergedIds: z.array(z.number()) })).optional(),
             anchor: z.array(z.object({ id: z.number(), file: z.string().nullable(), topic: z.string().nullable() })).optional(),
           }).strict(), 'dsh-memory/types#ApplyConsolidateInputStrict') }],

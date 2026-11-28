@@ -4,6 +4,21 @@
 
 ---
 
+## v0.14.13 (2026-11-28) — 整理能力 LLM 化（T73/T74/T75/T62）
+
+- **纠错**：此前 T54/T61 说明「dsh-llm 无面向插件的文本生成 API」**不成立**；`ctx.llm.stream(options)` 可用（T72 已验证）。本批次按 DSH-18 §2.11 总表把 4 个整理能力改为 LLM。
+- 新增 `src/llm-call.ts`：统一 5s AbortController 超时、purpose、JSON 解析、校验失败返回 null（不抛界面）、diag 埋点；`createLlmCaller/getLlmService/getDefaultSelection/probeLlm`（Cordis `ctx.get` 豁免 inject）。
+- 新增 `src/llm-guard.ts`（防编造/去围栏/JSON 提取）与 `src/llm-prompts.ts`（四套 System 提示词+输入模板）。
+- **T73 原文校验**（memory-verify, 300）：输出 `{problem,suggested,reason}`，问题类型/建议/理由进报告；失败退回规则近似。
+- **T74 语义合并**（memory-merge, 200）：Jaccard≥0.3 仅预筛 → LLM `{isSame,merged}`；保留较长条并写回合并表述（`setMergedText`），其余 tombstone+merged_into；rollback 同时还原原文本；LLM 明确不同不合并，失败退回 Jaccard≥0.7。
+- **T62 锚定主题**（memory-anchor, 80）：file 仍正则；topic 由 LLM 抽 2~12 字（无标点/防编造），失败不生成 topic。
+- **T75 噪声层2**（memory-noise, 60）：`{isInstruction,reason}`；命中 `markNoise`（noise=1 + noise_samples）；失败不标记；预览清单 ④ 可勾选执行（applyConsolidate.noise）。
+- 成本/开关：能力开关关闭时**零 LLM 调用**；单批上限 校验20/噪声20/合并10对/锚定20。
+- 契约：`consolidate` 结果 +`noiseMarked`；`applyConsolidate` 输入 +`noise`；端点仍 21。
+- 回归：双 tsc、build、smoke（新增 T73/T74/T75/T62/零调用断言）、noise-gate 5/5、profile-aggregate、render-xss 全绿。
+
+---
+
 ## v0.14.12 (2026-11-28) — T72 真机 LLM 路由诊断 + 审查 A1
 
 - 背景：testtask#5（v0.14.11）报告 T72 的 A2/A3/A5 因「环境未配置 llmProfile / LLM 未启用」被 block；需定位真实原因（路由/provider/凭据/超时），不能仅以模板兜底视为通过。

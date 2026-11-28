@@ -6,7 +6,9 @@
  * ③ 缓存（source_digest 未变则复用，不重复调 LLM）。
  */
 import { createHash } from 'node:crypto'
-import { BlockAssembler, type GenerateOptions, type RequestMessage, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, RequestMessage, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { collectStreamText } from './llm-call.ts'
+import { fabricatedTool } from './llm-guard.ts'
 
 // T72（DSH-18 §2.4）: 声明辅助调用 purpose（GenerateOptions.purpose），
 // 与 dsh-session-title-llm / dsh-experimental-auto-review 相同的合并方式。
@@ -65,15 +67,6 @@ export interface ProfileDescInput {
 /** 校验长度（提示词目标 40~80/40~100；用户要求校验按 20~120/20~150）。 */
 export function descLengthBounds(kind: 'user' | 'project'): [number, number] {
   return kind === 'user' ? [20, 120] : [20, 150]
-}
-
-/** 工具名词表（防编造：输出里出现、但输入标签里没有的工具名 → 判不合格）。 */
-const KNOWN_TOOLS = ['pnpm', 'npm', 'yarn', 'cargo', 'pip', 'poetry', 'vitest', 'jest', 'pytest', 'mocha',
-  'biome', 'prettier', 'eslint', 'ruff', 'black', 'sqlite', 'fts5', 'node', 'react', 'vite', 'typescript',
-  'esbuild', 'cordis', 'bun', 'deno', 'python', 'rust', 'java', 'docker']
-
-function asciiTokens(text: string): string[] {
-  return text.match(/[A-Za-z][A-Za-z0-9_.+#-]*/g) ?? []
 }
 
 /** 输入文本（标签 + 陷阱），供防编造比对。 */
@@ -135,11 +128,8 @@ export function validateProfileParagraph(raw: string, input: ProfileDescInput): 
   const [min, max] = descLengthBounds(input.kind)
   const len = [...text].length
   if (len < min || len > max) return { ok: false, text, reason: `length ${len} not in ${min}~${max}` }
-  const allowed = allowedText(input)
-  for (const tok of asciiTokens(text)) {
-    const low = tok.toLowerCase()
-    if (KNOWN_TOOLS.includes(low) && !allowed.includes(low)) return { ok: false, text, reason: `fabricated tool: ${tok}` }
-  }
+  const bad = fabricatedTool(text, allowedText(input))
+  if (bad) return { ok: false, text, reason: `fabricated tool: ${bad}` }
   if (input.kind === 'user' && input.labels.some((l) => l.confidence === 'weak') && !text.includes('待确认')) {
     return { ok: false, text, reason: 'weak slot without 待确认' }
   }
@@ -149,24 +139,6 @@ export function validateProfileParagraph(raw: string, input: ProfileDescInput): 
     if (!hit) return { ok: false, text, reason: 'known pit not preserved' }
   }
   return { ok: true, text }
-}
-
-/** 模型流 → 文本（只取 text 块；finish 为 error/aborted 视为失败）。 */
-export async function collectStreamText(stream: AsyncIterable<StreamChunk>): Promise<string> {
-  const assembler = new BlockAssembler()
-  let finished = false
-  for await (const chunk of stream) {
-    assembler.push(chunk)
-    if (chunk.type === 'finish') {
-      finished = true
-      if (chunk.reason.kind === 'error' || chunk.reason.kind === 'aborted') {
-        throw new Error(`llm finish ${chunk.reason.kind}`)
-      }
-    }
-  }
-  if (!finished) throw new Error('llm stream ended without finish')
-  const blocks = assembler.blocks()
-  return blocks.filter((b) => b.type === 'text').map((b) => (b as { text: string }).text).join('').trim()
 }
 
 /**
