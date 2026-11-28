@@ -783,7 +783,6 @@ function ProfileView() {
         </div> : <p className="dsh-memory__empty">
           当前还没有项目级记忆。当你在项目目录下使用 DSH 时，系统会自动把记忆归到该项目。
         </p>}
-        <p className="dsh-memory__note">项目 = DSH 工作区（Workspace），不是会话；支持多项目并列。</p>
       </>}
     </div>
     <p className="dsh-memory__note">画像由记忆自动聚合（6 个固定槽位）。「待确定」表示只有单条证据或有矛盾，点击可确认。</p>
