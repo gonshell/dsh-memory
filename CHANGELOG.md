@@ -4,6 +4,16 @@
 
 ---
 
+## v0.14.10 (2026-11-28) — Bug#101 再修复：viewBox 动态自适应
+
+- 问题：v0.14.8 把 viewBox 写死为 1000×210，只在「容器≈1018px」时接近 1:1；容器 700px/1400px 时仍分别缩到 0.70x/1.40x（字号 7px/14px），属设计缺陷而非参数问题。
+- 修复（DSH-18 §2.10.2）：新增 `useChartWidth()` Hook（`ResizeObserver` 测量容器 `contentRect.width`，`Math.max(下限, round(w))`）：
+  - 趋势图：`viewBox={`0 0 ${W} 210`}`，W 动态=容器实际宽；所有 x 坐标基于动态 W；字号 10/10.5、线宽 1.6/1.2 保持常量 → 任意窗口宽度恒 1:1；高度固定 210 不缩放；下限 320。
+  - 衰减曲线：同原则动态测量（下限 260，初始 520），并移除 CSS `max-width:520px`。
+- smoke T36 守卫更新：要求 `useChartWidth`+`ResizeObserver`、`viewBox` 使用动态 W、禁写死 viewBox、禁 `max-width`/`max-height` 限制 SVG、禁 `preserveAspectRatio=none`。
+
+---
+
 ## v0.14.9 (2026-11-28) — 删除认知页自加说明行
 
 - 认知 Tab 项目画像区末尾的「项目 = DSH 工作区（Workspace），不是会话；支持多项目并列。」系 v0.11.5（commit 85f5499）去 demo 数据时自加的说明性文案，原型 V4 与 DSH-18 均无该独立 UI 元素（原型仅空态 `.warn` 内有类似句「…当前 31 条记忆全为用户级」，属演示数据提示）。按「UI 以原型 V4 为基线」删除该行；原型固有的脚注「画像由记忆自动聚合（6 个固定槽位）…」保留。

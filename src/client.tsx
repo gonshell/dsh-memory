@@ -3,7 +3,7 @@
  * Sidebar entry + main panel via Cordis slots; native RPC on /api/dsh-memory/*.
  * React + react/jsx-runtime are host-provided externals (ModuleLoader).
  */
-import React, { useSyncExternalStore, useEffect, useState } from 'react'
+import React, { useRef, useSyncExternalStore, useEffect, useState } from 'react'
 
 export const inject = ['connection']
 const PANEL_ID = 'dsh-memory'
@@ -231,6 +231,27 @@ function retrievability(tDays: number, stability: number): number {
  * bug#95（v0.14.5 审查 A1）：命中高亮改为返回 React 片段，**不再拼 HTML 字符串**，
  * 从构造上消除「未转义文本拼 HTML 字符串」的存储型 XSS。
  */
+/**
+ * Bug#101（DSH-18 §2.10.2）：SVG 的 font-size/stroke-width 是 viewBox 用户单位，会随
+ * 「viewBox 宽 : 容器宽」等比缩放。任何写死的 viewBox 都无法适配所有窗口，因此
+ * viewBox 宽度必须**动态等于容器实际宽度**（ResizeObserver 测量），实现 1:1 渲染：
+ * 字号/线宽恒为设计值；高度固定，不参与缩放；下限保护防止极窄时布局崩塌。
+ */
+function useChartWidth(initial: number, min: number): { ref: React.RefObject<HTMLDivElement>; width: number } {
+  const ref = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(initial)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const ro = new ResizeObserver(([e]) => {
+      setWidth(Math.max(min, Math.round(e.contentRect.width))) // 容器实际宽度
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [min])
+  return { ref, width }
+}
+
 function highlightParts(t: string, tk: string[]): { text: string; hit: boolean }[] {
   const tokens = (tk ?? []).filter((k) => typeof k === 'string' && k.length > 0).map((k) => k.toLowerCase())
   if (!tokens.length) return [{ text: t, hit: false }]
@@ -312,8 +333,10 @@ function ConfirmDialog() {
 
 function DecayCurve({ item, history, lastReviewAt }: { item: MemoryItem; history: any[]; lastReviewAt?: number }) {
   const S = item.stability || 1
-  // Bug#101（DSH-18 §2.10.5）：viewBox 宽与 CSS max-width 520 对齐，消除 1.3x 放大。
-  const width = 520, height = 140, pad = 22
+  // Bug#101（DSH-18 §2.10.2 同一原则）：衰减曲线 viewBox 宽同样动态=容器实际宽度，
+  // 1:1 渲染（字号 10 / 线宽 1.6 实显即设计值）；高度固定 140+14。
+  const { ref: boxRef, width } = useChartWidth(520, 260)
+  const height = 140, pad = 22
   const maxT = Math.max(30, S * 3)
   const pts: string[] = []
   for (let i = 0; i <= 50; i++) {
@@ -337,7 +360,7 @@ function DecayCurve({ item, history, lastReviewAt }: { item: MemoryItem; history
   // T37: titled axes, Chinese ticks, legend, hover marks — no algorithm change.
   const tick0 = 0
   const tick90 = Math.min(90, maxT)
-  return <div>
+  return <div ref={boxRef}>
     <p className="dsh-memory__note" style={{ margin: '0 0 4px' }}>衰减曲线 —— 预计记忆强度（随天数下降）</p>
     <svg className="dsh-memory__curve" viewBox={`0 0 ${width} ${height + 14}`} role="img" aria-label="衰减曲线">
       {/* horizontal gridlines at 100%/50%/0 */}
@@ -586,9 +609,10 @@ function MetricCard({ label, value, sub, warn }: { label: string; value: string;
  * Y轴0/25/50/75/100 右对齐、X轴每2天+末位「今天」、5条网格（.07/基线.16）、
  * 命中率线1.6/召回虚线1.2、数据点 r=2 白底蓝边1.3、面积 .05、图例 10.5、刻度10。 */
 function TrendChart({ trend }: { trend: Array<{ day: string; used: number; total: number }> }) {
-  // Bug#101（DSH-18 §2.10.2）：viewBox 必须≈实际渲染宽度（≈1018px），否则整体放大 1.41x：
-  // 11px 字号实显 15.6px、2.2 线宽实显 3.1px。1000×210 + 分离内边距 → 缩放≈1.02x（≈1:1）。
-  const W = 1000, H = 210
+  // Bug#101（DSH-18 §2.10.2）：viewBox 宽度 = 容器实际宽度（ResizeObserver 动态测量），
+  // 1:1 渲染 → 字号 10/线宽 1.6 实显即设计值，不随窗口缩放；高度固定 210 不参与缩放。
+  const { ref: boxRef, width: W } = useChartWidth(600, 320)
+  const H = 210
   const padL = 46, padR = 14, padT = 26, padB = 30
   const plotW = W - padL - padR
   const plotH = H - padT - padB
@@ -624,7 +648,8 @@ function TrendChart({ trend }: { trend: Array<{ day: string; used: number; total
   })
   // 面积填充（fill-opacity .05）
   const area = `${padL},${H - padB} ${pts.join(' ')} ${padL + plotW},${H - padB}`
-  return <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="近 14 天命中率趋势">
+  return <div ref={boxRef}>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="近 14 天命中率趋势">
     {els}
     <polygon points={area} fill="#3f74d8" fillOpacity={0.05} />
     {/* 虚线=召回量级（灰 dash 4 3、opacity .22、宽 1.2） */}
@@ -639,8 +664,9 @@ function TrendChart({ trend }: { trend: Array<{ day: string; used: number; total
       <text x={padL + 30} y={15} fontSize={10.5} opacity={0.6}>命中率</text>
       <line x1={padL + 96} y1={12} x2={padL + 120} y2={12} stroke="currentColor" strokeWidth={1.2} strokeDasharray="4 3" opacity={0.22} />
       <text x={padL + 124} y={15} fontSize={10.5} opacity={0.6}>召回量级</text>
-    </g>
-  </svg>
+      </g>
+    </svg>
+  </div>
 }
 
 async function diagAction(op: 'archive' | 'pin', id: number, _group?: string) {
