@@ -4,6 +4,15 @@
 
 ---
 
+## v0.14.17 (2026-11-29) — T76 真机根因：settings 拒写 patch 注入 entry
+
+- 真机 diag（v0.14.16）证据：`llm/settings-error` = `Configuration for "dsh-memory" is overridden by a home patch or command-line overlay` → 本插件由 `cordis.patch.yml` 的 `- insert:` 注入，DSH settings 服务拒绝写其配置；`setLlmRoute` 返回 ok=false → 前端回退到「DSH 默认」，表现为「选中手动指定后立刻跳回」。
+- 修复：`setLlmRoute` 优先使用 **`ctx.configEditor.edit(entry, change)`**（config-editor 专用于写当前 profile 的 patch，即 `cordis.patch.yml`；agent-default-model.saveSelection 同款路径），`ctx.fiber.entry` 定位自身 entry；`change()` 合并现有 raw config 并写入/删除 `llmProvider/llmModel`；`settings.update` 降为兜底（非 patch 注入部署可用）。
+- diag：`llm/settings-saved`（via configEditor/settings）、`llm/settings-error`、`llm/settings-unsupported`。
+- 回归：smoke 新增 configEditor 路径断言（写入 provider/model、清除时删除键、保存后立即 manual 不跳回）；双 tsc/build/smoke 全绿。
+
+---
+
 ## v0.14.16 (2026-11-29) — T76 手动指定保存后跳回默认修复
 
 - 现象：选中「手动指定」后立即跳回「使用 DSH 默认模型」。

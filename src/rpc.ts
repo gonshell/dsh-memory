@@ -146,28 +146,52 @@ export class MemoryRemote extends TypertRemoteService {
     return { current, source, defaultRoute, providers, custom }
   }
 
-  /** T76：保存/清除手动指定（null = 恢复 DSH 默认）；写入 settings 用户配置。 */
+  /**
+   * T76：保存/清除手动指定（null = 恢复 DSH 默认）。
+   * 真机事实：本插件是 **patch 注入**的 profile entry，`settings.update` 会拒绝
+   * （"Configuration for dsh-memory is overridden by a home patch or command-line overlay"）。
+   * 因此优先走 `configEditor.edit(entry, change)` 写入 profile patch（cordis.patch.yml），
+   * settings.update 仅作兜底。
+   */
   async setLlmRoute(input: { provider?: string | null; model?: string | null } = {}) {
     const provider = typeof input.provider === 'string' && input.provider.trim() ? input.provider.trim() : ''
     const model = typeof input.model === 'string' && input.model.trim() ? input.model.trim() : ''
-    const patch = provider && model ? { llmProvider: provider, llmModel: model } : { llmProvider: '', llmModel: '' }
+    const ctxAny = this.ctx as unknown as {
+      get?: (n: string) => unknown
+      fiber?: { entry?: unknown }
+    }
+    const change = (current: Record<string, unknown>): Record<string, unknown> => {
+      const next: Record<string, unknown> = { ...current }
+      if (provider && model) { next['llmProvider'] = provider; next['llmModel'] = model }
+      else { delete next['llmProvider']; delete next['llmModel'] }
+      return next
+    }
+    // 1) 首选：config-editor 写回 profile patch（patch 注入 entry 的正确写法）
     try {
-      const settings = (this.ctx as unknown as { get?: (n: string) => { update?: (ns: string, p: object) => Promise<void> } }).get?.('settings')
+      const editor = ctxAny.get?.('configEditor') as { edit?: (entry: unknown, fn: (c: Record<string, unknown>, i: Record<string, unknown>) => Record<string, unknown>) => Promise<void> } | undefined
+      const entry = ctxAny.fiber?.entry
+      if (editor?.edit && entry) {
+        await editor.edit(entry, (current) => change(current))
+        this.manualRoute = provider && model ? { provider, model } : null
+        diag('llm/settings-saved', { via: 'configEditor', llmProvider: provider || null, llmModel: model || null })
+        probeLlm(this.ctx, this.currentLlm()) // T40：切换后 diag llm/probe route 同步
+        return { ok: true }
+      }
+      diag('llm/settings-unsupported', { reason: 'no configEditor/entry' })
+    } catch (err) {
+      diag('llm/settings-error', { via: 'configEditor', message: err instanceof Error ? err.message : String(err) })
+    }
+    // 2) 兜底：settings.update（非 patch 注入的部署可用）
+    try {
+      const settings = ctxAny.get?.('settings') as { update?: (ns: string, p: object) => Promise<void> } | undefined
       if (typeof settings?.update !== 'function') return { ok: false }
-      await settings.update('dsh-memory', patch)
-      // 立即在进程内生效（不依赖 volatile 传播时序），避免设置页「选中后跳回默认」
+      await settings.update('dsh-memory', provider && model ? { llmProvider: provider, llmModel: model } : { llmProvider: '', llmModel: '' })
       this.manualRoute = provider && model ? { provider, model } : null
-      diag('llm/settings-saved', patch)
-      // 校验 settings 是否真的写到了 dsh-memory 命名空间（T40：写回配置）
-      try {
-        const all = (settings as { describe?: () => { ns?: string; user?: unknown; value?: unknown }[] }).describe?.() ?? []
-        const mine = all.find((d) => String(d.ns ?? '').includes('dsh-memory'))
-        diag('llm/settings-verify', mine ? { ns: mine.ns, user: mine.user, value: mine.value } : { found: false, namespaces: all.map((d) => d.ns) })
-      } catch { /* fail-open */ }
-      probeLlm(this.ctx, this.currentLlm()) // T40：切换后 diag llm/probe route 同步
+      diag('llm/settings-saved', { via: 'settings', llmProvider: provider || null, llmModel: model || null })
+      probeLlm(this.ctx, this.currentLlm())
       return { ok: true }
     } catch (err) {
-      diag('llm/settings-error', { patch, message: err instanceof Error ? err.message : String(err) })
+      diag('llm/settings-error', { via: 'settings', message: err instanceof Error ? err.message : String(err) })
       return { ok: false }
     }
   }
