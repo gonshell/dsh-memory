@@ -81,9 +81,13 @@ export function runConsolidation(store: MemoryStore, sessions: SessionLookup | u
   }
 
   const active = store.activeMemories()
+  // bug#96（v0.14.5 审查 A2 / SPEC §6.5.4）：整理能力开关必须在**后端**生效，
+  // 自动整理与手动整理共用同一判定（关闭的能力整段跳过，绝不写库）。
+  const switches = store.getConsolidationConfig().switches ?? {}
+  const capOn = (key: string) => switches[key] !== false
 
   // ---- #42 (R6.1): verify each memory against its source transcript ----
-  for (const m of active) {
+  if (capOn('verify')) for (const m of active) {
     result.checked++
     if (!m.source_session) continue
     const session = sessions?.get(m.source_session)
@@ -104,7 +108,7 @@ export function runConsolidation(store: MemoryStore, sessions: SessionLookup | u
   // Consolidation uses token Jaccard >= 0.7 (story #43: "不同措辞说同一件事").
   const JACCARD_MERGE_THRESHOLD = 0.7
   const consumed = new Set<number>() // ids already merged away in this batch
-  for (let i = 0; i < active.length; i++) {
+  if (capOn('merge')) for (let i = 0; i < active.length; i++) {
     const a = active[i]
     if (consumed.has(a.id) || result.flagged.some((f) => f.id === a.id)) continue
     for (let j = i + 1; j < active.length; j++) {
@@ -126,7 +130,7 @@ export function runConsolidation(store: MemoryStore, sessions: SessionLookup | u
   }
 
   // ---- T62 (story #40 锚定补全): backfill anchors on unanchored memories ----
-  for (const m of store.memoriesWithoutAnchor()) {
+  if (capOn('anchor')) for (const m of store.memoriesWithoutAnchor()) {
     const files = extractFileAnchors(m.text)
     const topic = deriveTopicAnchor(m.text)
     if (files.length || topic) {
@@ -136,7 +140,7 @@ export function runConsolidation(store: MemoryStore, sessions: SessionLookup | u
   }
 
   // ---- #44 (R6.3): archive low-value by CONTENT quality (not time — decaySweep's lane) ----
-  for (const m of active) {
+  if (capOn('noise')) for (const m of active) {
     if (m.kind === 'preference') continue // 偏好永不衰减/淘汰（story #33）
     if (m.tier === 'ltm') continue // 已晋升长期的不按质量淘汰
     if (m.value_score < 0.3 && m.reinforcement_count <= 1) {
@@ -177,6 +181,9 @@ export function applyConsolidationSelection(
 ): { applied: number; auditIds: number[] } {
   let applied = 0
   const auditIds: number[] = []
+  // bug#96: 开关关闭的能力即使被勾选也不执行（前端置灰只是提示，后端必须兜底）
+  const switches = store.getConsolidationConfig().switches ?? {}
+  const capOn = (key: string) => switches[key] !== false
   const log = (id: number, action: string, before: unknown, after: unknown) => {
     store.logAudit(id, `consolidate:${action}`, 'auto', before, after, now)
     const latest = store.auditOf(id, 1)[0]
@@ -184,7 +191,7 @@ export function applyConsolidationSelection(
   }
 
   // ① 原文校验：记录核对结论（不自动改写正文，正文修改走人工编辑）
-  for (const raw of sel.review ?? []) {
+  if (capOn('verify')) for (const raw of sel.review ?? []) {
     const row = store.get(Number(raw))
     if (!row) continue
     log(row.id, 'verify', { text: row.text }, { reviewed: true })
@@ -192,7 +199,7 @@ export function applyConsolidationSelection(
   }
 
   // ④ 低价值/噪声：软删除（可由 rollback 恢复 state）
-  for (const raw of sel.archive ?? []) {
+  if (capOn('noise')) for (const raw of sel.archive ?? []) {
     const row = store.get(Number(raw))
     if (!row || row.state !== 'active') continue
     const before = { ...row }
@@ -202,7 +209,7 @@ export function applyConsolidationSelection(
   }
 
   // ② 语义合并：保留 keptId，其余并入（tombstone 软删除，merged_into 留痕）
-  for (const g of sel.merge ?? []) {
+  if (capOn('merge')) for (const g of sel.merge ?? []) {
     const kept = store.get(Number(g.keptId))
     if (!kept || kept.state !== 'active') continue
     const beforeKept = { ...kept }
@@ -223,7 +230,7 @@ export function applyConsolidationSelection(
   }
 
   // ③ 锚定补全：写入文件/主题锚点（rollback 用 before 快照还原为无锚点）
-  for (const a of sel.anchor ?? []) {
+  if (capOn('anchor')) for (const a of sel.anchor ?? []) {
     const row = store.get(Number(a.id))
     if (!row) continue
     const before = { ...row }

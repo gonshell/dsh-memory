@@ -598,6 +598,21 @@ export class MemoryStore {
     if (cfg.switches !== undefined) put('switches', cfg.switches)
   }
 
+  /** bug#97: 上次自动整理时的记忆总数（持久化；自动整理按「新增条数」而非 turn 次数触发）。 */
+  autoConsolidationAnchor(): number | undefined {
+    const r = this.db.prepare("SELECT value FROM consolidation_config WHERE key = 'autoAnchor'").get() as { value: string } | undefined
+    if (!r) return undefined
+    try {
+      const v: unknown = JSON.parse(r.value)
+      return typeof v === 'number' && Number.isFinite(v) ? v : undefined
+    } catch { return undefined }
+  }
+
+  setAutoConsolidationAnchor(n: number, now = Date.now()): void {
+    this.db.prepare('INSERT INTO consolidation_config (key, value, at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, at = excluded.at')
+      .run('autoAnchor', JSON.stringify(n), now)
+  }
+
   /** T48 (SPEC §2.5): ignored profile slots. */
   ignoredSlots(): string[] {
     return (this.db.prepare('SELECT slot_key FROM profile_ignored').all() as { slot_key: string }[]).map((r) => r.slot_key)

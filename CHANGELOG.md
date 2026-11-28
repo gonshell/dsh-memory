@@ -4,6 +4,17 @@
 
 ---
 
+## v0.14.6 (2026-11-28) — 审查 A1~A5 安全/规格修复
+
+- **#95 存储型 XSS（P1）**：记忆库浏览模式此前把原文直接拼进 `dangerouslySetInnerHTML`。修复：彻底移除该属性——浏览模式用 React children 纯文本，命中测试模式用 `highlightParts()` 返回 React 片段（`<mark>` 真元素）渲染；顺带修正 `<` 曾被显示成 `\u003c` 的观感问题。新增 `test/render-xss.mjs`（esbuild+react-dom/server 真实渲染）断言两种模式都不产生 `<img>` 元素。
+- **#96 整理能力开关后端生效（P1 影响）**：`runConsolidation` / `applyConsolidationSelection` 均读取 `consolidation_config.switches`，关闭的能力整段跳过、不写库；自动整理走同一判定。
+- **#97 自动整理阈值**：不再按 turn/end 次数计数，改为「自上次自动整理以来新增记忆条数 ≥30」，锚点 `autoAnchor` 持久化于 consolidation_config（重启不丢），首次 turn/end 只建基线不触发。
+- **#98 merged_from 容错**：新增 `src/safe-json.ts`（safeJsonArray/isUnparseableJsonArray），非法 JSON 降级空数组并在抽屉显示「合并记录不可解析」，不再中断渲染。
+- **#99 去 emoji**：用户「UI 不要图标」口径 —— 用户画像/矛盾/无此类记忆三处 emoji 全部改纯文字。
+- 回归：tsc×2、build、smoke（新增 #95~#99 断言）、noise-gate 5/5、profile-aggregate、render-xss 全绿。
+
+---
+
 ## v0.14.x (2026-11-28) — 全局洞察/记忆整理 UIUE 修复批次
 
 - **v0.14.5 提示1② 勾选式整理**：清单逐项勾选框（原型 `.integChk`，默认全勾选）→ 只执行勾选项。新增 RPC `applyConsolidate`（endpoints.ts 单一来源，第 20 个 descriptor）：review/archive/merge/anchor 四类逐项落 audit（op='consolidate:*'）并返回 auditIds，客户端 toast「撤销」逐个 `rollback(auditId)`，10 秒窗口。reason：v0.14.3 声称的逐项勾选在组件重写时丢失（死代码 `toggleChecked`），属未验证声称的修复。

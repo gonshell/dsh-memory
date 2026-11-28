@@ -44,11 +44,8 @@ let rpcCtx: any = null
  *   精确 Fetch 路由在真机会挂起（bugs #5/#7/#32）。
  */
 import { GATEWAY_METHODS, NO_ARG_METHODS } from './endpoints.ts'
+import { safeJsonArray, isUnparseableJsonArray } from './safe-json.ts'
 
-/** T88 (escapeUnsafeText): 与 service.ts 同一转义规则（client 侧独立副本，避免拉入后端依赖树）。 */
-function escapeUnsafeClient(t: string): string {
-  return t.replace(/\\/g, '\\\\').replace(/</g, '\\u003c')
-}
 // BUG #76: derive from the single source of truth (endpoints.ts) — hand-lists drifted.
 function rpc<T = any>(endpoint: string, payload: Record<string, unknown> = {}): Promise<RpcResult<T>> {
   const ctx = rpcCtx
@@ -230,12 +227,33 @@ function retrievability(tDays: number, stability: number): number {
   return Math.pow(1 + 0.2346 * (Math.max(0, tDays) / stability), -0.5)
 }
 /** T88 (原型 hl): 命中词内联高亮（escape 先行）。 */
-function hl(t: string, tk: string[]): string {
-  let out = escapeUnsafeClient(t)
-  for (const k of tk) {
-    if (k) out = out.replace(new RegExp(k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), (mm: string) => `<mark>${mm}</mark>`)
+/**
+ * bug#95（v0.14.5 审查 A1）：命中高亮改为返回 React 片段，**不再拼 HTML 字符串**，
+ * 从构造上消除「未转义文本拼 HTML 字符串」的存储型 XSS。
+ */
+function highlightParts(t: string, tk: string[]): { text: string; hit: boolean }[] {
+  const tokens = (tk ?? []).filter((k) => typeof k === 'string' && k.length > 0).map((k) => k.toLowerCase())
+  if (!tokens.length) return [{ text: t, hit: false }]
+  const lower = t.toLowerCase()
+  const mask: boolean[] = new Array(t.length).fill(false)
+  for (const k of tokens) {
+    let idx = lower.indexOf(k)
+    while (idx !== -1) {
+      for (let j = idx; j < idx + k.length; j++) mask[j] = true
+      idx = lower.indexOf(k, idx + k.length)
+    }
   }
-  return out
+  const parts: { text: string; hit: boolean }[] = []
+  let cur = ''
+  let curHit = mask[0] ?? false
+  for (let j = 0; j < t.length; j++) {
+    if (mask[j] === curHit) { cur += t[j]; continue }
+    if (cur) parts.push({ text: cur, hit: curHit })
+    cur = t[j]
+    curHit = mask[j]
+  }
+  if (cur) parts.push({ text: cur, hit: curHit })
+  return parts
 }
 
 function currentR(item: MemoryItem): number {
@@ -355,7 +373,9 @@ function DetailDrawer() {
   const d = s.detail
   const noise = !!(item as any)?.noise
   const mergedInto = (item as any)?.merged_into
-  const mergedFrom = (item as any)?.merged_from ? JSON.parse((item as any).merged_from) : []
+  // bug#98: 非法 JSON 降级为空数组，绝不中断抽屉渲染
+  const mergedFrom = safeJsonArray((item as any)?.merged_from)
+  const mergedFromBroken = isUnparseableJsonArray((item as any)?.merged_from)
   const belongs = (s.profile?.user ?? []).filter((p: any) => p.evidence.includes(s.selected))
   return <aside className="dsh-memory__drawer" aria-label="记忆详情">
     <div className="dsh-memory__dh"><span>记忆详情 #{s.selected}</span>
@@ -411,6 +431,7 @@ function DetailDrawer() {
           <span key={p.slot_key} className="dsh-memory__pill" style={{ marginRight: 5 }}><span className="dsh-memory__pk">{p.name}</span><span className="dsh-memory__pv">{p.value}</span></span>)}</p>
           : <p style={{ fontSize: 12, color: '#868d98' }}>不属于任何画像</p>}
         {mergedFrom.length ? <p style={{ fontSize: 12.5, marginTop: 6 }}>合并自：{mergedFrom.map((x: number) => '#' + x).join('、')}</p> : null}
+        {mergedFromBroken ? <p style={{ fontSize: 12, marginTop: 6, color: '#cf4141' }}>合并记录不可解析</p> : null}
       </div>
       <div className="dsh-memory__sec"><h4>操作</h4><div className="dsh-memory__acts">
         {item?.state === 'active' ? <>
@@ -423,8 +444,8 @@ function DetailDrawer() {
   </aside>
 }
 
-/** T88 (原型 V4 renderList): 浏览表 + 命中测试表（同一结构双模式）。 */
-function MemoryTable({ rows, mode, preview, selected }: { rows: MemoryItem[]; mode: Mode; preview: any | null; selected: number | null }) {
+/** T88 (原型 V4 renderList): 浏览表 + 命中测试表（同一结构双模式）。导出仅供渲染回归测试使用。 */
+export function MemoryTable({ rows, mode, preview, selected }: { rows: MemoryItem[]; mode: Mode; preview: any | null; selected: number | null }) {
   const isT = mode === 'test' && !!preview
   return <table className="dsh-memory__table">
     <thead><tr>
@@ -434,12 +455,19 @@ function MemoryTable({ rows, mode, preview, selected }: { rows: MemoryItem[]; mo
     </tr></thead>
     <tbody>{rows.map((it: any) => {
       const m = isT ? it.m : it
-      const txt = isT ? hl(m.text, it.tk) : (m.text.length > 56 ? m.text.slice(0, 56) + '…' : m.text)
+      // bug#95: 浏览模式纯文本（React children 自动转义）；命中测试模式用 React 片段高亮
+      const txt = isT ? null : (m.text.length > 56 ? m.text.slice(0, 56) + '…' : m.text)
       return <tr key={m.id} className={selected === m.id ? 'dsh-memory__sel' : ''} onClick={() => void loadDetail(m.id)}>
         {isT ? <><td className="dsh-memory__sc"><b>{it.sc.toFixed(2)}</b><br />{it.inj ? <span className="dsh-memory__inj">会注入</span> : <span className="dsh-memory__out">topK外</span>}</td>
         <td className="dsh-memory__sc">{it.tk.join('·') || '—'}</td></> : null}
-        <td className="dsh-memory__text" title={m.text}
-          dangerouslySetInnerHTML={{ __html: txt + (m.noise ? '<span class="dsh-memory__nf">噪声</span>' : '') + (m.merged_into ? '<span class="dsh-memory__mf">已合并到 #' + m.merged_into + '</span>' : '') + (m.merged_from ? '<span class="dsh-memory__mf">合并产物</span>' : '') }}></td>
+        <td className="dsh-memory__text" title={m.text}>
+          {isT
+            ? highlightParts(m.text, it.tk).map((p, pi) => p.hit ? <mark key={pi}>{p.text}</mark> : <span key={pi}>{p.text}</span>)
+            : <span>{txt}</span>}
+          {m.noise ? <span className="dsh-memory__nf">噪声</span> : null}
+          {m.merged_into ? <span className="dsh-memory__mf">已合并到 #{m.merged_into}</span> : null}
+          {m.merged_from ? <span className="dsh-memory__mf">合并产物</span> : null}
+        </td>
         <td><span className="dsh-memory__kind" style={{ color: KIND_COLORS[m.kind] ?? '#8a94a6', borderColor: `${KIND_COLORS[m.kind] ?? '#8a94a6'}55` }} title={KIND_HELP[m.kind] ?? m.kind}>{KIND_CN[m.kind] ?? m.kind}</span></td>
         <td><span className={`dsh-memory__tir dsh-memory__tir-${m.tier}`} title={TIER_HELP[m.tier] ?? m.tier}>{TIER_CN[m.tier] ?? m.tier}</span></td>
         <td><span className="dsh-memory__sc">{(m.stability || 0).toFixed(1)}d<br />R {currentR(m)}%</span></td>
@@ -673,7 +701,7 @@ function ProfileView() {
   }
   return <div className="dsh-memory__cogv">
     <div className="dsh-memory__card">
-      <div className="dsh-memory__card-h">👤 用户画像 <span className="dsh-memory__tag">跨项目随身</span>
+      <div className="dsh-memory__card-h">用户画像 <span className="dsh-memory__tag">跨项目随身</span>
         <span className="dsh-memory__meta">基于 {totalEvidence} 条记忆 · {strongCount} 项高可信{weakCount ? ` · ${weakCount} 项待确定` : ''}</span>
         <button type="button" className="dsh-memory__link" style={{ marginLeft: 8 }} title="重新聚合画像"
           onClick={() => { void loadProfile(); toast('画像已重新计算') }}>刷新</button></div>
@@ -701,7 +729,7 @@ function ProfileView() {
               </> : <button type="button" className="dsh-memory__link" onClick={() => { setEditing(p.slot_key); setEditValue(p.value) }}>修改</button>}
               {openWeakSlot === p.slot_key ? <div className="dsh-memory__cfbar dsh-memory__cfbar-amber">
                 证据：{p.evidence.map((e: number) => `#${e}`).join(' ')}
-                {p.conflicts.length ? <> ⚠ 矛盾：{p.conflicts.join('、')}</> : null}
+                {p.conflicts.length ? <> 矛盾：{p.conflicts.join('、')}</> : null}
                 <div className="dsh-memory__acts">
                   <button type="button" className="dsh-memory__link" onClick={() => void confirmSlot(p.slot_key, 'keep')}>这是对的</button>
                   {p.conflicts.map((c: string) => <button key={c} type="button" className="dsh-memory__link" onClick={() => void confirmSlot(p.slot_key, 'switch', c)}>改用 {c}</button>)}
@@ -1013,7 +1041,7 @@ function InsightsView() {
                 </div>
               ) : null}
             </div>
-          ) : <div className="dsh-memory__dge">✓ 无此类记忆</div>}
+          ) : <div className="dsh-memory__dge">无此类记忆</div>}
         </div>
       ))}
     </div>

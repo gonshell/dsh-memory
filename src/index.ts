@@ -278,7 +278,6 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
   // T1/T3/T4: capture completed turns -> rule extract -> score -> store.
   // The listener only enqueues (sync); extraction runs off the sync path.
   let captureDispose: (() => boolean) | undefined
-  let autoPending = 0
   const AUTO_THRESHOLD = 30 // 原型「累积 30 条新记忆时后台运行」
   if (options.capture) {
     captureDispose = registerCapture(
@@ -313,17 +312,19 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
       // were actually referenced in the assistant answer (anti-bias rule 6).
       (sessionId, assistantText) => {
         try { mem.confirmUsedInAnswer(sessionId, assistantText) } catch { /* fail-open */ }
-        // bug#94: 自动整理——会话结束（turn/end）且开关开启且累积新记忆达阈值时，
-        // 后台静默执行一次整理（不打断用户）。
+        // bug#94 + bug#97: 自动整理——按「自上次自动整理以来新增记忆条数」触发（不是 turn 次数），
+        // 锚点持久化（重启不丢）；达阈值后在后台静默执行（不打断用户）。
         try {
           const cfg = mem.store.getConsolidationConfig()
           if (cfg.autoOnTurnEnd) {
-            autoPending++
-            if (autoPending >= AUTO_THRESHOLD) {
-              autoPending = 0
+            const total = mem.store.stats().total
+            const anchor = mem.store.autoConsolidationAnchor()
+            if (anchor == null) mem.store.setAutoConsolidationAnchor(total) // 首次建立基线，不触发
+            else if (shouldRunAutoConsolidation(total, anchor, AUTO_THRESHOLD)) {
               setTimeout(() => {
                 try {
                   const r = runConsolidation(mem.store, sessionService, Date.now(), true)
+                  mem.store.setAutoConsolidationAnchor(mem.store.stats().total)
                   diag('auto-consolidate', { archived: r.archived.length, merged: r.merged.length, flagged: r.flagged.length })
                 } catch { /* fail-open */ }
               }, 0)
@@ -376,7 +377,16 @@ export { wrapUntrusted, wrapUntrustedIndex } from './service.ts'
 export { extractFileAnchors, deriveTopicAnchor } from './capture.ts'
 export { GATEWAY_METHODS, NO_ARG_METHODS } from './endpoints.ts'
 export { runConsolidation, applyConsolidationSelection } from './consolidate.ts'
+export { safeJsonArray, isUnparseableJsonArray } from './safe-json.ts'
 export { aggregateProfile, renderProfileParagraph, SLOTS } from './profile.ts'
+/**
+ * bug#97（v0.14.5 审查 A3）：自动整理阈值判定——「自上次自动整理以来新增记忆条数」
+ * ≥ threshold 才触发（anchor 未建立时返回 false，由调用方先建基线）。
+ */
+export function shouldRunAutoConsolidation(total: number, anchor: number | undefined, threshold = 30): boolean {
+  if (!Number.isFinite(total) || anchor == null || !Number.isFinite(anchor)) return false
+  return total - anchor >= threshold
+}
 export { decideTier, initialTier } from './tier.ts'
 export { reinforceStability, REINFORCE_CAP } from './decay.ts'
 export { firstTurnQuery } from './inject.ts'

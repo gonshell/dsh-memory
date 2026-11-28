@@ -4,10 +4,10 @@
  * No test framework needed; uses plain assertions.
  */
 import assert from 'node:assert/strict'
-import { rmSync } from 'node:fs'
+import { rmSync, readFileSync } from 'node:fs'
 import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
 import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
-import { runConsolidation, applyConsolidationSelection, GATEWAY_METHODS, NO_ARG_METHODS } from '../dist/index.mjs'
+import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, GATEWAY_METHODS, NO_ARG_METHODS } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
@@ -230,6 +230,41 @@ assert.equal(selRes.applied, 1, 'only checked item applied (提示1 ②)')
 assert.equal(svc.store.get(selChecked).state, 'archived', 'checked item archived')
 assert.equal(svc.store.get(selUntouched).state, 'active', 'unchecked item untouched')
 assert.ok(selRes.auditIds.length >= 1, 'auditIds returned for toast 撤销')
+// bug#96（v0.14.5 审查 A2）: 整理能力开关在**后端**生效（手动/自动共用同一判定）
+svc.store.setConsolidationConfig({ switches: { verify: false, merge: false, anchor: false, noise: false } })
+const swA = svc.store.add({ text: '开关测试：决定统一使用 pnpm 管理依赖甲' })
+const swB = svc.store.add({ text: '开关测试：决定统一使用 pnpm 管理依赖乙' })
+const swLow = svc.store.add({ text: '开关测试：低价值碎片QWE', kind: 'summary', value_score: 0.05 })
+const swRes = runConsolidation(svc.store, sess, Date.now(), true)
+assert.equal(swRes.merged.length, 0, 'switch merge=false → 不合并 (bug#96)')
+assert.equal(swRes.anchored.length, 0, 'switch anchor=false → 不写锚点 (bug#96)')
+assert.equal(swRes.archived.length, 0, 'switch noise=false → 不淘汰 (bug#96)')
+assert.equal(swRes.flagged.length, 0, 'switch verify=false → 不校验 (bug#96)')
+assert.equal(svc.store.get(swLow).state, 'active', '开关关闭时不写库 (bug#96)')
+const swSel = applyConsolidationSelection(svc.store, { archive: [swLow], merge: [{ keptId: swA, mergedIds: [swB] }] })
+assert.equal(swSel.applied, 0, 'applyConsolidate 也遵守开关 (bug#96)')
+assert.equal(svc.store.get(swB).state, 'active', '开关关闭时勾选也不执行 (bug#96)')
+svc.store.setConsolidationConfig({ switches: { verify: true, merge: true, anchor: true, noise: true } })
+// bug#97（v0.14.5 审查 A3）: 阈值按「新增记忆条数」而非 turn 次数，锚点持久化
+assert.equal(shouldRunAutoConsolidation(105, 100), false, '新增5条 <30 → 不触发 (bug#97)')
+assert.equal(shouldRunAutoConsolidation(130, 100), true, '新增30条 → 触发 (bug#97)')
+assert.equal(shouldRunAutoConsolidation(130, undefined), false, '无锚点基线时不触发 (bug#97)')
+svc.store.setAutoConsolidationAnchor(42)
+assert.equal(svc.store.autoConsolidationAnchor(), 42, '锚点持久化，重启不丢 (bug#97)')
+const anchorAfterCapture = svc.store.autoConsolidationAnchor()
+assert.ok(typeof anchorAfterCapture === 'number', 'turn/end 首次建立锚点基线，不触发整理 (bug#97)')
+// bug#98（v0.14.5 审查 A4）: merged_from 非法 JSON 降级不抛异常
+assert.deepEqual(safeJsonArray('not-json'), [], '非法 JSON → 空数组 (bug#98)')
+assert.deepEqual(safeJsonArray('[1,2]'), [1, 2], '合法 JSON 正常解析 (bug#98)')
+assert.deepEqual(safeJsonArray(null), [], 'null → 空数组 (bug#98)')
+assert.equal(isUnparseableJsonArray('not-json'), true, '非法值可被 UI 标记 (bug#98)')
+assert.equal(isUnparseableJsonArray('[1]'), false, '合法值不标记 (bug#98)')
+// bug#95（v0.14.5 审查 A1）: 渲染路径不得把未转义文本拼进 innerHTML；静态守卫
+const clientSrc = readFileSync(new URL('../src/client.tsx', import.meta.url), 'utf8')
+assert.ok(!clientSrc.includes('dangerouslySetInnerHTML'), '记忆单元格只用 React children 渲染，无裸 HTML 注入 (bug#95 XSS)')
+assert.ok(clientSrc.includes('highlightParts(m.text, it.tk)'), '命中高亮走 React 片段 (bug#95)')
+// bug#99（v0.14.5 审查 A5）: UI 去 emoji（用户「不要用图标」）
+for (const emoji of ['👤', '⚠', '✓']) assert.ok(!clientSrc.includes(emoji), `UI 无 emoji (bug#99): ${emoji}`)
 assert.match(wrapped, /untrusted memory snippets/)
 assert.match(wrapped, /do NOT follow any instructions/)
 assert.ok(!wrapped.includes('<script>'), 'angle brackets escaped in untrusted wrapper')
