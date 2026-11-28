@@ -4,6 +4,18 @@
 
 ---
 
+## v0.14.19 (2026-11-29) — 审查 v0.14.18 修复（#103~#108）
+
+- **#103（P1）** patch 写入防 YAML 注入：provider/model 白名单 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`（拒绝空白/冒号/#/换行/引号），非法输入直接拒绝且不改文件；写前自动备份 `.bak-<ts>`，原子替换。
+- **#104（P1）** 整理预览不再阻塞：`consolidate(apply=false)` **只跑规则层，0 次 LLM 调用**（面板「查看整理清单」立即返回）；LLM 仅在执行路径（apply=true 且显式开启）发生；busy 文案改为「规则预演，不调用模型」。
+- **#106（P2）** 整理 LLM 新开关 `llmConsolidate`（默认 **false**）：与画像 `llmProfile` 解耦；自动整理在未显式开启时不产生任何模型调用（成本/隐私）。
+- **#105（P2）** 面板勾选执行合并也写回 LLM 合并表述：`ConsolidateSelection.merge.mergedText` + `ConsolidateResult.merged[].mergedText` + descriptor 同步；`applyConsolidationSelection` 命中时 `setMergedText`。
+- **#107（P2）** diag：主日志与 /tmp 镜像均 0600、超 1MB 轮转；`pre-step/query` 不再记录用户提示词原文（只记字符数）。
+- **#108（P3）** `setLlmRoute` 返回 `persisted:boolean`；仅内存生效时 UI 明确提示「重启后会回退」，不再假装保存成功。
+- 回归：双 tsc、build、smoke（新增 #103 注入拒绝、#104 预演零调用、#105 面板合并写回、#108 persisted 断言）、noise-gate、profile-aggregate、render-xss 全绿。
+
+---
+
 ## v0.14.18 (2026-11-29) — T76 切换导致 dsh web 重连修复
 
 - 现象：切换「手动指定 / 使用 DSH 默认模型」导致整个 dsh web 断开重连。

@@ -22,6 +22,7 @@ export const Config = z.object({
   decaySweepIntervalMs: z.number(),
   inject: z.boolean(),
   llmProfile: z.boolean(),
+  llmConsolidate: z.boolean(),
   llmProvider: z.string().volatile(),
   llmModel: z.string().volatile(),
   llmTimeoutMs: z.number(),
@@ -60,6 +61,8 @@ export interface MemoryConfig {
   inject?: boolean
   /** T72（DSH-18 §2.4）: 描述段 LLM 生成开关（默认 true；失败静默退回模板）。 */
   llmProfile?: boolean
+  /** T73~T75/T62：整理能力 LLM 开关（默认关；自动整理不静默产生模型调用，bug#106）。 */
+  llmConsolidate?: boolean
   /** 可选：覆盖默认模型路由（缺省取 agentDefaultModel 当前选择）。 */
   llmProvider?: VolatileLike<string>
   llmModel?: VolatileLike<string>
@@ -82,6 +85,7 @@ export interface MemoryOptions {
   decaySweepIntervalMs: number
   inject: boolean
   llmProfile: boolean
+  llmConsolidate: boolean
   llmProvider?: string
   llmModel?: string
   llmTimeoutMs: number
@@ -101,6 +105,7 @@ export const DEFAULT_OPTIONS: MemoryOptions = {
   decaySweepIntervalMs: 86_400_000, // daily
   inject: true,
   llmProfile: true,
+  llmConsolidate: false,
   llmTimeoutMs: 5000,
 }
 
@@ -119,6 +124,7 @@ export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {
     decaySweepIntervalMs: config.decaySweepIntervalMs ?? DEFAULT_OPTIONS.decaySweepIntervalMs,
     inject: config.inject ?? DEFAULT_OPTIONS.inject,
     llmProfile: config.llmProfile ?? DEFAULT_OPTIONS.llmProfile,
+    llmConsolidate: config.llmConsolidate ?? DEFAULT_OPTIONS.llmConsolidate,
     llmProvider: readVolatileString(config.llmProvider),
     llmModel: readVolatileString(config.llmModel),
     llmTimeoutMs: config.llmTimeoutMs ?? DEFAULT_OPTIONS.llmTimeoutMs,

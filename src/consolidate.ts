@@ -35,7 +35,7 @@ export interface ConsolidateResult {
   /** #42/T73: memories whose text diverged from their source transcript. */
   flagged: { id: number; reason: string }[]
   /** #43/T74: merges performed (kept id -> merged-away ids). */
-  merged: { keptId: number; mergedIds: number[] }[]
+  merged: { keptId: number; mergedIds: number[]; mergedText?: string }[]
   /** #44: low-value memories archived. */
   archived: number[]
   /** T62: anchor backfills (file/topic). */
@@ -239,7 +239,7 @@ export async function runConsolidation(
         audit(away.id, 'merge-away', `内容并入 #${keep.id}，按规则 7 软删除（tombstone 非物理删除）`, beforeAway, { mergedInto: keep.id })
         if (writing) store.forget(away.id, now)
         if (writing) { store.setMergedFrom(keep.id, [away.id], now); store.setMergedInto(away.id, keep.id, now) }
-        result.merged.push({ keptId: keep.id, mergedIds: [away.id] })
+        result.merged.push({ keptId: keep.id, mergedIds: [away.id], ...(mergedText ? { mergedText } : {}) })
         consumed.add(away.id)
       }
       if (caller && llmPairs < MERGE_LLM_PAIR_CAP) {
@@ -315,7 +315,7 @@ export interface ConsolidateSelection {
   review?: number[]
   archive?: number[]
   noise?: number[]
-  merge?: { keptId: number; mergedIds: number[] }[]
+  merge?: { keptId: number; mergedIds: number[]; mergedText?: string }[]
   anchor?: { id: number; file: string | null; topic: string | null }[]
 }
 
@@ -372,6 +372,8 @@ export function applyConsolidationSelection(
     const kept = store.get(Number(g.keptId))
     if (!kept || kept.state !== 'active') continue
     const beforeKept = { ...kept }
+    // bug#105：面板路径也必须写回 LLM 合并表述（与自动整理一致）
+    if (g.mergedText && g.mergedText !== kept.text) store.setMergedText(kept.id, g.mergedText, now)
     const fromIds: number[] = []
     for (const raw of g.mergedIds ?? []) {
       const away = store.get(Number(raw))

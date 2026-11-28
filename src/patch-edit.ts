@@ -8,12 +8,21 @@
  * （不触发重连；下次启动由 Loader 正常读取）。
  */
 
+/** bug#103：provider/model 白名单（YAML 安全标量，禁止空白/冒号/#/换行）。 */
+export function isSafeRouteToken(v: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(v)
+}
+
 function indentOf(line: string): number {
   return line.length - line.trimStart().length
 }
 
 /** 在 patch 文本中设置/清除 dsh-memory entry 的 llmProvider/llmModel（其余字节保持不变）。 */
 export function updateLlmRouteInPatchText(text: string, provider: string, model: string): string {
+  // bug#103：拒绝任何可能改变 YAML 结构的字符（白名单，而不是转义）
+  if (provider && !isSafeRouteToken(provider)) return text
+  if (model && !isSafeRouteToken(model)) return text
+  if ((provider && !model) || (!provider && model)) return text
   const lines = text.split('\n')
   const start = lines.findIndex((ln) => /^\s*-\s*id:\s*dsh-memory\s*$/.test(ln))
   if (start === -1) return text

@@ -91,7 +91,7 @@ export function registerFirstTurnInjection(
     try {
       diag('pre-step/enter', { turn: payload.turn, step: payload.step, msgs: payload.messages?.length })
       const query = firstTurnQuery(payload.messages as never)
-      diag('pre-step/query', query.slice(0, 120))
+      diag('pre-step/query', { chars: query.length }) // bug#107：不记录用户提示词原文
       if (!query) return decision
       const scope = payload.agent.workingDirectory
         ? { type: 'cwd' as const, key: payload.agent.workingDirectory }

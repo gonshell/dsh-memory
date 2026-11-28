@@ -484,7 +484,8 @@ const noSettingsRemote = new MemoryRemote({ reflect: { provide: () => () => {} }
 const noneOpt = await noSettingsRemote.getLlmOptions()
 assert.equal(noneOpt.source, 'none', 'T76: 无手动/无宿主默认 → source=none（全部降级）')
 const setRes = await noSettingsRemote.setLlmRoute({ provider: null, model: null })
-assert.equal(setRes.ok, false, 'T76: 宿主无 settings 时写入返回 ok=false（不抛错）')
+assert.equal(setRes.ok, true, 'T76: 无 settings/configEditor 时至少内存生效（不抛错）')
+assert.equal(setRes.persisted, false, 'bug#108: 仅内存生效时 persisted=false（UI 如实提示）')
 const setDesc = TYPERT.invocations.find((d) => d.method === 'setLlmRoute')
 assert.ok(setDesc?.result?.create().parse(setRes) != null, 'T76: setLlmRoute 结果通过 strict codec')
 // T76 修复回归：settings 写入后即使 volatile 传播滞后，getLlmOptions 也必须立即返回 manual（不能跳回默认）
@@ -545,7 +546,17 @@ const patchCtx = {
   },
 }
 const patchRemote = new MemoryRemote(patchCtx, svc.store, undefined, undefined, () => ({ enabled: true, timeoutMs: 5000 }))
-assert.equal((await patchRemote.setLlmRoute({ provider: 'workbuddy', model: 'hy4flash-free' })).ok, true, 'T76: patch 文本写入成功')
+const patchSave = await patchRemote.setLlmRoute({ provider: 'workbuddy', model: 'hy4flash-free' })
+assert.equal(patchSave.ok, true, 'T76: patch 文本写入成功')
+assert.equal(patchSave.persisted, true, 'T76: patch 写入成功时 persisted=true')
+// bug#103: YAML 注入必须被拒绝（白名单），文件保持原样
+const beforeInject = readFileSync(patchTmp, 'utf8')
+for (const bad of ['a: b', 'prov # comment', 'p\n    - id: evil', 'x"y', '']) {
+  const r = await patchRemote.setLlmRoute({ provider: bad, model: 'hy4flash-free' })
+  assert.equal(r.ok, false, `bug#103: 非法 provider 被拒绝: ${JSON.stringify(bad)}`)
+}
+assert.equal(readFileSync(patchTmp, 'utf8'), beforeInject, 'bug#103: 非法输入不修改 patch 文件')
+assert.ok(!beforeInject.includes('id: evil'), 'bug#103: 不会向 profile 注入任意 entry')
 const patched = readFileSync(patchTmp, 'utf8')
 assert.ok(patched.includes('        llmProvider: workbuddy\n        llmModel: hy4flash-free'), 'T76: 写进 dsh-memory 自己的 config（缩进正确）')
 assert.ok(!patched.includes('typert-gateway\n  name: "@deepseek-ai/dsh-api-gateway"\n  config:\n    llmProvider'), 'T76: 不得把配置写到下一个 top-level entry（曾导致网关重载/重连）')
@@ -559,6 +570,30 @@ await patchRemote.setLlmRoute({ provider: 'workbuddy', model: 'hy4flash-free' })
 await patchRemote.setLlmRoute({ provider: 'workbuddy', model: 'hy4flash-free' })
 const dedup = readFileSync(patchTmp, 'utf8')
 assert.equal((dedup.match(/llmProvider:/g) ?? []).length, 1, 'T76: 重复保存不产生重复键')
+// bug#104（P1）：整理**预演**只跑规则层，不调用 LLM（避免面板 50 次串行调用挂起）
+let consolidateLlmCalls = 0
+const countingLlm = { stream: () => { consolidateLlmCalls++; return (async function* () { for (const c of fakeChunks('{}')) yield c })() } }
+const gaugeCtx = {
+  reflect: { provide: () => () => {} },
+  get: (name) => {
+    if (name === 'llm') return { ...countingLlm, listProviders: () => [{ id: 'p' }] }
+    if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'p', model: 'm' }) }
+    return undefined
+  },
+}
+const gaugeRemote = new MemoryRemote(gaugeCtx, svc.store, undefined, undefined,
+  () => ({ enabled: true, consolidate: true, provider: 'p', model: 'm', timeoutMs: 5000 }))
+consolidateLlmCalls = 0
+await gaugeRemote.consolidate({}) // 预演
+assert.equal(consolidateLlmCalls, 0, 'bug#104: 预演（apply=false）0 次 LLM 调用')
+await gaugeRemote.consolidate({ apply: true }) // 执行才允许 LLM
+assert.ok(consolidateLlmCalls > 0, 'bug#104: 执行（apply=true）才发生 LLM 调用')
+// bug#105（P2）：面板勾选执行合并时也必须写回 LLM 合并表述
+const m105a = svc.store.add({ text: '105 合并测试甲：用 pnpm 管理依赖' })
+const m105b = svc.store.add({ text: '105 合并测试乙：用 pnpm 安装依赖' })
+const sel105 = applyConsolidationSelection(svc.store, { merge: [{ keptId: m105a, mergedIds: [m105b], mergedText: '105 合并测试：统一用 pnpm 管理并安装依赖' }] })
+assert.ok(sel105.applied >= 1, 'bug#105: 勾选执行合并成功')
+assert.equal(svc.store.get(m105a).text, '105 合并测试：统一用 pnpm 管理并安装依赖', 'bug#105: 面板路径写回 mergedText')
 // 端点契约：新端点结果必须能过 strict codec
 const genDesc = TYPERT.invocations.find((d) => d.method === 'generateProfileParagraph')
 assert.ok(genDesc?.result?.create, 'generateProfileParagraph descriptor registered')

@@ -741,9 +741,12 @@ function ProfileView() {
     const prev: 'default' | 'manual' = llmSource
     setLlmSource(sel ? 'manual' : 'default') // 先反馈选中，再保存
     const r = await rpc('setLlmRoute', sel ? { provider: sel.provider, model: sel.model } : { provider: null, model: null })
-    if (r.ok && (r.value as { ok?: boolean })?.ok) {
+    const value = (r.value ?? {}) as { ok?: boolean; persisted?: boolean }
+    if (r.ok && value.ok) {
       await loadLlm()
-      toast(sel ? `已手动指定 ${sel.provider} / ${sel.model}` : '已恢复使用 DSH 默认模型')
+      // bug#108：仅内存生效时必须如实提示（重启会回退）
+      if (value.persisted === false) toast('已在本机生效，但未能写入配置（重启后会回退）')
+      else toast(sel ? `已手动指定 ${sel.provider} / ${sel.model}` : '已恢复使用 DSH 默认模型')
     } else {
       setLlmSource(prev) // 保存失败回退
       setState({ actionError: '保存 AI 模型设置失败（宿主未提供 settings 或写入被拒绝）' })
@@ -1026,7 +1029,7 @@ function ConsolidationSection() {
           <span className="dsh-memory__note" style={{ marginLeft: 8 }}>只查看，不改动任何记忆</span>
         </div>
         <div style={{ padding: '0 13px 13px' }}>
-          {busy ? <div className="dsh-memory__note">正在生成整理清单…（只读，不写任何改动）</div> : null}
+          {busy ? <div className="dsh-memory__note">正在生成整理清单…（规则预演，不调用模型；不改动任何记忆）</div> : null}
           {s.actionError ? <p className="dsh-memory__error" role="alert">{s.actionError}</p> : null}
           {preview ? <div className="dsh-memory__report">
             <div className="dsh-memory__rtitle"><b>整理清单</b>（预览，尚未执行）

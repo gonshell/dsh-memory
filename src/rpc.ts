@@ -59,7 +59,7 @@ import { generateProfileDesc, profileDigest, type ProfileLabel } from './profile
 import { readFileSync } from 'node:fs'
 
 /** T72/T76：LLM 调用选项（volatile 配置每次读取）。 */
-export interface LlmOptions { enabled: boolean; provider?: string; model?: string; timeoutMs: number }
+export interface LlmOptions { enabled: boolean; consolidate?: boolean; provider?: string; model?: string; timeoutMs: number }
 
 const PLUGIN_VERSION_REMOTE: string = (() => {
   try { return (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version } catch { return 'unknown' }
@@ -97,7 +97,7 @@ export class MemoryRemote extends TypertRemoteService {
   }
 
   private currentLlm(): LlmOptions {
-    const base = this.llmOptions?.() ?? { enabled: false, timeoutMs: 5000 }
+    const base = this.llmOptions?.() ?? { enabled: false, consolidate: false, timeoutMs: 5000 }
     if (this.manualRoute !== undefined) {
       return { ...base, provider: this.manualRoute?.provider, model: this.manualRoute?.model }
     }
@@ -157,6 +157,12 @@ export class MemoryRemote extends TypertRemoteService {
     const provider = typeof input.provider === 'string' && input.provider.trim() ? input.provider.trim() : ''
     const model = typeof input.model === 'string' && input.model.trim() ? input.model.trim() : ''
     const ctxAny = this.ctx as unknown as { get?: (n: string) => unknown }
+    // bug#103：provider/model 必须通过白名单（YAML 安全标量），否则拒绝写入
+    const safe = (await import('./patch-edit.ts')).isSafeRouteToken
+    if ((provider && !safe(provider)) || (model && !safe(model)) || Boolean(provider) !== Boolean(model)) {
+      diag('llm/route-invalid', { provider, model })
+      return { ok: false, persisted: false }
+    }
     // 1) 写回 profile patch（cordis.patch.yml）：直接做**定向文本编辑**，不走 configEditor.edit。
     //    实测 configEditor.edit 对 `- insert:` 注入的 entry 会写错到下一个 top-level entry
     //    （曾造成重复 typert-gateway entry → 网关重载 → dsh web 断开重连）。
@@ -169,6 +175,8 @@ export class MemoryRemote extends TypertRemoteService {
         const before = await fs.readFile(path, 'utf8')
         const after = updateLlmRouteInPatchText(before, provider, model)
         if (after !== before) {
+          // bug#103：写前备份（可回滚），原子替换
+          try { await fs.copyFile(path, `${path}.bak-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`) } catch { /* best-effort */ }
           const tmp = `${path}.tmp`
           await fs.writeFile(tmp, after, { mode: 0o600 })
           await fs.rename(tmp, path)
@@ -176,7 +184,7 @@ export class MemoryRemote extends TypertRemoteService {
         this.manualRoute = provider && model ? { provider, model } : null
         diag('llm/settings-saved', { via: 'patch-file', path, llmProvider: provider || null, llmModel: model || null })
         probeLlm(this.ctx, this.currentLlm())
-        return { ok: true }
+        return { ok: true, persisted: true }
       }
       diag('llm/settings-unsupported', { reason: 'no configEditor.documentPath' })
     } catch (err) {
@@ -185,12 +193,14 @@ export class MemoryRemote extends TypertRemoteService {
     // 2) 兜底：settings.update（非 patch 注入的部署可用）
     try {
       const settings = ctxAny.get?.('settings') as { update?: (ns: string, p: object) => Promise<void> } | undefined
-      if (typeof settings?.update !== 'function') return { ok: false }
-      await settings.update('dsh-memory', provider && model ? { llmProvider: provider, llmModel: model } : { llmProvider: '', llmModel: '' })
-      this.manualRoute = provider && model ? { provider, model } : null
-      diag('llm/settings-saved', { via: 'settings', llmProvider: provider || null, llmModel: model || null })
-      probeLlm(this.ctx, this.currentLlm())
-      return { ok: true }
+      if (typeof settings?.update === 'function') {
+        await settings.update('dsh-memory', provider && model ? { llmProvider: provider, llmModel: model } : { llmProvider: '', llmModel: '' })
+        this.manualRoute = provider && model ? { provider, model } : null
+        diag('llm/settings-saved', { via: 'settings', llmProvider: provider || null, llmModel: model || null })
+        probeLlm(this.ctx, this.currentLlm())
+        return { ok: true, persisted: true }
+      }
+      diag('llm/settings-unsupported', { reason: 'no settings service' })
     } catch (err) {
       diag('llm/settings-error', { via: 'settings', message: err instanceof Error ? err.message : String(err) })
     }
@@ -198,7 +208,7 @@ export class MemoryRemote extends TypertRemoteService {
     this.manualRoute = provider && model ? { provider, model } : null
     diag('llm/settings-memory-only', { llmProvider: provider || null, llmModel: model || null })
     probeLlm(this.ctx, this.currentLlm())
-    return { ok: true }
+    return { ok: true, persisted: false } // bug#108：明确告知未持久化
   }
 
   /** T72: 默认模型路由（插件配置优先，否则取宿主 agentDefaultModel 当前选择）。 */
@@ -292,8 +302,12 @@ export class MemoryRemote extends TypertRemoteService {
 
   /** T42~T45 (R6): run one offline consolidation batch (panel-triggered). */
   consolidate(input?: { apply?: boolean }) {
-    // T73~T75/T62（DSH-18 §2.11）：整理流程的 LLM 调用统一走 caller；未启用/无 llm 时 caller=undefined → 规则降级
-    const caller: LlmCaller | undefined = createLlmCaller(this.ctx, this.currentLlm()) ?? undefined
+    // bug#104：**预演（apply=false）只跑规则层，不调用 LLM**（避免面板 50 次串行调用挂起）。
+    // bug#106：整理 LLM 需显式开启 llmConsolidate（默认关），后台自动整理不会静默产生模型调用。
+    const opts = this.currentLlm()
+    const caller: LlmCaller | undefined = input?.apply && opts.enabled && opts.consolidate
+      ? createLlmCaller(this.ctx, opts) ?? undefined
+      : undefined
     return runConsolidation(this.store, this.sessions, Date.now(), !!input?.apply, caller)
   }
 

@@ -4,7 +4,7 @@
  * were silently swallowed by fail-open onError() become visible over SSH.
  * Best-effort: never throws.
  */
-import { appendFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, renameSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 
@@ -17,6 +17,15 @@ function resolveSink(): string {
     : join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'memory')
   sinkPath = join(home, 'diag.log')
   try { mkdirSync(dirname(sinkPath), { recursive: true }) } catch { /* ignore */ }
+  // bug#107：diag.log 可能含诊断细节 → 0600；超过 1MB 轮转一次，避免无限增长。
+  for (const f of [sinkPath, '/tmp/dsh-memory-diag.log']) {
+    try {
+      if (existsSync(f)) {
+        chmodSync(f, 0o600)
+        if (statSync(f).size > 1_000_000) renameSync(f, `${f}.1`)
+      }
+    } catch { /* ignore */ }
+  }
   return sinkPath
 }
 
@@ -30,6 +39,6 @@ export function diag(event: string, detail?: unknown): void {
   } catch (err) {
     try { process.stderr.write(`[diag-FAIL ${event}] ${err instanceof Error ? err.message : err}\n`) } catch {}
   }
-  // Fixed /tmp mirror — immune to HOME/env path variables (field debugging).
-  try { appendFileSync('/tmp/dsh-memory-diag.log', line) } catch {}
+  // Fixed /tmp mirror — immune to HOME/env path variables (field debugging)；0600（bug#107）。
+  try { appendFileSync('/tmp/dsh-memory-diag.log', line, { mode: 0o600 }) } catch {}
 }

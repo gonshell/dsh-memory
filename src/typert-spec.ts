@@ -217,7 +217,7 @@ export function createMemoryRemoteInfo() {
         parameters: [{ name: 'input', wire: 'input', source: 'json',
           codec: codec(() => z.object({ provider: z.string().nullable().optional(), model: z.string().nullable().optional() }), 'dsh-memory/types#SetLlmRouteInput'),
           strictCodec: codec(() => z.object({ provider: z.string().nullable().optional(), model: z.string().nullable().optional() }).strict(), 'dsh-memory/types#SetLlmRouteInputStrict') }],
-        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#SetLlmRouteResult', create: () => z.object({ ok: z.boolean() }) },
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#SetLlmRouteResult', create: () => z.object({ ok: z.boolean(), persisted: z.boolean() }) },
       },
       'dsh-memory/profileConfirmSlot': {
         service: 'memoryRemote', description: 'Resolve a weak/conflicting slot (keep/switch, SPEC §2.5).',
@@ -252,7 +252,7 @@ export function createMemoryRemoteInfo() {
         result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ConsolidateResult', create: () => z.object({
           batchId: z.string(), checked: z.number(),
           flagged: z.array(z.object({ id: z.number(), reason: z.string() })),
-          merged: z.array(z.object({ keptId: z.number(), mergedIds: z.array(z.number()) })),
+          merged: z.array(z.object({ keptId: z.number(), mergedIds: z.array(z.number()), mergedText: z.string().optional() })),
           archived: z.array(z.number()),
           anchored: z.array(z.object({ id: z.number(), file: z.string().nullable(), topic: z.string().nullable() })),
           noiseMarked: z.array(z.number()),
@@ -267,7 +267,7 @@ export function createMemoryRemoteInfo() {
             review: z.array(z.number()).optional(),
             archive: z.array(z.number()).optional(),
             noise: z.array(z.number()).optional(),
-            merge: z.array(z.object({ keptId: z.number(), mergedIds: z.array(z.number()) })).optional(),
+            merge: z.array(z.object({ keptId: z.number(), mergedIds: z.array(z.number()), mergedText: z.string().optional() })).optional(),
             anchor: z.array(z.object({ id: z.number(), file: z.string().nullable(), topic: z.string().nullable() })).optional(),
           }), 'dsh-memory/types#ApplyConsolidateInput'),
           strictCodec: codec(() => z.object({

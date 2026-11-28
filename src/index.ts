@@ -326,7 +326,9 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
               setTimeout(async () => {
                 try {
                   // T73~T75/T62：自动整理也走统一 LLM caller（失败由各能力降级）
-                  const caller = createLlmCaller(ctx, { enabled: options.llmProfile, provider: options.llmProvider, model: options.llmModel, timeoutMs: options.llmTimeoutMs }) ?? undefined
+                  const caller = options.llmConsolidate
+                    ? createLlmCaller(ctx, { enabled: options.llmProfile, provider: options.llmProvider, model: options.llmModel, timeoutMs: options.llmTimeoutMs }) ?? undefined
+                    : undefined // bug#106：整理 LLM 默认关闭，自动整理不静默调用模型
                   const r = await runConsolidation(mem.store, sessionService, Date.now(), true, caller)
                   mem.store.setAutoConsolidationAnchor(mem.store.stats().total)
                   diag('auto-consolidate', { archived: r.archived.length, merged: r.merged.length, flagged: r.flagged.length, noiseMarked: r.noiseMarked.length })
@@ -344,6 +346,7 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
   // T72/T76（DSH-18 §2.4/§2.11.2）: LLM 选项按需读取（volatile 字段可在运行期由设置页改写）
   const llmOptions = () => ({
     enabled: options.llmProfile,
+    consolidate: options.llmConsolidate,
     provider: readVolatileString((config as MemoryConfig).llmProvider),
     model: readVolatileString((config as MemoryConfig).llmModel),
     timeoutMs: options.llmTimeoutMs,
