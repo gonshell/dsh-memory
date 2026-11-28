@@ -46,4 +46,4 @@
 | v0.12.17 | 2026-11-27 | — | T20~T23 预演二态切换（togglePreview 双态/清除留态/输入保留/onChange 自动复位，原型逐字） | artifacts/dsh-memory-0.12.17.tgz | — | tag v0.12.17；**当前待测版本**（docker restart 生效） |
 | v0.12.18 | 2026-11-27 | — | 删预演态自加分组渲染块（命中/未进入 topK 两组标题+卡片）——原型预演态仅同一张双模式表格 | artifacts/dsh-memory-0.12.18.tgz | — | tag v0.12.18；**当前待测版本**（docker restart 生效） |
 | v0.12.19 | 2026-11-27 | — | 「示例」按钮只填入查询语句（原型 onclick 仅赋值，不自动预演）——修复填入后按钮立即变清除预演 | artifacts/dsh-memory-0.12.19.tgz | — | tag v0.12.19；**当前待测版本**（docker restart 生效） |
-| v0.13.0 | 2026-11-28 | — | 全局洞察增强：诊断组空隐藏(噪声例外)/批量删除+归档动态/10秒撤销/自动整理开关/报告「已跳过」标注/ConsolidationSection 结构重写 | artifacts/dsh-memory-0.13.0.tgz | — | tag v0.13.0；**当前待测版本**（docker restart 生效） |
+| v0.13.0 | 2026-11-28 | — | 全局洞察增强：诊断组空隐藏(噪声例外)/批量删除+归档动态/10秒撤销/自动整理开关/报告「已跳过」标注/ConsolidationSection 结构重写 | artifacts/dsh-memory-0.13.0.tgz sha d8709398 | — | tag v0.13.0；**当前待测版本**（docker restart 生效） |
