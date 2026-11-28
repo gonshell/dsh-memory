@@ -548,66 +548,45 @@ function LibraryView() {
   </div>
 }
 
-function MetricCard({ label, value, hint }: { label: string; value: string; hint: string }) {
-  return <div className="dsh-memory__metric" title={hint}>
-    <span className="dsh-memory__metric-label">{label}</span>
-    <strong className="dsh-memory__metric-value">{value}</strong>
+/** 原型 .met：label(小) + value(19px) + sub(小字副行，bug#92 必须可见) */
+function MetricCard({ label, value, sub, warn }: { label: string; value: string; sub: string; warn?: boolean }) {
+  return <div className={`dsh-memory__met${warn ? ' dsh-memory__met-warn' : ''}`}>
+    <div className="dsh-memory__l">{label}</div>
+    <div className="dsh-memory__v" style={warn ? { color: '#cf4141' } : undefined}>{value}</div>
+    <div className="dsh-memory__s">{sub}</div>
   </div>
 }
 
 
-/** T32: 14-day hit trend as SVG line + area fill, responsive label density. */
+/** bug#87/#92（原型 renderIns 趋势）: 实线=用于回答占比，虚线=召回量级，0/50/100 网格，X轴"N天前" */
 function TrendChart({ trend }: { trend: Array<{ day: string; used: number; total: number }> }) {
-  const wrapRef = React.useRef<HTMLDivElement | null>(null)
-  const [width, setWidth] = React.useState(720)
-  const [hover, setHover] = React.useState<number | null>(null)
-  React.useEffect(() => {
-    if (!wrapRef.current) return
-    const el = wrapRef.current
-    const ro = new ResizeObserver((entries) => {
-      for (const e of entries) setWidth(Math.max(280, Math.round(e.contentRect.width)))
-    })
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-  const H = Math.min(220, Math.max(120, Math.round(window.innerHeight * 0.22)))
-  const PAD = { l: 28, r: 10, t: 10, b: 24 }
-  const W = width, innerW = W - PAD.l - PAD.r, innerH = H - PAD.t - PAD.b
-  const max = Math.max(1, ...trend.map((t) => t.total))
-  const n = trend.length
-  const x = (i: number) => PAD.l + (n <= 1 ? innerW / 2 : (i / (n - 1)) * innerW)
-  const y = (v: number) => PAD.t + innerH - (v / max) * innerH
-  const pts = trend.map((t, i) => `${x(i)},${y(t.total)}`).join(' ')
-  const area = `${PAD.l},${PAD.t + innerH} ${pts} ${PAD.l + innerW},${PAD.t + innerH}`
-  const usedPts = trend.map((t, i) => `${x(i)},${y(t.used)}`).join(' ')
-  // label density: narrow → every 3rd, else every day
-  const step = width < 420 ? 3 : width < 640 ? 2 : 1
-  return (
-    <div ref={wrapRef} style={{ width: '100%', maxWidth: 720, margin: '0 auto' }}>
-      <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label="命中趋势折线图">
-        <polygon points={area} fill="currentColor" opacity="0.08" />
-        <polyline points={pts} fill="none" stroke="currentColor" strokeWidth="2" opacity="0.75" />
-        <polyline points={usedPts} fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="4 3" opacity="0.55" />
-        {trend.map((t, i) => (
-          <g key={t.day} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
-            <circle cx={x(i)} cy={y(t.total)} r={hover === i ? 4 : 2.5} fill="currentColor" />
-            <rect x={x(i) - innerW / (2 * Math.max(1, n - 1))} y={PAD.t} width={innerW / Math.max(1, n - 1)} height={innerH} fill="transparent" />
-          </g>
-        ))}
-        {trend.map((t, i) => (i % step === 0
-          ? <text key={`x${t.day}`} x={x(i)} y={H - 6} textAnchor="middle" fontSize="9" opacity="0.6">{t.day.slice(5)}</text>
-          : null))}
-        <text x={2} y={PAD.t + 8} fontSize="9" opacity="0.6">{max}</text>
-        <text x={2} y={PAD.t + innerH} fontSize="9" opacity="0.6">0</text>
-      </svg>
-      {hover !== null && trend[hover] ? (
-        <p className="dsh-memory__note" style={{ margin: '4px 0 0' }}>
-          {trend[hover].day}：用于回答 {trend[hover].used} / 总召回 {trend[hover].total}
-          {trend[hover].total > 0 ? `（${Math.round((trend[hover].used / trend[hover].total) * 100)}%）` : ''}
-        </p>
-      ) : <p className="dsh-memory__note" style={{ margin: '4px 0 0' }}>实线=总召回，虚线=用于回答；悬浮查看数值。</p>}
-    </div>
-  )
+  const W = 720, H = 160, pad = 26
+  const days = Math.max(1, trend.length)
+  const volMax = Math.max(1, ...trend.map((t) => t.total))
+  const pts: string[] = []
+  const upts: string[] = []
+  const grid: React.JSX.Element[] = []
+  const labels: React.JSX.Element[] = []
+  for (const f of [0, 0.5, 1]) {
+    const y = H - pad - f * (H - pad * 2)
+    grid.push(<line key={`g${f}`} x1={pad} y1={y} x2={W - pad} y2={y} stroke="currentColor" opacity={0.1} />)
+    grid.push(<text key={`t${f}`} x={pad - 5} y={y + 3} fontSize={10} opacity={0.5} textAnchor="end">{f * 100}%</text>)
+  }
+  trend.forEach((t, i) => {
+    const x = pad + (i / Math.max(1, days - 1)) * (W - pad * 2)
+    // 实线：用于回答占比（used/total）
+    const ratio = t.total ? Math.min(1, t.used / t.total) : 0
+    pts.push(`${x.toFixed(1)},${(H - pad - ratio * (H - pad * 2)).toFixed(1)}`)
+    // 虚线：召回量级
+    upts.push(`${x.toFixed(1)},${(H - pad - (t.total / volMax) * (H - pad * 2)).toFixed(1)}`)
+    if (i % 3 === 0) labels.push(<text key={`x${i}`} x={x} y={H - 6} fontSize={10} opacity={0.55} textAnchor="middle">{i + 1}天前</text>)
+  })
+  return <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="近 14 天命中率趋势">
+    {grid}
+    {labels}
+    <polyline points={upts.join(' ')} fill="none" stroke="currentColor" strokeWidth={1.5} strokeDasharray="4 3" opacity={0.3} />
+    <polyline points={pts.join(' ')} fill="none" stroke="#3f74d8" strokeWidth={2} />
+  </svg>
 }
 
 /** T33: semantic copy per diagnostic group (aligned with store.diagnostics()). */
@@ -832,6 +811,11 @@ function InsightsView() {
   useEffect(() => { void loadInsights() }, [])
   const st = s.stats
   const dg = s.diagnostics
+  // bug#87/#92（原型 renderIns 口径）: active/noise/merged/used 统计
+  const active = s.items.filter((r) => r.state === 'active').length
+  const noiseCount = s.items.filter((r: any) => r.state === 'active' && r.noise).length
+  const mergedCount = s.items.filter((r: any) => r.merged_into).length
+  const usedCount = s.items.reduce((n: number, r: any) => n + ((r.state === 'active' ? r.reinforcement_count : 0) ?? 0), 0)
     // BUG #87 + 说明§4.3: 诊断三组 = 噪声 / 从未被用 / 已合并。
   // 显示条件：组空默认隐藏；噪声组例外（空也显示，正面反馈"健康"）。
   const diagGroups = [
@@ -851,44 +835,57 @@ function InsightsView() {
       尚未发生首轮记忆注入，因此命中统计为空（数字为 0 是正确的）。命中率基于「注入 → 用于回答」闭环，将在带记忆的新会话首轮后产生。
     </p> : null}
     <div className="dsh-memory__metrics">
-      <MetricCard label="有效记忆" value={String(s.items.filter((r) => r.state === 'active' && !r.noise).length)} hint={`共 ${s.items.length} 条`} />
-      <MetricCard label="噪声待清" value={String(s.items.filter((r) => r.noise).length)} hint="不参与注入/画像/整理" />
-      <MetricCard label="可注入" value={String(s.items.filter((r) => r.state === 'active' && !r.noise).length)} hint="干净记忆" />
-      <MetricCard label="已合并" value={String(s.items.filter((r) => r.merged_into).length)} hint="可追溯" />
-      <MetricCard label="已用次数" value={String(s.items.reduce((n: number, r) => n + (r.reinforcement_count ?? 0), 0))} hint="用于回答" />
+      <MetricCard label="有效记忆" value={String(active)} sub={`共 ${s.items.length} 条`} />
+      <MetricCard label="噪声待清" value={String(noiseCount)} sub="不参与注入" warn={noiseCount > 0} />
+      <MetricCard label="可注入" value={String(active - noiseCount)} sub="干净记忆" />
+      <MetricCard label="已合并" value={String(mergedCount)} sub="可追溯" />
+      <MetricCard label="已用次数" value={String(usedCount)} sub="用于回答" />
     </div>
-    <h4>命中趋势（近 14 天，用于回答 / 总召回）</h4>
-    {s.trend.length === 0 ? <p className="dsh-memory__empty">暂无趋势数据。</p> : <TrendChart trend={s.trend} />}
-    <h4>诊断清单</h4>
-    {diagGroups.map((g) => <div key={g.key} className="dsh-memory__dg">
-      <strong>{g.title}</strong>
-      <p className="dsh-memory__note" style={{ margin: '2px 0 6px' }}>{g.meaning}。{g.advice}</p>
-      {g.items.length === 0 ? <div className="dsh-memory__dge">{g.key === 'noise' ? '✓ 无噪声记忆（健康）' : '无此类记忆'}</div> : (
-        <table className="dsh-memory__diag-table">
-          <thead><tr><th>ID</th><th>内容摘要</th><th>类型</th><th>更新时间</th><th>操作</th></tr></thead>
-          <tbody>
-            {g.items.slice(0, 30).map((d: any) => <tr key={d.id}>
-              <td>{d.id}</td>
-              <td>{d.text}</td>
-              <td>{d.kind}</td>
-              <td>{new Date(d.updatedAt).toLocaleDateString()}</td>
-              <td>
-                <button type="button" className="dsh-memory__link" onClick={() => openFromDiagnostics(d.id)}>查看详情→</button>{' '}
-                {g.key !== 'merged' ? <>
-                  <button type="button" className="dsh-memory__link" onClick={() => void diagAction('archive', d.id, g.key)}>归档</button>{' '}
-                  <button type="button" className="dsh-memory__link" onClick={() => void diagAction('pin', d.id, g.key)}>固定</button>
-                </> : null}
-              </td>
-            </tr>)}
-          </tbody>
-        </table>
-      )}
-      {g.items.length > 0 ? (
-        batchConfirm === g.key
-          ? <span> 确认批量归档 {g.items.length} 条？ <button type="button" className="dsh-memory__link" onClick={() => { setBatchConfirm(null); void diagBatchArchive(g.key as string) }}>确认</button> <button type="button" className="dsh-memory__link" onClick={() => setBatchConfirm(null)}>取消</button></span>
-          : <button type="button" className="dsh-memory__link" onClick={() => setBatchConfirm(g.key)}>批量归档（确认）</button>
-      ) : null}
-    </div>)}
+    <div className="dsh-memory__chart">
+      <h4>命中趋势（近 14 天 · 用于回答 / 总召回）</h4>
+      {s.trend.length === 0 ? <p className="dsh-memory__empty">暂无趋势数据。</p> : <TrendChart trend={s.trend} />}
+    </div>
+    <div className="dsh-memory__diag">
+      {diagGroups.map((g) => (
+        <div key={g.key} className="dsh-memory__dg">
+          <div className="dsh-memory__dgh">
+            <strong>{g.title}</strong>
+            <span className="dsh-memory__cn">{g.items.length} 条</span>
+            {g.batch && g.items.length > 2 ? (
+              <button type="button" className="dsh-memory__bt"
+                onClick={() => setBatchConfirm(g.key)}>批量{g.batch.label.replace('批量', '')}</button>
+            ) : null}
+          </div>
+          <div className="dsh-memory__dgn">{g.meaning}<br />{g.advice}</div>
+          {g.items.length ? (
+            <div>
+              {g.items.slice(0, 6).map((d: any) => (
+                <div key={d.id} className="dsh-memory__dgr">
+                  <span className="dsh-memory__tt">#{d.id} {d.text}</span>
+                  <button type="button" className="dsh-memory__btn dsh-memory__btn-sm"
+                    onClick={() => void loadDetail(d.id)}>查看</button>
+                  {g.batch ? (
+                    <button type="button" className={`dsh-memory__btn dsh-memory__btn-sm${g.batch.op === 'forget' ? ' dsh-memory__btn-danger' : ''}`}
+                      onClick={() => void diagAction(g.batch!.op as 'archive' | 'pin', d.id, g.key)}>
+                      {g.batch.label.replace('批量', '')}
+                    </button>
+                  ) : null}
+                </div>
+              ))}
+              {batchConfirm === g.key ? (
+                <div className="dsh-memory__dgr">
+                  <span className="dsh-memory__tt">确认{g.batch?.label} {g.items.length} 条？</span>
+                  <button type="button" className="dsh-memory__btn dsh-memory__btn-sm dsh-memory__btn-primary"
+                    onClick={() => { setBatchConfirm(null); void diagBatchArchive(g.key as string, g.batch?.op) }}>确认</button>
+                  <button type="button" className="dsh-memory__btn dsh-memory__btn-sm"
+                    onClick={() => setBatchConfirm(null)}>取消</button>
+                </div>
+              ) : null}
+            </div>
+          ) : <div className="dsh-memory__dge">✓ 无此类记忆</div>}
+        </div>
+      ))}
+    </div>
     {s.actionError ? <p className="dsh-memory__error" role="alert">{s.actionError}</p> : null}
     <p className="dsh-memory__note">诊断项支持就地归档/固定（操作后行消失）；「查看详情→」跳转记忆库抽屉，可从顶部返回本页。</p>
     <ConsolidationSection />

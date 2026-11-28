@@ -314,3 +314,63 @@ mark { background: #ffe58a; color: inherit; padding: 0 1px; border-radius: 2px; 
   .dsh-memory__ban-red { background: #291717; border-color: #4a2222; }
   .dsh-memory__db code { background: #121316; }
 }
+
+/* ===== bug#93: 全局洞察原型 CSS 逐字（.metrics/.met/.chart/.diag/.dg/.dgh/.dgn/.dgr/.dge）===== */
+.dsh-memory__metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 9px; margin-bottom: 16px; }
+.dsh-memory__met { background: #f5f6f8; border: 1px solid #e4e6eb; border-radius: 9px; padding: 11px 12px; }
+.dsh-memory__met .dsh-memory__l { font-size: 11px; color: #868d98; margin-bottom: 3px; }
+.dsh-memory__met .dsh-memory__v { font-size: 19px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.dsh-memory__met .dsh-memory__s { font-size: 11px; color: #868d98; margin-top: 2px; }
+.dsh-memory__met-warn { border-color: #eebfbf; background: #fcebeb; }
+.dsh-memory__chart { background: #f5f6f8; border: 1px solid #e4e6eb; border-radius: 9px; padding: 13px; margin-bottom: 16px; }
+.dsh-memory__chart h4 { font-size: 13px; font-weight: 600; margin-bottom: 9px; }
+.dsh-memory__chart svg { width: 100%; height: auto; max-height: 190px; display: block; }
+.dsh-memory__diag { display: grid; gap: 11px; margin-bottom: 16px; }
+.dsh-memory__dg { border: 1px solid #e4e6eb; border-radius: 9px; overflow: hidden; }
+.dsh-memory__dgh { padding: 10px 13px; background: #f5f6f8; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.dsh-memory__dgh strong { font-size: 13px; }
+.dsh-memory__cn { font-size: 11px; color: #868d98; margin-left: auto; }
+.dsh-memory__bt { appearance: none; border: 1px solid #e4e6eb; background: #fff; font: inherit; font-size: 11px; padding: 3px 9px; border-radius: 5px; cursor: pointer; color: #1b1d21; }
+.dsh-memory__dgn { padding: 9px 13px; font-size: 12px; color: #868d98; border-bottom: 1px solid #e4e6eb; line-height: 1.55; }
+.dsh-memory__dgn b { color: #1b1d21; font-weight: 550; }
+.dsh-memory__dgr { display: flex; gap: 9px; align-items: center; padding: 7px 13px; font-size: 12px; border-bottom: 1px solid #e4e6eb; }
+.dsh-memory__dgr:last-child { border-bottom: 0; }
+.dsh-memory__tt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #868d98; }
+.dsh-memory__dge { padding: 13px; font-size: 12px; color: #868d98; }
+/* ===== bug#94: 记忆整理卡片 .integ/.ih/.ib/.setting/.sw/.report/.rstat/.grp/.gh/.gbody/.rc/.dbx ===== */
+.dsh-memory__integ { border: 1px solid #e4e6eb; border-radius: 9px; overflow: hidden; }
+.dsh-memory__ih { padding: 11px 13px; background: #f5f6f8; display: flex; align-items: center; gap: 9px; cursor: pointer; }
+.dsh-memory__ih strong { font-size: 13px; }
+.dsh-memory__ih .dsh-memory__cn { margin-left: auto; }
+.dsh-memory__ib { border-top: 1px solid #e4e6eb; }
+.dsh-memory__setting { display: flex; align-items: center; gap: 10px; padding: 10px 13px; border-bottom: 1px solid #e4e6eb; font-size: 13px; flex-wrap: wrap; }
+.dsh-memory__setting .dsh-memory__lb { flex: 1; }
+.dsh-memory__setting .dsh-memory__ds { font-size: 11px; color: #868d98; }
+.dsh-memory__sw { position: relative; width: 38px; height: 21px; border-radius: 11px; background: #e4e6eb; cursor: pointer; transition: 0.16s; flex-shrink: 0; }
+.dsh-memory__sw[data-on="true"] { background: #3f74d8; }
+.dsh-memory__sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 17px; height: 17px; border-radius: 50%; background: #fff; transition: 0.16s; box-shadow: 0 1px 3px rgba(0,0,0,0.2); }
+.dsh-memory__sw[data-on="true"]::after { left: 19px; }
+.dsh-memory__report { padding: 13px; }
+.dsh-memory__rstat { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; font-size: 13px; }
+.dsh-memory__rstat span { display: flex; align-items: baseline; gap: 5px; }
+.dsh-memory__rstat b { font-size: 16px; }
+.dsh-memory__grp { border: 1px solid #e4e6eb; border-radius: 7px; margin-bottom: 9px; overflow: hidden; }
+.dsh-memory__gh { padding: 8px 11px; background: #f5f6f8; font-size: 12.5px; display: flex; align-items: center; gap: 8px; }
+.dsh-memory__gh b { font-size: 13px; }
+.dsh-memory__gh .dsh-memory__n { color: #868d98; font-size: 11px; }
+.dsh-memory__gbody { padding: 10px 11px; font-size: 12px; display: grid; gap: 8px; }
+.dsh-memory__rc { border-left: 3px solid #e4e6eb; padding: 7px 10px; background: #f5f6f8; border-radius: 0 5px 5px 0; }
+.dsh-memory__rc-noise { border-left-color: #cf4141; }
+.dsh-memory__rc-merge { border-left-color: #7357c4; }
+.dsh-memory__rc-pend { border-left-color: #d9932a; }
+.dsh-memory__rc-corr { border-left-color: #3f74d8; }
+.dsh-memory__rc .dsh-memory__rr { font-size: 11px; color: #868d98; margin-top: 3px; }
+.dsh-memory__dbx { font: 12px ui-monospace, Menlo, monospace; padding: 6px 8px; background: #fff; border: 1px solid #e4e6eb; border-radius: 5px; margin-top: 5px; }
+.dsh-memory__dbx .dsh-memory__o { color: #cf4141; text-decoration: line-through; }
+.dsh-memory__dbx .dsh-memory__n2 { color: #1b9450; }
+@media (prefers-color-scheme: dark) {
+  .dsh-memory__metrics, .dsh-memory__chart, .dsh-memory__dgh, .dsh-memory__ih, .dsh-memory__gh, .dsh-memory__rc, .dsh-memory__met { background: #121316; border-color: #282b31; }
+  .dsh-memory__dg, .dsh-memory__integ, .dsh-memory__grp, .dsh-memory__dbx, .dsh-memory__ib, .dsh-memory__setting { border-color: #282b31; }
+  .dsh-memory__met .dsh-memory__v, .dsh-memory__dgn b { color: #e5e7ec; }
+  .dsh-memory__dbx { background: #1b1d21; }
+}
