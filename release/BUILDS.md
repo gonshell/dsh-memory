@@ -50,3 +50,4 @@
 | v0.13.1 | 2026-11-28 | — | bug#93 视觉样式（chart/met/dg三组/bt按钮）+ bug#87 趋势语义与网格 + bug#92 副行/N天前 + bug#94 integ CSS | artifacts/dsh-memory-0.13.1.tgz sha e9cdefb9 | — | tag v0.13.1；**待测试人验证**（docker restart 生效） |
 | v0.14.0 | 2026-11-28 | — | bug#93 趋势 viewBox 720×190 不压扁 + bug#94 记忆整理按原型重写（integ/ih/ib/setting/sw + 预演双阶段 + 后端 dryRun apply 参数） | artifacts/dsh-memory-0.14.0.tgz sha 05ad441a | — | tag v0.14.0；**待测试人验证**（docker restart 生效） |
 | v0.14.1 | 2026-11-28 | — | 整理区 setting 行字号/颜色污染修复（全局 lb 10px uppercase 覆盖 → 独立类 st-lb/st-ds） | artifacts/dsh-memory-0.14.1.tgz | — | tag v0.14.1；**待测试人验证**（docker restart 生效） |
+| v0.14.2 | 2026-11-28 | — | 自动整理默认开启（原型 data-on=true）+ turn/end 自动触发整理（累积 30 条） | artifacts/dsh-memory-0.14.2.tgz | — | tag v0.14.2；**待测试人验证**（docker restart 生效） |
