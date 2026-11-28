@@ -116,6 +116,24 @@ export class MemoryRemote extends TypertRemoteService {
         providers.push({ id: String(p.id), models })
       }
     } catch { /* fail-open */ }
+    // 兜底（T76 真机）：某些 adapter 的 listModels 可能为空/失败——至少让当前默认/手动模型可选，
+    // 否则前端「手动指定」拿不到任何 model，点击后无法保存（用户反馈：无法选中）。
+    const ensureModel = (id: string, model: string | undefined) => {
+      if (!model) return
+      const hit = providers.find((p) => p.id === id)
+      if (hit) { if (!hit.models.includes(model)) hit.models.push(model) }
+      else providers.push({ id, models: [model] })
+    }
+    if (defaultRoute) ensureModel(defaultRoute.provider, defaultRoute.model)
+    if (custom) ensureModel(custom.provider, custom.model)
+    diag('llm/options', {
+      hasLlm: !!llm,
+      source,
+      current,
+      defaultRoute,
+      custom,
+      providers: providers.map((p) => ({ id: p.id, models: p.models.length })),
+    })
     return { current, source, defaultRoute, providers, custom }
   }
 
@@ -128,9 +146,13 @@ export class MemoryRemote extends TypertRemoteService {
       const settings = (this.ctx as unknown as { get?: (n: string) => { update?: (ns: string, p: object) => Promise<void> } }).get?.('settings')
       if (typeof settings?.update !== 'function') return { ok: false }
       await settings.update('dsh-memory', patch)
+      diag('llm/settings-saved', patch)
       probeLlm(this.ctx, this.currentLlm()) // T40：切换后 diag llm/probe route 同步
       return { ok: true }
-    } catch { return { ok: false } }
+    } catch (err) {
+      diag('llm/settings-error', { patch, message: err instanceof Error ? err.message : String(err) })
+      return { ok: false }
+    }
   }
 
   /** T72: 默认模型路由（插件配置优先，否则取宿主 agentDefaultModel 当前选择）。 */

@@ -4,6 +4,18 @@
 
 ---
 
+## v0.14.15 (2026-11-29) — T76 手动指定无法选中修复
+
+- 现象：认知 Tab「AI 模型」中点「手动指定」无反应/无法选中。
+- 根因：①radio 选中态直接绑定服务端返回的 `llm.source`，点击后若保存未完成/失败就回到「DSH 默认」；②候选模型来自 `llm.listModels(provider)`，某些 adapter 返回空/失败时 `llmManual.model` 为空 → `setLlmRoute` 被当作「清除手动指定」（前端 payload 空串被 clean），于是永远回到默认。
+- 修复：
+  - 前端 radio 使用本地 `llmSource` 选中态：点击先选中 → 保存 → 成功刷新/失败回退；「手动指定」缺少 provider/model 时给明确错误，不再静默无反应。
+  - 候选模型兜底：`getLlmOptions` 在 `listModels` 为空时把 `defaultRoute`/`custom` 的模型补进 providers；前端初始手动候选也回退到 DSH 默认模型。
+  - 诊断：`getLlmOptions` 写 `llm/options`（providers 及各自模型数）；`setLlmRoute` 写 `llm/settings-saved` / `llm/settings-error`（定位 settings 写入是否成功）。
+- 回归：双 tsc / build / smoke（新增兜底模型与本地选中态守卫）/ render-xss 全绿。
+
+---
+
 ## v0.14.14 (2026-11-29) — T76 AI 模型设置
 
 - DSH-18 §2.11.2 定稿：记忆插件 LLM 模型来源两级——①手动指定（插件配置 llmProvider+llmModel，两者都有才生效）②DSH 全局默认 agentDefaultModel；二者皆无 → route=null 全部降级；**不跟随会话**。

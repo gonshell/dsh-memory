@@ -370,6 +370,8 @@ assert.ok(clientSrc.includes('AI 模型'), 'T76: 认知页有「AI 模型」单�
 assert.ok(clientSrc.includes("'收起 ▾' : '更改 ▸'"), 'T76: 收起态显示当前模型并可展开')
 assert.ok(clientSrc.includes('影响范围：画像描述段 · 原文校验 · 语义合并 · 锚定补全 · 噪声识别'), 'T76: 明确列出 5 个 LLM 调用点影响范围')
 assert.ok(clientSrc.includes("rpc('getLlmOptions')") && clientSrc.includes("rpc('setLlmRoute'"), 'T76: 通过 RPC 读取/保存，不硬编码模型名')
+assert.ok(clientSrc.includes("setLlmSource(v.source === 'manual' ? 'manual' : 'default')") && clientSrc.includes("checked={llmSource === 'manual'}"),
+  'T76: 手动指定使用本地选中态（点击先选中再保存，失败回退）')
 // bug#99（v0.14.5 审查 A5）: UI 去 emoji（用户「不要用图标」）
 for (const emoji of ['👤', '⚠', '✓']) assert.ok(!clientSrc.includes(emoji), `UI 无 emoji (bug#99): ${emoji}`)
 
@@ -473,6 +475,8 @@ const llmOpt = await llmRemote.getLlmOptions()
 assert.deepEqual(llmOpt.custom, { provider: 'fake-provider', model: 'fake-model' }, 'T76: 手动指定优先（custom）')
 assert.equal(llmOpt.source, 'manual', 'T76: source=manual')
 assert.deepEqual(llmOpt.current, { provider: 'fake-provider', model: 'fake-model' }, 'T76: current=手动指定路由')
+assert.ok(llmOpt.providers.some((p) => p.id === 'fake-provider' && p.models.includes('fake-model')),
+  'T76: listModels 为空时用当前路由兜底模型（修复手动指定无 model 可选）')
 const llmOptDesc = TYPERT.invocations.find((d) => d.method === 'getLlmOptions')
 assert.ok(llmOptDesc?.result?.create, 'T76: getLlmOptions descriptor')
 assert.ok(llmOptDesc.result.create().parse(llmOpt) != null, 'T76: getLlmOptions 结果通过 strict codec')

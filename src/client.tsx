@@ -717,22 +717,35 @@ function ProfileView() {
   const [llm, setLlm] = useState<any | null>(null)
   const [llmOpen, setLlmOpen] = useState(false)
   const [llmManual, setLlmManual] = useState<{ provider: string; model: string } | null>(null)
+  // 本地选择态（radio 先选中再保存，保存失败时回退；避免「点了没反应」）
+  const [llmSource, setLlmSource] = useState<'default' | 'manual'>('default')
   async function loadLlm() {
     const r = await rpc('getLlmOptions')
-    if (r.ok && r.value) {
-      const v = r.value as any
-      setLlm(v)
-      setLlmManual(v.custom ?? (v.providers?.[0] ? { provider: v.providers[0].id, model: v.providers[0].models?.[0] ?? '' } : null))
-    }
+    if (!r.ok || !r.value) { setState({ actionError: '读取 AI 模型设置失败（getLlmOptions）' }); return }
+    const v = r.value as any
+    setLlm(v)
+    setLlmSource(v.source === 'manual' ? 'manual' : 'default')
+    // 手动指定的初始候选：已保存的手动值 → 第一个 provider 的模型 → DSH 默认模型（兜底）
+    const first = v.providers?.[0]
+    setLlmManual(v.custom ?? (first && first.models?.length
+      ? { provider: first.id, model: first.models[0] }
+      : v.defaultRoute ? { provider: v.defaultRoute.provider, model: v.defaultRoute.model } : null))
   }
   useEffect(() => { void loadProfile(); void loadLlm() }, [])
   const prof = s.profile
   async function chooseLlm(sel: { provider: string; model: string } | null) {
+    if (sel && (!sel.provider || !sel.model)) {
+      setState({ actionError: '请选择 provider 与 model（宿主未返回可用模型列表）' })
+      return
+    }
+    const prev: 'default' | 'manual' = llmSource
+    setLlmSource(sel ? 'manual' : 'default') // 先反馈选中，再保存
     const r = await rpc('setLlmRoute', sel ? { provider: sel.provider, model: sel.model } : { provider: null, model: null })
     if (r.ok && (r.value as { ok?: boolean })?.ok) {
       await loadLlm()
       toast(sel ? `已手动指定 ${sel.provider} / ${sel.model}` : '已恢复使用 DSH 默认模型')
     } else {
+      setLlmSource(prev) // 保存失败回退
       setState({ actionError: '保存 AI 模型设置失败（宿主未提供 settings 或写入被拒绝）' })
     }
   }
@@ -844,15 +857,18 @@ function ProfileView() {
           <p className="dsh-memory__note" style={{ padding: '0 0 10px' }}>记忆插件调用大模型时使用的模型</p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
-              <input type="radio" name="dsh-llm-src" checked={llm?.source !== 'manual'} onChange={() => void chooseLlm(null)} />
+              <input type="radio" name="dsh-llm-src" checked={llmSource === 'default'} onChange={() => void chooseLlm(null)} />
               <span><b>使用 DSH 默认模型</b><br />
                 <span style={{ fontSize: 12, color: '#868d98' }}>当前：{llm?.defaultRoute ? `${llm.defaultRoute.provider} / ${llm.defaultRoute.model}` : '未配置'}</span></span>
             </label>
             <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
-              <input type="radio" name="dsh-llm-src" checked={llm?.source === 'manual'} onChange={() => { if (llmManual) void chooseLlm(llmManual) }} />
+              <input type="radio" name="dsh-llm-src" checked={llmSource === 'manual'} onChange={() => {
+                if (llmManual && llmManual.provider && llmManual.model) void chooseLlm(llmManual)
+                else setState({ actionError: '宿主未返回可用 provider/model 列表，无法手动指定' })
+              }} />
               <span><b>手动指定</b></span>
             </label>
-            {llm?.source === 'manual' && llmManual ? <div style={{ display: 'flex', gap: 8, paddingLeft: 24, flexWrap: 'wrap' }}>
+            {llmSource === 'manual' && llmManual ? <div style={{ display: 'flex', gap: 8, paddingLeft: 24, flexWrap: 'wrap' }}>
               <select value={llmManual.provider}
                 onChange={(e) => {
                   const p = (llm?.providers ?? []).find((x: any) => x.id === e.target.value)
