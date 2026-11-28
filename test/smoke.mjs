@@ -487,6 +487,33 @@ const setRes = await noSettingsRemote.setLlmRoute({ provider: null, model: null 
 assert.equal(setRes.ok, false, 'T76: 宿主无 settings 时写入返回 ok=false（不抛错）')
 const setDesc = TYPERT.invocations.find((d) => d.method === 'setLlmRoute')
 assert.ok(setDesc?.result?.create().parse(setRes) != null, 'T76: setLlmRoute 结果通过 strict codec')
+// T76 修复回归：settings 写入后即使 volatile 传播滞后，getLlmOptions 也必须立即返回 manual（不能跳回默认）
+let settingsWrites = []
+const settingsCtx = {
+  reflect: { provide: () => () => {} },
+  get: (name) => {
+    if (name === 'settings') return {
+      update: async (ns, patch) => { settingsWrites.push({ ns, patch }) },
+      describe: () => [{ ns: 'dsh-memory', user: { llmProvider: 'workbuddy', llmModel: 'hy4flash-free' }, value: {} }],
+    }
+    if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'ds-default', model: 'default-model' }) }
+    if (name === 'llm') return fakeLlm
+    return undefined
+  },
+}
+const settingsRemote = new MemoryRemote(settingsCtx, svc.store, undefined, undefined,
+  () => ({ enabled: true, timeoutMs: 5000 }))
+const saved = await settingsRemote.setLlmRoute({ provider: 'workbuddy', model: 'hy4flash-free' })
+assert.equal(saved.ok, true, 'T76: settings 可用时保存成功')
+assert.equal(settingsWrites.at(-1).ns, 'dsh-memory', 'T76: 写入 dsh-memory 命名空间')
+const afterSave = await settingsRemote.getLlmOptions()
+assert.equal(afterSave.source, 'manual', 'T76: 保存后立即 source=manual（不依赖 volatile 传播，不跳回默认）')
+assert.deepEqual(afterSave.current, { provider: 'workbuddy', model: 'hy4flash-free' }, 'T76: 保存后 current=手动路由')
+const cleared = await settingsRemote.setLlmRoute({ provider: null, model: null })
+assert.equal(cleared.ok, true, 'T76: 清除手动指定成功')
+const afterClear = await settingsRemote.getLlmOptions()
+assert.equal(afterClear.source, 'default', 'T76: 清除后回到 DSH 默认')
+assert.deepEqual(afterClear.custom, null, 'T76: 清除后 custom=null')
 // 端点契约：新端点结果必须能过 strict codec
 const genDesc = TYPERT.invocations.find((d) => d.method === 'generateProfileParagraph')
 assert.ok(genDesc?.result?.create, 'generateProfileParagraph descriptor registered')

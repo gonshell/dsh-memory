@@ -82,6 +82,11 @@ export class MemoryRemote extends TypertRemoteService {
   private readonly sessions?: SessionLookup
   /** T72/T76（DSH-18 §2.4/§2.11.2）：LLM 选项按需读取（volatile 配置可在运行期变化）。 */
   private readonly llmOptions?: () => LlmOptions
+  /**
+   * T76 修复：进程内记住本次设置页写入的手动路由（undefined=未设置过）。
+   * settings 写入后 volatile 配置的传播可能滞后或被宿主忽略，若立刻重读会「跳回 DSH 默认」。
+   */
+  private manualRoute?: { provider: string; model: string } | null
 
   constructor(ctx: Context, store: MemoryStore, service?: import('./service.ts').MemoryService, sessions?: SessionLookup, llmOptions?: () => LlmOptions) {
     super(ctx, 'memoryRemote', { namespace: 'dsh-memory' })
@@ -92,7 +97,11 @@ export class MemoryRemote extends TypertRemoteService {
   }
 
   private currentLlm(): LlmOptions {
-    return this.llmOptions?.() ?? { enabled: false, timeoutMs: 5000 }
+    const base = this.llmOptions?.() ?? { enabled: false, timeoutMs: 5000 }
+    if (this.manualRoute !== undefined) {
+      return { ...base, provider: this.manualRoute?.provider, model: this.manualRoute?.model }
+    }
+    return base
   }
 
   /** T76：AI 模型设置数据（优先级：手动指定 > DSH 全局默认 > 未配置）。 */
@@ -146,7 +155,15 @@ export class MemoryRemote extends TypertRemoteService {
       const settings = (this.ctx as unknown as { get?: (n: string) => { update?: (ns: string, p: object) => Promise<void> } }).get?.('settings')
       if (typeof settings?.update !== 'function') return { ok: false }
       await settings.update('dsh-memory', patch)
+      // 立即在进程内生效（不依赖 volatile 传播时序），避免设置页「选中后跳回默认」
+      this.manualRoute = provider && model ? { provider, model } : null
       diag('llm/settings-saved', patch)
+      // 校验 settings 是否真的写到了 dsh-memory 命名空间（T40：写回配置）
+      try {
+        const all = (settings as { describe?: () => { ns?: string; user?: unknown; value?: unknown }[] }).describe?.() ?? []
+        const mine = all.find((d) => String(d.ns ?? '').includes('dsh-memory'))
+        diag('llm/settings-verify', mine ? { ns: mine.ns, user: mine.user, value: mine.value } : { found: false, namespaces: all.map((d) => d.ns) })
+      } catch { /* fail-open */ }
       probeLlm(this.ctx, this.currentLlm()) // T40：切换后 diag llm/probe route 同步
       return { ok: true }
     } catch (err) {

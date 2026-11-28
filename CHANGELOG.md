@@ -4,6 +4,17 @@
 
 ---
 
+## v0.14.16 (2026-11-29) — T76 手动指定保存后跳回默认修复
+
+- 现象：选中「手动指定」后立即跳回「使用 DSH 默认模型」。
+- 根因：`settings.update` 写入后，volatile 配置的运行时传播可能滞后/被宿主忽略；前端保存成功后 `loadLlm()` 重读 `getLlmOptions`，此时 source 仍为 default → radio 被重置回默认。
+- 修复（服务端为准，不依赖传播时序）：
+  - `MemoryRemote` 新增进程内 `manualRoute`：`setLlmRoute` 成功后立即记住手动路由（清除时置 null）；`currentLlm()`/`getLlmOptions()` 优先使用它，保存后立刻 `source=manual`，不会再跳回。
+  - `setLlmRoute` 增加 `llm/settings-verify` diag：写入后 `settings.describe()` 校验是否真的落到 `dsh-memory` 命名空间（T40 可核查）。
+- 回归：smoke 新增「保存后立即 manual / 清除后回 default / 写入命名空间正确」断言；双 tsc、build、smoke 全绿。
+
+---
+
 ## v0.14.15 (2026-11-29) — T76 手动指定无法选中修复
 
 - 现象：认知 Tab「AI 模型」中点「手动指定」无反应/无法选中。
