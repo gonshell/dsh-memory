@@ -4,6 +4,18 @@
 
 ---
 
+## v0.14.12 (2026-11-28) — T72 真机 LLM 路由诊断 + 审查 A1
+
+- 背景：testtask#5（v0.14.11）报告 T72 的 A2/A3/A5 因「环境未配置 llmProfile / LLM 未启用」被 block；需定位真实原因（路由/provider/凭据/超时），不能仅以模板兜底视为通过。
+- 修复（审查 A1，P3）：`ctx.get('llm', false)` → `ctx.get('llm')`（Cordis `reflect.get` 默认 strict=true，只取 active 提供者，语义更严谨；原 false 可能拿到已卸载实现）。
+- 新增真机诊断（仅 diag.log，不增加任何 UI 元素）：
+  - 启动时 `probeLlm()`：记录 llm 服务是否存在、`listProviders()` 已注册 provider、宿主 `agentDefaultModel.currentSelection()`、最终 route、route.provider 是否已注册。
+  - `generateProfileParagraph` 埋点：cache 命中 / start（route+providers）/ ok（字符数）/ error（错误消息）。
+- 目的：重启后读 `~/.dsh/memory/diag.log` 即可判定 T72 失败在「无 llm 服务 / 无默认模型 / provider 未注册 / 鉴权失败 / 5s 超时 / 输出校验失败」哪一类，再针对性修复或调整环境配置。
+- 回归：双 tsc、build、smoke（新增 probeLlm 断言）、noise-gate、profile-aggregate、render-xss 全绿。
+
+---
+
 ## v0.14.11 (2026-11-28) — #102 T72 LLM 真机失效修复
 
 - 根因（v0.14.10 审查 A1/#102）：Cordis 代理禁止直接读取未 `inject` 的服务；`this.ctx.llm` 抛 `cannot get property "llm" without inject` 后被兜底 try/catch 吞掉 → 描述段**恒为模板**，story #38 AC「描述段由 LLM 生成」未达成。

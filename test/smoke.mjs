@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { rmSync, readFileSync } from 'node:fs'
 import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
 import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
-import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, GATEWAY_METHODS, NO_ARG_METHODS } from '../dist/index.mjs'
+import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, GATEWAY_METHODS, NO_ARG_METHODS } from '../dist/index.mjs'
 import { profileDigest, validateProfileParagraph, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProjectParagraph } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 
@@ -368,6 +368,16 @@ assert.equal(gen2.paragraph, gen1.paragraph, '缓存返回同一段文字')
   assert.ok(viaGet, '#102: ctx.get("llm") 无需 inject 即可读取（修复方式）')
   assert.equal(error, undefined, '#102: 真实 Cordis 环境 generateProfileParagraph 不抛错')
   assert.equal(r.source, 'llm', '#102: 真实 Cordis 代理下描述段由 LLM 生成（非恒模板）')
+  // 真机诊断 probeLlm：启动时记录 llm 服务/宿主默认模型/最终路由（diag.log）
+  const app2 = new Context()
+  app2.plugin((ctx) => { ctx.provide('llm', fakeLlm) })
+  app2.plugin((ctx) => { ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'host-provider', model: 'host-model' }) }) })
+  await new Promise((r) => setTimeout(r, 10))
+  const probe = probeLlm(app2, { enabled: true, timeoutMs: 5000 })
+  assert.equal(probe.hasLlm, true, 'probeLlm: 检测到 llm 服务')
+  assert.deepEqual(probe.route, { provider: 'host-provider', model: 'host-model' }, 'probeLlm: 路由取自宿主 agentDefaultModel')
+  const probeNo = probeLlm({ get: () => undefined }, { enabled: true, timeoutMs: 5000 })
+  assert.equal(probeNo.hasLlm, false, 'probeLlm: 无 llm 服务时 hasLlm=false（fail-open 模板）')
 }
 // 端点契约：新端点结果必须能过 strict codec
 const genDesc = TYPERT.invocations.find((d) => d.method === 'generateProfileParagraph')

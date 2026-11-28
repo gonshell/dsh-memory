@@ -10,6 +10,48 @@ import type { Context } from '@deepseek-ai/cordis'
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-info'
 import type { MemoryStore, MemoryRow } from './store.ts'
 import { diag } from './diag.ts'
+/** T72/#102：Cordis reflect.get 读取服务（豁免 inject 要求；strict 默认 true，仅返回 active 提供者）。 */
+type LlmLike = {
+  stream?: (options: unknown) => AsyncIterable<unknown>
+  listProviders?: () => { id: string; name?: string }[]
+}
+function ctxGet(ctx: unknown, name: string): unknown {
+  const get = (ctx as { get?: (n: string, strict?: boolean) => unknown }).get
+  return typeof get === 'function' ? get.call(ctx, name) : undefined
+}
+export function getLlmService(ctx: unknown): LlmLike | undefined {
+  return ctxGet(ctx, 'llm') as LlmLike | undefined
+}
+function getDefaultSelection(ctx: unknown): { provider?: string; model?: string } | null {
+  try {
+    const svc = ctxGet(ctx, 'agentDefaultModel') as { currentSelection?: () => { provider?: string; model?: string } } | undefined
+    return svc?.currentSelection?.() ?? null
+  } catch { return null }
+}
+/**
+ * T72 真机诊断：启动时记录 llm 服务/已注册 provider/宿主默认模型/最终路由，写入 diag.log，
+ * 用于回答「为什么描述段仍是模板」这类环境问题（无 UI，不增加面板元素）。
+ */
+export function probeLlm(ctx: unknown, llmOptions?: { enabled: boolean; provider?: string; model?: string; timeoutMs: number }) {
+  const llm = getLlmService(ctx)
+  let providers: string[] = []
+  try { providers = llm?.listProviders?.().map((p) => p.id) ?? [] } catch { /* fail-open */ }
+  const selection = getDefaultSelection(ctx)
+  const route = llmOptions?.provider && llmOptions.model
+    ? { provider: llmOptions.provider, model: llmOptions.model }
+    : selection?.provider && selection.model ? { provider: String(selection.provider), model: String(selection.model) } : null
+  const info = {
+    llmProfile: llmOptions?.enabled ?? false,
+    hasLlm: !!llm,
+    providers,
+    selection,
+    route,
+    providerRegistered: route ? providers.includes(route.provider) : null,
+  }
+  diag('llm/probe', info)
+  return info
+}
+
 import { runConsolidation, applyConsolidationSelection, type SessionLookup, type ConsolidateSelection } from './consolidate.ts'
 import { aggregateProfile, renderProfileParagraph, renderProjectParagraph, type Profile } from './profile.ts'
 import { generateProfileDesc, profileDigest, type ProfileLabel } from './profile-llm.ts'
@@ -48,10 +90,8 @@ export class MemoryRemote extends TypertRemoteService {
   /** T72: 默认模型路由（插件配置优先，否则取宿主 agentDefaultModel 当前选择）。 */
   private resolveLlmRoute(): { provider: string; model: string } | null {
     if (this.llm?.provider && this.llm?.model) return { provider: this.llm.provider, model: this.llm.model }
-    try {
-      const sel = (this.ctx as unknown as { get?: (name: string) => { currentSelection?: () => { provider?: string; model?: string } } }).get?.('agentDefaultModel')?.currentSelection?.()
-      if (sel?.provider && sel.model) return { provider: String(sel.provider), model: String(sel.model) }
-    } catch { /* fail-open：无宿主默认模型时退回模板 */ }
+    const sel = getDefaultSelection(this.ctx)
+    if (sel?.provider && sel.model) return { provider: String(sel.provider), model: String(sel.model) }
     return null
   }
 
@@ -262,17 +302,20 @@ export class MemoryRemote extends TypertRemoteService {
       project = { name: src.name, path: src.path }
     }
     const cached = this.store.getProfileDesc(kind, scopeKey)
-    if (cached && cached.digest === digest) return { paragraph: cached.text, source: 'cache' as const }
+    if (cached && cached.digest === digest) {
+      diag('profile-llm/cache', { kind, scopeKey, at: cached.at })
+      return { paragraph: cached.text, source: 'cache' as const }
+    }
+    let route: { provider: string; model: string } | null = null
     try {
       if (!this.llm?.enabled) throw new Error('profile llm disabled')
-      // #102（v0.14.10 审查 A1）：Cordis 代理禁止直接读未 inject 的服务（this.ctx.llm 会抛
-      // "cannot get property without inject" 并被兜底吞掉 → 永远模板）。reflect.get 显式豁免
-      // inject 要求，未提供时返回 undefined，天然满足 fail-open。
-      const lookup = (this.ctx as unknown as { get?: (name: string, strict?: boolean) => unknown }).get
-      const llm = (typeof lookup === 'function' ? lookup.call(this.ctx, 'llm', false) : undefined) as
-        { stream?: (o: unknown) => AsyncIterable<unknown> } | undefined
+      // #102（A1）：Cordis 代理禁止直接读未 inject 的服务；reflect.get 豁免 inject 要求。
+      // 按 v0.14.11 审查 A1 建议：strict 默认 true（仅 active 提供者），语义更严谨。
+      const llm = getLlmService(this.ctx)
       if (typeof llm?.stream !== 'function') throw new Error('llm service unavailable')
-      const route = this.resolveLlmRoute()
+      route = this.resolveLlmRoute()
+      const providers = (() => { try { return llm.listProviders?.().map((p) => p.id) ?? [] } catch { return [] } })()
+      diag('profile-llm/start', { kind, scopeKey, route, providers, providerRegistered: route ? providers.includes(route.provider) : null })
       if (!route) throw new Error('no model route')
       const desc = await generateProfileDesc({
         input: kind === 'user' ? { kind, labels } : { kind, scopeKey, labels, pits },
@@ -283,9 +326,11 @@ export class MemoryRemote extends TypertRemoteService {
         timeoutMs: this.llm.timeoutMs,
       })
       this.store.setProfileDesc(kind, scopeKey, digest, desc)
+      diag('profile-llm/ok', { kind, scopeKey, route, chars: [...desc].length })
       return { paragraph: desc, source: 'llm' as const }
-    } catch {
-      // 降级兜底：LLM 不可用/超时/输出不合格 → 模板，不向用户报错
+    } catch (err) {
+      // 降级兜底：LLM 不可用/超时/输出不合格 → 模板，不向用户报错（原因只进 diag）
+      diag('profile-llm/error', { kind, scopeKey, route, message: err instanceof Error ? err.message : String(err) })
       return { paragraph: template, source: 'template' as const }
     }
   }

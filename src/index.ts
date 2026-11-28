@@ -13,7 +13,7 @@ import { MemoryService , escapeUnsafeText } from './service.ts'
 import { registerCapture } from './capture.ts'
 import { extractCandidates } from './extract.ts'
 import { registerFirstTurnInjection } from './inject.ts'
-import { registerMemoryRemote, MemoryRemote } from './rpc.ts'
+import { registerMemoryRemote, MemoryRemote, probeLlm } from './rpc.ts'
 import { registerHttpRoutes } from './http.ts'
 import { runConsolidation } from './consolidate.ts'
 import { diag } from './diag.ts'
@@ -339,7 +339,12 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
   diag('apply/remote-before')
   // T72（DSH-18 §2.4）: 描述段 LLM 选项（默认开启；LLM 不可用时 handler 内静默退回模板）
   const llmOptions = { enabled: options.llmProfile, provider: options.llmProvider, model: options.llmModel, timeoutMs: options.llmTimeoutMs }
-  try { registerMemoryRemote(ctx, mem.store, mem, sessionService, llmOptions); diag('apply/remote-after') } catch (err) { diag('apply/remote-ERROR', err instanceof Error ? err.message : String(err)) }
+  try {
+    registerMemoryRemote(ctx, mem.store, mem, sessionService, llmOptions)
+    diag('apply/remote-after')
+    // T72 真机诊断：记录 llm 服务/已注册 provider/宿主默认模型/最终路由（写入 diag.log）
+    setTimeout(() => { try { probeLlm(ctx, llmOptions) } catch { /* fail-open */ } }, 0)
+  } catch (err) { diag('apply/remote-ERROR', err instanceof Error ? err.message : String(err)) }
 
   // T18: native RPC transport for the browser panel (ctx.connection.fetch),
   // reusing the same MemoryRemote business methods. Fail-open.
@@ -396,7 +401,7 @@ export function shouldRunAutoConsolidation(total: number, anchor: number | undef
 export { decideTier, initialTier } from './tier.ts'
 export { reinforceStability, REINFORCE_CAP } from './decay.ts'
 export { firstTurnQuery } from './inject.ts'
-export { MemoryRemote } from './rpc.ts'
+export { MemoryRemote, probeLlm } from './rpc.ts'
 export { createMemoryRemoteInfo } from './typert-spec.ts'
 export { registerHttpRoutes, HTTP_ENDPOINTS } from './http.ts'
 
