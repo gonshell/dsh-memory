@@ -200,6 +200,25 @@ export function createMemoryRemoteInfo() {
           paragraph: z.string(), source: z.enum(['llm', 'cache', 'template']),
         }) },
       },
+      'dsh-memory/getLlmOptions': {
+        service: 'memoryRemote', description: 'T76 (DSH-18 §2.11.2): effective LLM route (manual > DSH default > none) + real providers/models.',
+        implementation: 'getLlmOptions', invocation: { kind: 'direct' }, parameters: [],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#LlmOptions', create: () => z.object({
+          current: z.object({ provider: z.string(), model: z.string() }).nullable(),
+          source: z.enum(['manual', 'default', 'none']),
+          defaultRoute: z.object({ provider: z.string(), model: z.string() }).nullable(),
+          providers: z.array(z.object({ id: z.string(), models: z.array(z.string()) })),
+          custom: z.object({ provider: z.string(), model: z.string() }).nullable(),
+        }) },
+      },
+      'dsh-memory/setLlmRoute': {
+        service: 'memoryRemote', description: 'T76: set/clear the manual LLM route (null clears → use DSH default) via settings.',
+        implementation: 'setLlmRoute', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ provider: z.string().nullable().optional(), model: z.string().nullable().optional() }), 'dsh-memory/types#SetLlmRouteInput'),
+          strictCodec: codec(() => z.object({ provider: z.string().nullable().optional(), model: z.string().nullable().optional() }).strict(), 'dsh-memory/types#SetLlmRouteInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#SetLlmRouteResult', create: () => z.object({ ok: z.boolean() }) },
+      },
       'dsh-memory/profileConfirmSlot': {
         service: 'memoryRemote', description: 'Resolve a weak/conflicting slot (keep/switch, SPEC §2.5).',
         implementation: 'profileConfirmSlot', invocation: { kind: 'direct' },

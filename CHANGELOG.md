@@ -4,6 +4,17 @@
 
 ---
 
+## v0.14.14 (2026-11-29) — T76 AI 模型设置
+
+- DSH-18 §2.11.2 定稿：记忆插件 LLM 模型来源两级——①手动指定（插件配置 llmProvider+llmModel，两者都有才生效）②DSH 全局默认 agentDefaultModel；二者皆无 → route=null 全部降级；**不跟随会话**。
+- Config schema（schemastery）新增并在 `index.ts` 导出；`llmProvider/llmModel` 用 `.volatile()` 声明（普通字段 settings.update 写不进去），运行期用 `readVolatileString()` 解包；`MemoryRemote` 的 LLM 选项改为 getter，配置变更即时生效。
+- 新 RPC：`getLlmOptions()`（current/source/defaultRoute/providers[{id,models}]/custom；providers 来自 `llm.listProviders()+listModels()`，不硬编码模型名）与 `setLlmRoute({provider,model}|null)`（null=清除手动指定；实现 `ctx.get('settings').update('dsh-memory',…)`，写后 `probeLlm` 使 diag route 同步；无 settings 服务时返回 ok=false 不抛错）。
+- UI：认知 Tab 最下方「AI 模型」折叠单元（默认收起；收起显示来源标签+当前 provider/model；展开 radio 切换默认/手动 + 两个下拉 + 影响范围 5 点；无 emoji、无新增说明文案）。
+- 端点 23 个（21+2）；契约/前端/descriptor/smoke 同步。
+- 回归：双 tsc、build、smoke（23 descriptors + getLlmOptions/setLlmRoute 契约 + 来源优先级 + UI 守卫）、noise-gate、profile-aggregate、render-xss 全绿。
+
+---
+
 ## v0.14.13 (2026-11-28) — 整理能力 LLM 化（T73/T74/T75/T62）
 
 - **纠错**：此前 T54/T61 说明「dsh-llm 无面向插件的文本生成 API」**不成立**；`ctx.llm.stream(options)` 可用（T72 已验证）。本批次按 DSH-18 §2.11 总表把 4 个整理能力改为 LLM。

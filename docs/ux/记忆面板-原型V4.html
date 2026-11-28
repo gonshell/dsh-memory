@@ -212,6 +212,8 @@ textarea.edit{width:100%;min-height:64px;font:inherit;font-size:13px;padding:9px
         </div>
         <!-- 项目画像（在下，多项目） -->
         <div id="projList"></div>
+        <!-- AI 模型设置（认知最下方，折叠） -->
+        <div id="llmSetting"></div>
       </div>
       <p class="note">画像由记忆自动聚合（6 个固定槽位）。「待确定」表示只有单条证据或有矛盾，点击可确认。</p>
     </div>
@@ -798,6 +800,7 @@ function renderCog(){
 
   // ===== 项目画像（多项目，依次向下排列）=====
   renderProjects();
+  renderLlmSetting();
 }
 
 /* 规格 §3：项目 = DSH Workspace；多项目按最近使用倒序 */
@@ -835,6 +838,81 @@ function renderProjects(){
       还没有项目级记忆<br><span style="font-size:11.5px">当你在某个项目目录下使用 DSH 时，系统会自动把记忆归到该项目</span>
       <div class="warn">项目 = DSH 工作区（Workspace），不是会话；当前 31 条记忆全为用户级</div></div></div></div>`;
 }
+
+/* 规格 §2.11.2：AI 模型设置（认知最下方折叠单元） */
+let LLM_INSTANCE = {
+  expanded: false,
+  source: 'default',            // 'default' | 'manual'
+  customProvider: 'workbuddy',
+  customModel: 'hy4flash',
+  // 演示数据：真实产品从 ctx.llm.listProviders()/listModels() 拉取
+  providers: [
+    { id:'workbuddy', models:['hy4flash','hy4flash-free'] },
+    { id:'deepseek-official', models:['deepseek-chat','deepseek-reasoner'] },
+    { id:'deepseek-account', models:['deepseek-flash'] }
+  ],
+  defaultRoute: { provider:'workbuddy', model:'hy4flash-free' }
+};
+function currentLlmRoute(){
+  if(LLM_INSTANCE.source==='manual' && LLM_INSTANCE.customProvider && LLM_INSTANCE.customModel){
+    return { provider: LLM_INSTANCE.customProvider, model: LLM_INSTANCE.customModel, from:'manual' };
+  }
+  if(LLM_INSTANCE.defaultRoute) return { ...LLM_INSTANCE.defaultRoute, from:'default' };
+  return null;
+}
+function renderLlmSetting(){
+  const host=document.getElementById('llmSetting');
+  if(!host) return;
+  const route=currentLlmRoute();
+  const cur = route ? `${route.provider} / ${route.model}` : '未配置（LLM 全部降级）';
+  const srcLabel = route ? (route.from==='manual'?'手动指定':'DSH 默认模型') : '未配置';
+  if(!LLM_INSTANCE.expanded){
+    host.innerHTML=`<div class="card" style="cursor:pointer" onclick="toggleLlm()">
+      <div class="card-h" style="justify-content:space-between">
+        <span>AI 模型 <span class="tag">${srcLabel}</span></span>
+        <span class="meta" style="display:flex;align-items:center;gap:8px">
+          <span>${esc(cur)}</span><span style="font-size:12px;color:var(--muted)">更改 ▸</span>
+        </span></div></div>`;
+    return;
+  }
+  const prov=LLM_INSTANCE.providers.find(p=>p.id===LLM_INSTANCE.customProvider) || LLM_INSTANCE.providers[0];
+  const models=prov?prov.models:[];
+  host.innerHTML=`<div class="card">
+    <div class="card-h" style="justify-content:space-between;cursor:pointer" onclick="toggleLlm()">
+      <span>AI 模型</span><span style="font-size:12px;color:var(--muted)">收起 ▾</span></div>
+    <div class="card-b">
+      <p class="note" style="padding:0 0 10px">记忆插件调用大模型时使用的模型</p>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer">
+          <input type="radio" name="llmsrc" ${LLM_INSTANCE.source==='default'?'checked':''} onchange="setLlmSource('default')">
+          <span><b>使用 DSH 默认模型</b><br>
+            <span style="font-size:12px;color:var(--muted)">当前：${LLM_INSTANCE.defaultRoute?LLM_INSTANCE.defaultRoute.provider+' / '+LLM_INSTANCE.defaultRoute.model:'未配置'}</span></span>
+        </label>
+        <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer">
+          <input type="radio" name="llmsrc" ${LLM_INSTANCE.source==='manual'?'checked':''} onchange="setLlmSource('manual')">
+          <span><b>手动指定</b></span>
+        </label>
+        ${LLM_INSTANCE.source==='manual'?`<div style="display:flex;gap:8px;padding-left:24px;flex-wrap:wrap">
+          <select onchange="setLlmProvider(this.value)" style="font-size:13px;padding:5px 8px">
+            ${LLM_INSTANCE.providers.map(p=>`<option value="${p.id}" ${p.id===LLM_INSTANCE.customProvider?'selected':''}>${p.id}</option>`).join('')}
+          </select>
+          <select onchange="setLlmModel(this.value)" style="font-size:13px;padding:5px 8px">
+            ${models.map(m=>`<option value="${m}" ${m===LLM_INSTANCE.customModel?'selected':''}>${m}</option>`).join('')}
+          </select>
+        </div>`:''}
+      </div>
+      <p class="note" style="padding:12px 0 0">影响范围：画像描述段 · 原文校验 · 语义合并 · 锚定补全 · 噪声识别</p>
+    </div></div>`;
+}
+function toggleLlm(){ LLM_INSTANCE.expanded=!LLM_INSTANCE.expanded; renderLlmSetting(); }
+function setLlmSource(v){ LLM_INSTANCE.source=v; renderLlmSetting(); toast(v==='manual'?'已切换为手动指定':'已切换为使用 DSH 默认模型'); }
+function setLlmProvider(v){
+  LLM_INSTANCE.customProvider=v;
+  const p=LLM_INSTANCE.providers.find(x=>x.id===v);
+  LLM_INSTANCE.customModel=p&&p.models.length?p.models[0]:'';
+  renderLlmSetting(); toast('已选择 '+v+' / '+LLM_INSTANCE.customModel);
+}
+function setLlmModel(v){ LLM_INSTANCE.customModel=v; renderLlmSetting(); toast('已选择 '+LLM_INSTANCE.customProvider+' / '+v); }
 
 /* 规格 §2.6：画像可编辑 */
 function refreshProfile(){

@@ -58,6 +58,9 @@ import { aggregateProfile, renderProfileParagraph, renderProjectParagraph, type 
 import { generateProfileDesc, profileDigest, type ProfileLabel } from './profile-llm.ts'
 import { readFileSync } from 'node:fs'
 
+/** T72/T76：LLM 调用选项（volatile 配置每次读取）。 */
+export interface LlmOptions { enabled: boolean; provider?: string; model?: string; timeoutMs: number }
+
 const PLUGIN_VERSION_REMOTE: string = (() => {
   try { return (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version } catch { return 'unknown' }
 })()
@@ -77,20 +80,63 @@ export class MemoryRemote extends TypertRemoteService {
   readonly store: MemoryStore
   private readonly service?: import('./service.ts').MemoryService
   private readonly sessions?: SessionLookup
-  /** T72（DSH-18 §2.4）：描述段 LLM 选项（undefined = 未启用 LLM，只用模板兜底）。 */
-  private readonly llm?: { enabled: boolean; provider?: string; model?: string; timeoutMs: number }
+  /** T72/T76（DSH-18 §2.4/§2.11.2）：LLM 选项按需读取（volatile 配置可在运行期变化）。 */
+  private readonly llmOptions?: () => LlmOptions
 
-  constructor(ctx: Context, store: MemoryStore, service?: import('./service.ts').MemoryService, sessions?: SessionLookup, llm?: { enabled: boolean; provider?: string; model?: string; timeoutMs: number }) {
+  constructor(ctx: Context, store: MemoryStore, service?: import('./service.ts').MemoryService, sessions?: SessionLookup, llmOptions?: () => LlmOptions) {
     super(ctx, 'memoryRemote', { namespace: 'dsh-memory' })
     this.store = store
     this.service = service
     this.sessions = sessions
-    this.llm = llm
+    this.llmOptions = llmOptions
+  }
+
+  private currentLlm(): LlmOptions {
+    return this.llmOptions?.() ?? { enabled: false, timeoutMs: 5000 }
+  }
+
+  /** T76：AI 模型设置数据（优先级：手动指定 > DSH 全局默认 > 未配置）。 */
+  async getLlmOptions() {
+    const opts = this.currentLlm()
+    const llm = getLlmService(this.ctx)
+    const sel = getDefaultSelection(this.ctx)
+    const defaultRoute = sel?.provider && sel.model ? { provider: String(sel.provider), model: String(sel.model) } : null
+    const custom = opts.provider && opts.model ? { provider: opts.provider, model: opts.model } : null
+    const current = custom ?? defaultRoute
+    const source: 'manual' | 'default' | 'none' = custom ? 'manual' : defaultRoute ? 'default' : 'none'
+    const providers: { id: string; models: string[] }[] = []
+    try {
+      const list = llm?.listProviders?.() ?? []
+      for (const p of list) {
+        let models: string[] = []
+        try {
+          const ms = await (llm as unknown as { listModels?: (id: string) => Promise<{ id?: string }[]> }).listModels?.(String(p.id))
+          models = (ms ?? []).map((m) => String(m?.id ?? '')).filter(Boolean)
+        } catch { /* fail-open：单个 provider 模型未知 */ }
+        providers.push({ id: String(p.id), models })
+      }
+    } catch { /* fail-open */ }
+    return { current, source, defaultRoute, providers, custom }
+  }
+
+  /** T76：保存/清除手动指定（null = 恢复 DSH 默认）；写入 settings 用户配置。 */
+  async setLlmRoute(input: { provider?: string | null; model?: string | null } = {}) {
+    const provider = typeof input.provider === 'string' && input.provider.trim() ? input.provider.trim() : ''
+    const model = typeof input.model === 'string' && input.model.trim() ? input.model.trim() : ''
+    const patch = provider && model ? { llmProvider: provider, llmModel: model } : { llmProvider: '', llmModel: '' }
+    try {
+      const settings = (this.ctx as unknown as { get?: (n: string) => { update?: (ns: string, p: object) => Promise<void> } }).get?.('settings')
+      if (typeof settings?.update !== 'function') return { ok: false }
+      await settings.update('dsh-memory', patch)
+      probeLlm(this.ctx, this.currentLlm()) // T40：切换后 diag llm/probe route 同步
+      return { ok: true }
+    } catch { return { ok: false } }
   }
 
   /** T72: 默认模型路由（插件配置优先，否则取宿主 agentDefaultModel 当前选择）。 */
   private resolveLlmRoute(): { provider: string; model: string } | null {
-    if (this.llm?.provider && this.llm?.model) return { provider: this.llm.provider, model: this.llm.model }
+    const opts = this.currentLlm()
+    if (opts.provider && opts.model) return { provider: opts.provider, model: opts.model }
     const sel = getDefaultSelection(this.ctx)
     if (sel?.provider && sel.model) return { provider: String(sel.provider), model: String(sel.model) }
     return null
@@ -179,7 +225,7 @@ export class MemoryRemote extends TypertRemoteService {
   /** T42~T45 (R6): run one offline consolidation batch (panel-triggered). */
   consolidate(input?: { apply?: boolean }) {
     // T73~T75/T62（DSH-18 §2.11）：整理流程的 LLM 调用统一走 caller；未启用/无 llm 时 caller=undefined → 规则降级
-    const caller: LlmCaller | undefined = createLlmCaller(this.ctx, this.llm ?? { enabled: false }) ?? undefined
+    const caller: LlmCaller | undefined = createLlmCaller(this.ctx, this.currentLlm()) ?? undefined
     return runConsolidation(this.store, this.sessions, Date.now(), !!input?.apply, caller)
   }
 
@@ -313,7 +359,8 @@ export class MemoryRemote extends TypertRemoteService {
     }
     let route: { provider: string; model: string } | null = null
     try {
-      if (!this.llm?.enabled) throw new Error('profile llm disabled')
+      const llmOpts = this.currentLlm()
+      if (!llmOpts.enabled) throw new Error('profile llm disabled')
       // #102（A1）：Cordis 代理禁止直接读未 inject 的服务；reflect.get 豁免 inject 要求。
       // 按 v0.14.11 审查 A1 建议：strict 默认 true（仅 active 提供者），语义更严谨。
       const llm = getLlmService(this.ctx)
@@ -328,7 +375,7 @@ export class MemoryRemote extends TypertRemoteService {
         route,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- host stream bound to its runtime
         streamFn: (options) => (llm.stream as (o: unknown) => AsyncIterable<any>).call(llm, options),
-        timeoutMs: this.llm.timeoutMs,
+        timeoutMs: llmOpts.timeoutMs,
       })
       this.store.setProfileDesc(kind, scopeKey, digest, desc)
       diag('profile-llm/ok', { kind, scopeKey, route, chars: [...desc].length })
@@ -570,12 +617,12 @@ Object.defineProperty(MemoryRemote.prototype, REMOTE_METHOD_DESCRIPTOR, {
  * Register the read-only remote namespace. Returns a disposer if the context
  * supports provide; callers may ignore it (Cordis unloads services with fiber).
  */
-export function registerMemoryRemote(ctx: Context, store: MemoryStore, service?: import('./service.ts').MemoryService, sessions?: SessionLookup, llm?: { enabled: boolean; provider?: string; model?: string; timeoutMs: number }): () => void {
+export function registerMemoryRemote(ctx: Context, store: MemoryStore, service?: import('./service.ts').MemoryService, sessions?: SessionLookup, llmOptions?: () => LlmOptions): () => void {
   diag('remote/register-start')
   // TypertRemoteService constructor registers itself via reflect.provide AND
   // sets typertRemote = bindTypertRemote(this, 'memoryRemote',
   // {namespace:'dsh-memory'}) — consistent receiver for gateway readBinding.
-  const remote = new MemoryRemote(ctx, store, service, sessions, llm)
+  const remote = new MemoryRemote(ctx, store, service, sessions, llmOptions)
   const info = createMemoryRemoteInfo()
   ;(remote as unknown as { info: unknown }).info = info
   diag('remote/provided', { name: remote.name, namespace: remote.typertRemote.namespace })

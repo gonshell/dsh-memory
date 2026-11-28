@@ -30,6 +30,8 @@ export const ENDPOINTS: EndpointDef[] = [
   { method: 'profileIgnoreSlot', noArgs: false },
   { method: 'profileConfirmSlot', noArgs: false },
   { method: 'profileEdit', noArgs: false },
+  { method: 'getLlmOptions', noArgs: true }, // T76: AI 模型设置（路由/来源/providers）
+  { method: 'setLlmRoute', noArgs: false }, // T76: 手动指定/清除（settings 写入）
   { method: 'getConsolidationConfig', noArgs: true },
   { method: 'setConsolidationConfig', noArgs: false },
 ]

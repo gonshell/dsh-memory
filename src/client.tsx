@@ -713,8 +713,29 @@ function ProfileView() {
   // 打开认知 Tab 后惰性请求；失败静默保留模板，不出现任何「生成失败」提示。
   const [userDesc, setUserDesc] = useState<string | null>(null)
   const [projDesc, setProjDesc] = useState<Record<string, string>>({})
-  useEffect(() => { void loadProfile() }, [])
+  // T76（DSH-18 §2.11.2）：AI 模型设置——两个来源（手动指定 > DSH 默认），不跟随会话
+  const [llm, setLlm] = useState<any | null>(null)
+  const [llmOpen, setLlmOpen] = useState(false)
+  const [llmManual, setLlmManual] = useState<{ provider: string; model: string } | null>(null)
+  async function loadLlm() {
+    const r = await rpc('getLlmOptions')
+    if (r.ok && r.value) {
+      const v = r.value as any
+      setLlm(v)
+      setLlmManual(v.custom ?? (v.providers?.[0] ? { provider: v.providers[0].id, model: v.providers[0].models?.[0] ?? '' } : null))
+    }
+  }
+  useEffect(() => { void loadProfile(); void loadLlm() }, [])
   const prof = s.profile
+  async function chooseLlm(sel: { provider: string; model: string } | null) {
+    const r = await rpc('setLlmRoute', sel ? { provider: sel.provider, model: sel.model } : { provider: null, model: null })
+    if (r.ok && (r.value as { ok?: boolean })?.ok) {
+      await loadLlm()
+      toast(sel ? `已手动指定 ${sel.provider} / ${sel.model}` : '已恢复使用 DSH 默认模型')
+    } else {
+      setState({ actionError: '保存 AI 模型设置失败（宿主未提供 settings 或写入被拒绝）' })
+    }
+  }
   useEffect(() => {
     let alive = true
     const current = s.profile
@@ -810,6 +831,46 @@ function ProfileView() {
           当前还没有项目级记忆。当你在项目目录下使用 DSH 时，系统会自动把记忆归到该项目。
         </p>}
       </>}
+      {/* T76（DSH-18 §2.11.2）：AI 模型折叠单元——默认收起，收起态显示当前模型；下拉数据来自 DSH */}
+      <div className="dsh-memory__card">
+        <div className="dsh-memory__card-h" style={{ cursor: 'pointer' }} onClick={() => setLlmOpen(!llmOpen)}>
+          <span>AI 模型 <span className="dsh-memory__tag">{llm?.source === 'manual' ? '手动指定' : llm?.source === 'default' ? 'DSH 默认模型' : '未配置'}</span></span>
+          <span className="dsh-memory__meta" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span>{llm?.current ? `${llm.current.provider} / ${llm.current.model}` : '未配置（LLM 全部降级）'}</span>
+            <span style={{ fontSize: 12, color: '#868d98' }}>{llmOpen ? '收起 ▾' : '更改 ▸'}</span>
+          </span>
+        </div>
+        {!llmOpen ? null : <div className="dsh-memory__card-b">
+          <p className="dsh-memory__note" style={{ padding: '0 0 10px' }}>记忆插件调用大模型时使用的模型</p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+              <input type="radio" name="dsh-llm-src" checked={llm?.source !== 'manual'} onChange={() => void chooseLlm(null)} />
+              <span><b>使用 DSH 默认模型</b><br />
+                <span style={{ fontSize: 12, color: '#868d98' }}>当前：{llm?.defaultRoute ? `${llm.defaultRoute.provider} / ${llm.defaultRoute.model}` : '未配置'}</span></span>
+            </label>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+              <input type="radio" name="dsh-llm-src" checked={llm?.source === 'manual'} onChange={() => { if (llmManual) void chooseLlm(llmManual) }} />
+              <span><b>手动指定</b></span>
+            </label>
+            {llm?.source === 'manual' && llmManual ? <div style={{ display: 'flex', gap: 8, paddingLeft: 24, flexWrap: 'wrap' }}>
+              <select value={llmManual.provider}
+                onChange={(e) => {
+                  const p = (llm?.providers ?? []).find((x: any) => x.id === e.target.value)
+                  const m = { provider: e.target.value, model: p?.models?.[0] ?? '' }
+                  setLlmManual(m); void chooseLlm(m)
+                }} style={{ fontSize: 13, padding: '5px 8px' }}>
+                {(llm?.providers ?? []).map((p: any) => <option key={p.id} value={p.id}>{p.id}</option>)}
+              </select>
+              <select value={llmManual.model}
+                onChange={(e) => { const m = { provider: llmManual.provider, model: e.target.value }; setLlmManual(m); void chooseLlm(m) }}
+                style={{ fontSize: 13, padding: '5px 8px' }}>
+                {((llm?.providers ?? []).find((x: any) => x.id === llmManual.provider)?.models ?? []).map((mm: string) => <option key={mm} value={mm}>{mm}</option>)}
+              </select>
+            </div> : null}
+          </div>
+          <p className="dsh-memory__note" style={{ padding: '12px 0 0' }}>影响范围：画像描述段 · 原文校验 · 语义合并 · 锚定补全 · 噪声识别</p>
+        </div>}
+      </div>
     </div>
     <p className="dsh-memory__note">画像由记忆自动聚合（6 个固定槽位）。「待确定」表示只有单条证据或有矛盾，点击可确认。</p>
   </div>

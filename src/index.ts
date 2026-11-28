@@ -7,7 +7,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { resolveConfig, type MemoryConfig } from './config.ts'
+import { resolveConfig, readVolatileString, Config, type MemoryConfig } from './config.ts'
 import { defaultDbPath, openStore, type MemoryKind, type ScopeType } from './store.ts'
 import { MemoryService , escapeUnsafeText } from './service.ts'
 import { registerCapture } from './capture.ts'
@@ -26,6 +26,7 @@ import { diag } from './diag.ts'
  * the namespace and drop `inject`, causing "cannot get property without inject".
  */
 export const name = 'dsh-memory'
+export { Config }
 export const inject = ['tools', 'connection', 'typert', 'sessions']  // rc.1 host name is plural (dsh-api-workspace-files convention)
 
 const KINDS: MemoryKind[] = ['episodic', 'semantic', 'procedural', 'preference', 'lesson', 'summary']
@@ -340,13 +341,18 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
 
   // T17: read-only visualization RPC (ctx.remote.memory.*), fail-open.
   diag('apply/remote-before')
-  // T72（DSH-18 §2.4）: 描述段 LLM 选项（默认开启；LLM 不可用时 handler 内静默退回模板）
-  const llmOptions = { enabled: options.llmProfile, provider: options.llmProvider, model: options.llmModel, timeoutMs: options.llmTimeoutMs }
+  // T72/T76（DSH-18 §2.4/§2.11.2）: LLM 选项按需读取（volatile 字段可在运行期由设置页改写）
+  const llmOptions = () => ({
+    enabled: options.llmProfile,
+    provider: readVolatileString((config as MemoryConfig).llmProvider),
+    model: readVolatileString((config as MemoryConfig).llmModel),
+    timeoutMs: options.llmTimeoutMs,
+  })
   try {
     registerMemoryRemote(ctx, mem.store, mem, sessionService, llmOptions)
     diag('apply/remote-after')
     // T72 真机诊断：记录 llm 服务/已注册 provider/宿主默认模型/最终路由（写入 diag.log）
-    setTimeout(() => { try { probeLlm(ctx, llmOptions) } catch { /* fail-open */ } }, 0)
+    setTimeout(() => { try { probeLlm(ctx, llmOptions()) } catch { /* fail-open */ } }, 0)
   } catch (err) { diag('apply/remote-ERROR', err instanceof Error ? err.message : String(err)) }
 
   // T18: native RPC transport for the browser panel (ctx.connection.fetch),

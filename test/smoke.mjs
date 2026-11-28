@@ -365,6 +365,11 @@ const curveRule = (clientSrcCss.match(/\.dsh-memory__curve\s*\{[^}]*\}/) ?? ['']
 assert.ok(curveRule.length > 0 && !/max-height/.test(curveRule), '禁 max-height 硬压衰减曲线')
 assert.ok(!/max-width/.test(chartRule) && !/max-width/.test(curveRule), '禁 max-width 限制 SVG（Bug#101）')
 assert.ok(!/viewBox="0 0 \d+ (210|154)"/.test(chartSrc), '禁写死 viewBox（Bug#101）')
+// T76（DSH-18 §2.11.2）: 认知 Tab 底部 AI 模型折叠单元（收起显示当前、展开可切来源、影响范围 5 点）
+assert.ok(clientSrc.includes('AI 模型'), 'T76: 认知页有「AI 模型」单元')
+assert.ok(clientSrc.includes("'收起 ▾' : '更改 ▸'"), 'T76: 收起态显示当前模型并可展开')
+assert.ok(clientSrc.includes('影响范围：画像描述段 · 原文校验 · 语义合并 · 锚定补全 · 噪声识别'), 'T76: 明确列出 5 个 LLM 调用点影响范围')
+assert.ok(clientSrc.includes("rpc('getLlmOptions')") && clientSrc.includes("rpc('setLlmRoute'"), 'T76: 通过 RPC 读取/保存，不硬编码模型名')
 // bug#99（v0.14.5 审查 A5）: UI 去 emoji（用户「不要用图标」）
 for (const emoji of ['👤', '⚠', '✓']) assert.ok(!clientSrc.includes(emoji), `UI 无 emoji (bug#99): ${emoji}`)
 
@@ -415,7 +420,7 @@ const fakeCtx = {
   // 不再用普通对象属性直接挂 llm——旧 mock 绕过了 Cordis proxy 导致真机失效未被发现。
   get: (name) => name === 'llm' ? fakeLlm : name === 'agentDefaultModel' ? { currentSelection: () => ({ provider: 'fake-provider', model: 'fake-model' }) } : undefined,
 }
-const llmRemote = new MemoryRemote(fakeCtx, svc.store, undefined, undefined, { enabled: true, timeoutMs: 5000 })
+const llmRemote = new MemoryRemote(fakeCtx, svc.store, undefined, undefined, () => ({ enabled: true, provider: 'fake-provider', model: 'fake-model', timeoutMs: 5000 }))
 const gen1 = await llmRemote.generateProfileParagraph({ kind: 'user' })
 assert.equal(gen1.source, 'llm', 'LLM 可用 → source=llm')
 assert.equal(llmCalls, 1, '首次调用模型一次')
@@ -440,7 +445,7 @@ assert.equal(gen2.paragraph, gen1.paragraph, '缓存返回同一段文字')
     viaGet = ctx.get('llm')
     svc.store.db.prepare('DELETE FROM profile_desc_cache').run()
     const cordisRemote = new MemoryRemote(ctx, svc.store, undefined, undefined,
-      { enabled: true, provider: 'fake-provider', model: 'fake-model', timeoutMs: 5000 })
+      () => ({ enabled: true, provider: 'fake-provider', model: 'fake-model', timeoutMs: 5000 }))
     cordisRemote.generateProfileParagraph({ kind: 'user' }).then(
       (r) => resolveResult({ r }), (error) => resolveResult({ error }),
     )
@@ -462,6 +467,22 @@ assert.equal(gen2.paragraph, gen1.paragraph, '缓存返回同一段文字')
   const probeNo = probeLlm({ get: () => undefined }, { enabled: true, timeoutMs: 5000 })
   assert.equal(probeNo.hasLlm, false, 'probeLlm: 无 llm 服务时 hasLlm=false（fail-open 模板）')
 }
+
+// T76（DSH-18 §2.11.2）: AI 模型设置 RPC——路由来源/真实 providers/写入
+const llmOpt = await llmRemote.getLlmOptions()
+assert.deepEqual(llmOpt.custom, { provider: 'fake-provider', model: 'fake-model' }, 'T76: 手动指定优先（custom）')
+assert.equal(llmOpt.source, 'manual', 'T76: source=manual')
+assert.deepEqual(llmOpt.current, { provider: 'fake-provider', model: 'fake-model' }, 'T76: current=手动指定路由')
+const llmOptDesc = TYPERT.invocations.find((d) => d.method === 'getLlmOptions')
+assert.ok(llmOptDesc?.result?.create, 'T76: getLlmOptions descriptor')
+assert.ok(llmOptDesc.result.create().parse(llmOpt) != null, 'T76: getLlmOptions 结果通过 strict codec')
+const noSettingsRemote = new MemoryRemote({ reflect: { provide: () => () => {} } }, svc.store)
+const noneOpt = await noSettingsRemote.getLlmOptions()
+assert.equal(noneOpt.source, 'none', 'T76: 无手动/无宿主默认 → source=none（全部降级）')
+const setRes = await noSettingsRemote.setLlmRoute({ provider: null, model: null })
+assert.equal(setRes.ok, false, 'T76: 宿主无 settings 时写入返回 ok=false（不抛错）')
+const setDesc = TYPERT.invocations.find((d) => d.method === 'setLlmRoute')
+assert.ok(setDesc?.result?.create().parse(setRes) != null, 'T76: setLlmRoute 结果通过 strict codec')
 // 端点契约：新端点结果必须能过 strict codec
 const genDesc = TYPERT.invocations.find((d) => d.method === 'generateProfileParagraph')
 assert.ok(genDesc?.result?.create, 'generateProfileParagraph descriptor registered')
@@ -479,7 +500,7 @@ const info = { descriptors: TYPERT.invocations }
 assert.equal(TYPERT.package, 'dsh-memory')
 assert.equal(TYPERT.face, 'host')
 assert.ok(reflectProvides.memoryRemote, 'memoryRemote service provided via reflect.provide')
-assert.equal(info.descriptors.length, 21) // +consolidate +applyConsolidate +generateProfileParagraph +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
+assert.equal(info.descriptors.length, 23) // +consolidate +applyConsolidate +generateProfileParagraph +getLlmOptions +setLlmRoute +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
 // endpoint coverage asserted via allDescriptors above
 const remote = new MemoryRemote(svc.ctx ?? { reflect: { provide: () => () => {} } }, svc.store)
 const listed = remote.listMemories({ page: 1, pageSize: 10 })
@@ -546,12 +567,13 @@ const allDescriptors = TYPERT.invocations.map(d => `${d.namespace}/${d.method}`)
 assert.deepEqual(allDescriptors, [
     'dsh-memory/applyConsolidate', 'dsh-memory/consolidate', 'dsh-memory/generateProfileParagraph',
     'dsh-memory/getAudit', 'dsh-memory/getConsolidationConfig', 'dsh-memory/getDiagnostics',
-    'dsh-memory/getHitHistory', 'dsh-memory/getHitTrend', 'dsh-memory/getMemory',
+    'dsh-memory/getHitHistory', 'dsh-memory/getHitTrend', 'dsh-memory/getLlmOptions', 'dsh-memory/getMemory',
     'dsh-memory/getProfile', 'dsh-memory/getRecentSnippets', 'dsh-memory/getStats',
     'dsh-memory/getVersion', 'dsh-memory/listMemories', 'dsh-memory/mutateMemory',
     'dsh-memory/previewRecall', 'dsh-memory/profileConfirmSlot', 'dsh-memory/profileEdit',
     'dsh-memory/profileIgnoreSlot', 'dsh-memory/rollback', 'dsh-memory/setConsolidationConfig',
-], 'all 21 endpoints claimed by Typert descriptors (gateway dispatch)')
+    'dsh-memory/setLlmRoute',
+], 'all 23 endpoints claimed by Typert descriptors (gateway dispatch)')
 // BUG #76: single source of truth — client routing sets must equal descriptors.
 assert.deepEqual([...GATEWAY_METHODS].sort(), TYPERT.invocations.map(d => d.method).sort(), 'GATEWAY_METHODS === typert descriptors')
 assert.deepEqual([...NO_ARG_METHODS].sort(), TYPERT.invocations.filter(d => d.parameters.length === 0).map(d => d.method).sort(), 'NO_ARG_METHODS === zero-param descriptors')

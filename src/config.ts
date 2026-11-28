@@ -1,7 +1,49 @@
 /**
  * Configuration for dsh-memory (T14).
  * Defaults mirror DSH-04 §5.4 and zenTao story #12.
+ *
+ * T76（DSH-18 §2.11.2）：llmProvider/llmModel 用 schemastery .volatile() 声明，
+ * 这样 ctx.settings.update('dsh-memory', …) 才能写入用户配置（普通字段写不进去）。
  */
+import z from '@deepseek-ai/schemastery'
+
+/** Loader Config schema（Cordis 通过插件导出的 Config 做校验/设置表单）。 */
+export const Config = z.object({
+  enabled: z.boolean(),
+  topK: z.number(),
+  injectBudgetChars: z.number(),
+  indexInjectBudgetChars: z.number(),
+  forgetThreshold: z.number(),
+  promoteAfter: z.number(),
+  midHalfLifeDays: z.number(),
+  decaySweep: z.boolean(),
+  capture: z.boolean(),
+  valueThreshold: z.number(),
+  decaySweepIntervalMs: z.number(),
+  inject: z.boolean(),
+  llmProfile: z.boolean(),
+  llmProvider: z.string().volatile(),
+  llmModel: z.string().volatile(),
+  llmTimeoutMs: z.number(),
+})
+
+/** 读取 volatile 配置字段的当前值（volatile 字段在 apply 时是引用对象）。 */
+export function readVolatileString(v: unknown): string | undefined {
+  if (v == null) return undefined
+  if (typeof v === 'string') return v.trim() || undefined
+  if (typeof v === 'object' && typeof (v as { get?: () => unknown }).get === 'function') {
+    const got = (v as { get: () => unknown }).get()
+    return typeof got === 'string' && got.trim() ? got.trim() : undefined
+  }
+  return undefined
+}
+/**
+ * Configuration for dsh-memory (T14).
+ * Defaults mirror DSH-04 §5.4 and zenTao story #12.
+ */
+/** volatile 字段（T76）在运行期可能是引用对象；resolveConfig 会解包。 */
+export type VolatileLike<T> = T | { get: () => T }
+
 export interface MemoryConfig {
   enabled?: boolean
   topK?: number
@@ -19,8 +61,8 @@ export interface MemoryConfig {
   /** T72（DSH-18 §2.4）: 描述段 LLM 生成开关（默认 true；失败静默退回模板）。 */
   llmProfile?: boolean
   /** 可选：覆盖默认模型路由（缺省取 agentDefaultModel 当前选择）。 */
-  llmProvider?: string
-  llmModel?: string
+  llmProvider?: VolatileLike<string>
+  llmModel?: VolatileLike<string>
   /** LLM 描述段超时（默认 5000ms，SPEC §2.4.2）。 */
   llmTimeoutMs?: number
 }
@@ -77,8 +119,8 @@ export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {
     decaySweepIntervalMs: config.decaySweepIntervalMs ?? DEFAULT_OPTIONS.decaySweepIntervalMs,
     inject: config.inject ?? DEFAULT_OPTIONS.inject,
     llmProfile: config.llmProfile ?? DEFAULT_OPTIONS.llmProfile,
-    llmProvider: config.llmProvider,
-    llmModel: config.llmModel,
+    llmProvider: readVolatileString(config.llmProvider),
+    llmModel: readVolatileString(config.llmModel),
     llmTimeoutMs: config.llmTimeoutMs ?? DEFAULT_OPTIONS.llmTimeoutMs,
   }
 }
