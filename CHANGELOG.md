@@ -4,6 +4,16 @@
 
 ---
 
+## v0.14.32 (2026-11-29) — 复审 v0.14.31 修复（#122/#124/#125/#126）
+
+- **#122（P3，复验未过）** InsightsView 错误态「重试」仍错接 `loadList()` → 改为 `loadInsights()`（LibraryView 保持 `loadList`）。
+- **#125（P2）** `imported_sessions` 表迁移：`openStore` 启动时把旧 `meta.imported_sessions` JSON 数组一次性 `INSERT OR IGNORE` 进表并删除旧 meta（升级不丢记账）。
+- **#124（P2）** `getImportStatus` 改用新增 `listSessionHeaders()`：平台路径只用 `list()` 头信息；zstd 兜底只解首帧取 header → 面板打开/轮询不再全量读事件；`runImport` 删除重复 `scanHistory()`。
+- **#126（P2）** 导入写入改 `store.addMany()` 单事务分批（CHUNK=200）+ 两阶段进度 `progress.written`，6000 条不再逐条 5ms 事务。
+- 回归：双 tsc / build / smoke / noise-gate / profile-aggregate / render-xss 全绿。
+
+---
+
 ## v0.14.31 (2026-11-29) — 审查 v0.14.30 修复（#117~#123）
 
 - **#118（P1）** 多帧 zstd：会话文件为追加写多帧（实测 80 帧），`zstdDecompressSync` 只解首帧 → 新增 `decompressZstdFrames()` 按 magic 偏移逐帧解压拼接；smoke 用两帧文件验证。

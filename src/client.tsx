@@ -1299,7 +1299,7 @@ function InsightsView() {
       showWhenEmpty: false, batch: null },
   ].filter((g) => g.items.length > 0 || g.showWhenEmpty)
   return <div className="dsh-memory__insights">
-    {s.error ? <p className="dsh-memory__error" role="alert">记忆服务暂不可用：{s.error} <button type="button" className="dsh-memory__link" onClick={() => void loadList()}>重试</button></p> : null}
+    {s.error ? <p className="dsh-memory__error" role="alert">记忆服务暂不可用：{s.error} <button type="button" className="dsh-memory__link" onClick={() => void loadInsights()}>重试</button></p> : null}
     {st && st.injected === 0 ? <p className="dsh-memory__empty dsh-memory__zero-hint">
       尚未发生首轮记忆注入，因此命中统计为空（数字为 0 是正确的）。命中率基于「注入 → 用于回答」闭环，将在带记忆的新会话首轮后产生。
     </p> : null}

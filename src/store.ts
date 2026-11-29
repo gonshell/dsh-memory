@@ -222,6 +222,19 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
   for (const r of rows) {
     db.prepare('INSERT INTO memories_fts(rowid, text) VALUES (?, ?)').run(r.id, ftsIndexText(r.text))
   }
+  // #125：v0.14.30 及以前 imported_sessions 存 meta JSON 数组 → 迁移到独立表（一次性）
+  try {
+    const legacy = db.prepare("SELECT value FROM meta WHERE key = 'imported_sessions'").get() as { value: string } | undefined
+    if (legacy) {
+      const arr = JSON.parse(legacy.value)
+      if (Array.isArray(arr)) {
+        const ins = db.prepare('INSERT OR IGNORE INTO imported_sessions (session_id, at) VALUES (?, ?)')
+        const now = Date.now()
+        for (const id of arr) if (typeof id === 'string' && id) ins.run(id, now)
+      }
+      db.prepare("DELETE FROM meta WHERE key = 'imported_sessions'").run()
+    }
+  } catch { /* fail-open: legacy meta malformed */ }
   return new MemoryStore(db)
 }
 
@@ -266,6 +279,40 @@ export class MemoryStore {
     const id = Number(info.lastInsertRowid)
     this.db.prepare('INSERT INTO memories_fts(rowid, text) VALUES (?, ?)').run(id, ftsIndexText(m.text))
     return id
+  }
+
+  /** #126：单事务批量插入（导入写入吞吐），返回 id 列表。 */
+  addMany(items: NewMemory[], now = Date.now()): number[] {
+    const insert = this.db.prepare(`
+      INSERT INTO memories
+        (text, kind, tier, scope_type, scope_key, source_session, source_event_seq,
+         anchor_file, anchor_topic, noise,
+         stability, difficulty, last_review_at, reinforcement_count, lapse_count,
+         value_score, valid_from, valid_to, state, origin, created_at, updated_at,
+         source_snippet)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 1, 0, ?, ?, NULL, 'active', ?, ?, ?, ?)
+    `)
+    const fts = this.db.prepare('INSERT INTO memories_fts(rowid, text) VALUES (?, ?)')
+    const ids: number[] = []
+    this.db.exec('BEGIN')
+    try {
+      for (const m of items) {
+        const info = insert.run(
+          m.text, m.kind ?? 'semantic',
+          m.tier ?? ((m.kind ?? 'semantic') === 'preference' ? 'ltm' : 'mtm'),
+          m.scope_type ?? 'user', m.scope_key ?? '', m.source_session ?? null, m.source_event_seq ?? null,
+          m.anchor_file ?? null, m.anchor_topic ?? null,
+          m.stability ?? 3, m.difficulty ?? 5, now, m.value_score ?? 0.5,
+          now, m.origin ?? 'auto', now, now,
+          (m as { source_snippet?: string }).source_snippet ?? m.text.slice(0, 500),
+        )
+        const id = Number(info.lastInsertRowid)
+        fts.run(id, ftsIndexText(m.text))
+        ids.push(id)
+      }
+      this.db.exec('COMMIT')
+    } catch (err) { this.db.exec('ROLLBACK'); throw err }
+    return ids
   }
 
   get(id: number): MemoryRow | undefined {

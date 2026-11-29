@@ -211,7 +211,7 @@ export function createMemoryRemoteInfo() {
         result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ImportStatus', create: () => z.object({
           unimported: z.number(), total: z.number(), dismissed: z.boolean(),
           lastImportAt: z.number().nullable(), source: z.enum(['platform', 'zstd', 'none']),
-          progress: z.object({ running: z.boolean(), scanned: z.number(), total: z.number() }),
+          progress: z.object({ running: z.boolean(), scanned: z.number(), total: z.number(), written: z.number().optional() }),
         }) },
       },
       'dsh-memory/previewImport': {

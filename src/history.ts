@@ -53,6 +53,50 @@ export function decompressZstdFrames(buf: Buffer): { text: string; frames: numbe
   return { text: parts.join(''), frames: offsets.length }
 }
 
+/** #124：只读会话头（id/cwd），不读事件——getImportStatus 用它算未导入数。 */
+export async function listSessionHeaders(
+  ctx: Context,
+  options: { root?: string } = {},
+): Promise<{ headers: { id: string; cwd: string | null }[]; source: 'platform' | 'zstd' | 'none' }> {
+  const get = (ctx as unknown as { get?: (n: string) => unknown }).get
+  const persistence = (typeof get === 'function' ? get.call(ctx, 'sessionPersistence') : undefined) as PersistenceLike | undefined
+  if (persistence && typeof persistence.list === 'function') {
+    try {
+      const snaps = await persistence.list()
+      return { headers: snaps.map((x) => ({ id: x.header.id, cwd: x.header.cwd ?? null })), source: 'platform' }
+    } catch { /* fall through */ }
+  }
+  const root = options.root ?? sessionsRoot()
+  const files: string[] = []
+  const walk = (dir: string) => {
+    let entries: { name: string; isDirectory(): boolean }[]
+    try { entries = readdirSync(dir, { withFileTypes: true }) as unknown as { name: string; isDirectory(): boolean }[] } catch { return }
+    for (const e of entries) {
+      const p = join(dir, e.name)
+      try { if (e.isDirectory()) walk(p); else if (e.name.endsWith('.zstd') || e.name.endsWith('.jsonl')) files.push(p) } catch { /* skip */ }
+    }
+  }
+  walk(root)
+  const headers: { id: string; cwd: string | null }[] = []
+  for (const file of files) {
+    try {
+      const raw = readFileSync(file)
+      if (!file.endsWith('.zstd')) {
+        const first = raw.toString('utf8').split('\n')[0]
+        const h = JSON.parse(first) as { id?: string; cwd?: string }
+        headers.push({ id: String(h.id ?? file), cwd: h.cwd ?? null })
+        continue
+      }
+      // 只解首帧（header 帧）拿到 id/cwd；避免全量解压（#124）
+      let second = raw.indexOf(ZSTD_MAGIC, 4)
+      const firstFrame = raw.subarray(0, second === -1 ? raw.length : second)
+      const h = JSON.parse(zstdDecompressSync(firstFrame).toString('utf8').split('\n')[0]) as { id?: string; cwd?: string }
+      headers.push({ id: String(h.id ?? file), cwd: h.cwd ?? null })
+    } catch { /* skip */ }
+  }
+  return { headers, source: headers.length ? 'zstd' : 'none' }
+}
+
 /** 读取全部历史会话：优先平台服务（T77 路径A），否则 zstd 直读（路径B）。 */
 export async function listHistorySessions(
   ctx: Context,

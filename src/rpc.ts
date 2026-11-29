@@ -10,7 +10,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-info'
 import type { MemoryStore, MemoryRow } from './store.ts'
 import { diag } from './diag.ts'
-import { listHistorySessions, userTextOf, sessionsRoot } from './history.ts'
+import { listHistorySessions, listSessionHeaders, userTextOf, sessionsRoot } from './history.ts'
 import { extractCandidates } from './extract.ts'
 import { noiseGate } from './noise.ts'
 import { sanitizeText } from './capture.ts'
@@ -539,21 +539,22 @@ export class MemoryRemote extends TypertRemoteService {
     return { pending, source, items, filtered, duplicates }
   }
 
-  /** T78：未导入会话数 + 首次提示状态 + 进度（供轮询）。 */
+  /** T78/#124：未导入会话数 + 首次提示状态 + 进度（只读会话头，不读事件）。 */
   async getImportStatus() {
     try {
-      const { sessions, source, pending } = await this.scanHistory()
-      const progress = (this.store.getMeta('import_progress') as { running?: boolean; scanned?: number; total?: number } | undefined) ?? {}
+      const { headers, source } = await listSessionHeaders(this.ctx, { root: sessionsRoot() })
+      const imported = new Set(this.store.importedSessions())
+      const progress = (this.store.getMeta('import_progress') as { running?: boolean; scanned?: number; total?: number; written?: number } | undefined) ?? {}
       return {
-        unimported: pending.length,
-        total: sessions.length,
+        unimported: headers.filter((h) => !imported.has(h.id)).length,
+        total: headers.length,
         dismissed: this.store.getMeta('onboarding_import_dismissed') === true,
         lastImportAt: (this.store.getMeta('last_import_at') as number | undefined) ?? null,
         source,
-        progress: { running: progress.running === true, scanned: Number(progress.scanned ?? 0), total: Number(progress.total ?? 0) },
+        progress: { running: progress.running === true, scanned: Number(progress.scanned ?? 0), total: Number(progress.total ?? 0), written: Number(progress.written ?? 0) },
       }
     } catch {
-      return { unimported: 0, total: 0, dismissed: false, lastImportAt: null, source: 'none' as const, progress: { running: false, scanned: 0, total: 0 } }
+      return { unimported: 0, total: 0, dismissed: false, lastImportAt: null, source: 'none' as const, progress: { running: false, scanned: 0, total: 0, written: 0 } }
     }
   }
 
@@ -564,30 +565,32 @@ export class MemoryRemote extends TypertRemoteService {
     return { sessions: r.pending.length, candidates: r.items.length, filtered: r.filtered, duplicates: r.duplicates }
   }
 
-  /** T81/T47：批量导入（apply）——与 preview 同一去重集；分批写库并让出事件循环。 */
+  /** T81/T47/#126：批量导入（apply）——与 preview 同一去重集；单事务分批写库 + 两阶段进度。 */
   async runImport() {
     const batchId = `import-${Date.now()}`
-    const total = (await this.scanHistory()).pending.length
-    this.store.setMeta('import_progress', { running: true, scanned: 0, total })
-    const r = await this.collectImport((scanned, total2) => {
-      this.store.setMeta('import_progress', { running: true, scanned, total: total2 })
+    this.store.setMeta('import_progress', { running: true, scanned: 0, total: 0, written: 0 })
+    const r = await this.collectImport((scanned, total) => {
+      this.store.setMeta('import_progress', { running: true, scanned, total, written: 0 })
     })
     const ids: number[] = []
-    for (let i = 0; i < r.items.length; i++) {
-      const { session, c } = r.items[i]
-      const scope = resolveMemoryScope(session.cwd)
-      const id = this.store.add({
-        text: c.text, kind: c.kind as never,
-        scope_type: scope.scope_type, scope_key: scope.scope_key,
-        source_session: session.id, value_score: c.valueScore,
-        anchor_file: c.anchorFile ?? null, anchor_topic: c.anchorTopic ?? null, origin: 'auto',
+    const CHUNK = 200
+    for (let i = 0; i < r.items.length; i += CHUNK) {
+      const chunk = r.items.slice(i, i + CHUNK).map(({ session, c }) => {
+        const scope = resolveMemoryScope(session.cwd)
+        return {
+          text: c.text, kind: c.kind as never,
+          scope_type: scope.scope_type, scope_key: scope.scope_key,
+          source_session: session.id, value_score: c.valueScore,
+          anchor_file: c.anchorFile ?? null, anchor_topic: c.anchorTopic ?? null, origin: 'auto' as const,
+        }
       })
-      ids.push(id)
-      if (i % 50 === 0) await new Promise((res) => setImmediate(res))
+      ids.push(...this.store.addMany(chunk as never[]))
+      this.store.setMeta('import_progress', { running: true, scanned: r.pending.length, total: r.pending.length, written: ids.length })
+      await new Promise((res) => setImmediate(res))
     }
     for (const session of r.pending) this.store.markSessionImported(session.id)
     this.store.setMeta('last_import_at', Date.now())
-    this.store.setMeta('import_progress', { running: false, scanned: r.pending.length, total })
+    this.store.setMeta('import_progress', { running: false, scanned: r.pending.length, total: r.pending.length, written: ids.length })
     this.store.setMeta(`import_batch:${batchId}`, { ids, sessions: r.pending.map((x) => x.id) })
     diag('import/applied', { batchId, sessions: r.pending.length, added: ids.length, filtered: r.filtered, duplicates: r.duplicates })
     return { batchId, sessions: r.pending.length, added: ids.length, filtered: r.filtered, duplicates: r.duplicates }
