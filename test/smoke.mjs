@@ -693,7 +693,7 @@ const info = { descriptors: TYPERT.invocations }
 assert.equal(TYPERT.package, 'dsh-memory')
 assert.equal(TYPERT.face, 'host')
 assert.ok(reflectProvides.memoryRemote, 'memoryRemote service provided via reflect.provide')
-assert.equal(info.descriptors.length, 24) // +consolidate +applyConsolidate +generateProfileParagraph +getLlmOptions +setLlmRoute +setLlmConsolidate +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
+assert.equal(info.descriptors.length, 25) // +consolidate +applyConsolidate +generateProfileParagraph +getLlmOptions +setLlmRoute +setLlmConsolidate +setMemoryAnchor +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
 // endpoint coverage asserted via allDescriptors above
 const remote = new MemoryRemote(svc.ctx ?? { reflect: { provide: () => () => {} } }, svc.store)
 const listed = remote.listMemories({ page: 1, pageSize: 10 })
@@ -765,8 +765,8 @@ assert.deepEqual(allDescriptors, [
     'dsh-memory/getVersion', 'dsh-memory/listMemories', 'dsh-memory/mutateMemory',
     'dsh-memory/previewRecall', 'dsh-memory/profileConfirmSlot', 'dsh-memory/profileEdit',
     'dsh-memory/profileIgnoreSlot', 'dsh-memory/rollback', 'dsh-memory/setConsolidationConfig',
-    'dsh-memory/setLlmConsolidate', 'dsh-memory/setLlmRoute',
-], 'all 24 endpoints claimed by Typert descriptors (gateway dispatch)')
+    'dsh-memory/setLlmConsolidate', 'dsh-memory/setLlmRoute', 'dsh-memory/setMemoryAnchor',
+], 'all 25 endpoints claimed by Typert descriptors (gateway dispatch)')
 // BUG #76: single source of truth — client routing sets must equal descriptors.
 assert.deepEqual([...GATEWAY_METHODS].sort(), TYPERT.invocations.map(d => d.method).sort(), 'GATEWAY_METHODS === typert descriptors')
 assert.deepEqual([...NO_ARG_METHODS].sort(), TYPERT.invocations.filter(d => d.parameters.length === 0).map(d => d.method).sort(), 'NO_ARG_METHODS === zero-param descriptors')
@@ -919,6 +919,39 @@ assert.equal(reinforced.length, 0, 'single-token mention must NOT reinforce (bug
 const reinforced2 = svc.confirmUsedInAnswer('session-bug47-2', '我们决定统一使用 Kubernetes 部署服务')
 // second call has no pending injections (consumed), so this validates consumption instead
 assert.equal(reinforced2.length, 0, 'pending consumed once')
+// T83（DSH-18 §2.12 / 新需求#51）：锚点可编辑——独立/共存/校验/乐观锁/审计/回滚/自动整理不覆盖人工锚点
+const t83 = svc.store.add({ text: '决定重构 src/store.ts 的缓存层实现', kind: 'semantic' })
+const a1 = await noLlmRemote.setMemoryAnchor({ id: t83, file: 'src/other.ts' })
+assert.equal(a1.ok, true, 'T83: 设置文件锚点')
+assert.equal(svc.store.get(t83).anchor_file, 'src/other.ts', 'T83: file 落库')
+wait: {
+  const a2 = await noLlmRemote.setMemoryAnchor({ id: t83, topic: '缓存重构' })
+  assert.equal(a2.ok, true, 'T83: 设置主题锚点')
+  assert.equal(svc.store.get(t83).anchor_file, 'src/other.ts', 'T83: 编辑 topic 不影响 file（独立/共存）')
+  assert.equal(svc.store.get(t83).anchor_topic, '缓存重构', 'T83: topic 落库')
+}
+assert.equal((await noLlmRemote.setMemoryAnchor({ id: t83, file: 'x'.repeat(201) })).ok, false, 'T83: file>200 拒绝')
+assert.equal((await noLlmRemote.setMemoryAnchor({ id: t83, topic: '一' })).ok, false, 'T83: topic 长度<2 拒绝')
+assert.equal((await noLlmRemote.setMemoryAnchor({ id: t83, topic: 'x'.repeat(13) })).ok, false, 'T83: topic 长度>12 拒绝')
+assert.equal((await noLlmRemote.setMemoryAnchor({ id: t83, file: 'src/a.ts', expected_updated_at: 1 })).ok, false, 'T83: 乐观锁冲突拒绝')
+const anchorAudit = svc.store.auditOf(t83).find((a) => a.op === 'anchor_edit')
+assert.ok(anchorAudit && anchorAudit.before && anchorAudit.after, 'T83: 审计 anchor_edit 含 before/after')
+assert.ok(JSON.parse(anchorAudit.after).anchor_file !== undefined, 'T83: after 含 file/topic 字段')
+// 清除 file 保留 topic
+assert.equal((await noLlmRemote.setMemoryAnchor({ id: t83, file: '' })).ok, true, 'T83: 清除 file')
+assert.equal(svc.store.get(t83).anchor_file, null, 'T83: file 清空')
+assert.equal(svc.store.get(t83).anchor_topic, '缓存重构', 'T83: 清除 file 保留 topic')
+// 回滚恢复
+const rb = noLlmRemote.rollback({ auditId: anchorAudit.id })
+assert.equal(rb.ok, true, 'T83: 锚点编辑可回滚')
+assert.equal(svc.store.get(t83).anchor_file, 'src/other.ts', 'T83: 回滚恢复原 file')
+// 自动整理不覆盖人工锚点；清除后可再被补全
+svc.store.setAnchor(t83, { file: 'src/manual.ts', topic: null })
+const keepRes = await runConsolidation(svc.store, verifySess, Date.now(), true)
+assert.ok(!keepRes.anchored.some((a) => a.id === t83), 'T83: 自动整理不覆盖已有（人工）锚点')
+await noLlmRemote.setMemoryAnchor({ id: t83, file: '' })
+const refillRes = await runConsolidation(svc.store, verifySess, Date.now(), true)
+assert.ok(refillRes.anchored.some((a) => a.id === t83 && a.file === 'src/store.ts'), 'T83: 清除后可被锚定补全再次补全')
 // #114（审查 v0.14.22）：模板兜底与 getProfile 读取也必须满足「weak 含待确认 + 长度校验」
 const weakMem = svc.store.add({ text: '格式化工具用 Prettier 统一处理', kind: 'preference', source_session: 'sess-weak-114' })
 const weakProf = noLlmRemote.getProfile()

@@ -214,6 +214,17 @@ export function createMemoryRemoteInfo() {
       },
 
 
+      'dsh-memory/setMemoryAnchor': {
+        service: 'memoryRemote', description: 'T83 (DSH-18 §2.12): edit anchor_file/anchor_topic inline (independent, clearable; optimistic lock + audit anchor_edit + rollback).',
+        implementation: 'setMemoryAnchor', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ id: z.number(), file: z.string().optional(), topic: z.string().optional(), expected_updated_at: z.number().optional() }), 'dsh-memory/types#SetMemoryAnchorInput'),
+          strictCodec: codec(() => z.object({ id: z.number(), file: z.string().optional(), topic: z.string().optional(), expected_updated_at: z.number().optional() }).strict(), 'dsh-memory/types#SetMemoryAnchorInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#SetMemoryAnchorResult', create: () => z.union([
+          z.object({ ok: z.literal(true), id: z.number() }),
+          z.object({ ok: z.literal(false), error: z.object({ message: z.string() }) }),
+        ]) },
+      },
       'dsh-memory/setLlmConsolidate': {
         service: 'memoryRemote', description: '#109: enable/disable LLM-based consolidation capabilities (persisted to profile patch).',
         implementation: 'setLlmConsolidate', invocation: { kind: 'direct' },

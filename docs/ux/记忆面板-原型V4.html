@@ -220,6 +220,8 @@ textarea.edit{width:100%;min-height:64px;font:inherit;font-size:13px;padding:9px
 
     <!-- ===== 记忆库 ===== -->
     <div id="tlib" class="hidden">
+      <div id="importBanner"></div>
+      <div id="importPanel"></div>
       <div id="cfSlot"></div>
       <div class="toolbar">
         <div class="ms"><button data-on="true" onclick="setMode('browse')">浏览</button><button data-on="false" onclick="setMode('test')">命中测试</button></div>
@@ -227,6 +229,7 @@ textarea.edit{width:100%;min-height:64px;font:inherit;font-size:13px;padding:9px
         <select id="fs" onchange="renderList()"><option value="">全部状态</option><option value="active">有效</option><option value="archived">已归档</option><option value="tombstone">已删除</option></select>
         <select id="fn" onchange="renderList()"><option value="">全部记忆</option><option value="noise">仅噪声</option><option value="merged">已合并</option><option value="clean">隐藏噪声</option></select>
         <input type="text" id="fq" placeholder="搜索…" oninput="renderList()">
+        <span id="importBtnSlot"></span>
       </div>
       <div class="tbar hidden" id="tbar">
         <textarea id="tq" oninput="onQueryChange()" placeholder="输入一句用户可能说的话，例如「包管理器用的是什么？」"></textarea>
@@ -980,6 +983,117 @@ function showEvidence(name,ids){
   document.getElementById('drawer').classList.add('open');
 }
 
+/* ===== R7 历史回填 ===== */
+const IMPORT_STATE = {
+  unimported: 29,            // 演示：真实来自 getImportStatus() 扫描 sessions 目录
+  dismissed: false,          // meta.onboarding_import_dismissed
+  phase: 'idle',             // idle | preview | running | done
+  preview: { sessions: 29, willAdd: 23, filtered: 41 },
+  progress: { done: 0, total: 29 },
+  result: null,              // { sessions, added, filtered, batchId }
+  firstOpen: true            // 演示：模拟首次打开
+};
+function renderImportEntry(){
+  // 工具栏条件入口：仅 unimported>0 时渲染
+  const slot=document.getElementById('importBtnSlot');
+  if(slot){
+    slot.innerHTML = IMPORT_STATE.unimported>0
+      ? `<button class="btn" onclick="openImportPreview()">从历史会话导入（${IMPORT_STATE.unimported}）</button>`
+      : '';
+  }
+  // 首次提示条
+  const banner=document.getElementById('importBanner');
+  if(banner){
+    const show = IMPORT_STATE.firstOpen && !IMPORT_STATE.dismissed
+                 && IMPORT_STATE.unimported>0 && IMPORT_STATE.phase==='idle';
+    banner.innerHTML = show ? `<div class="cfbar cf-blue" style="position:static;margin-bottom:10px">
+      <div class="ct"><b>检测到 ${IMPORT_STATE.unimported} 个历史会话</b><br>
+        <span style="font-size:12px">可以导入生成记忆，不用从零积累</span></div>
+      <button class="btn primary sm" onclick="openImportPreview()">导入</button>
+      <button class="btn sm" onclick="dismissImport()">以后再说</button>
+    </div>` : '';
+  }
+}
+function dismissImport(){
+  IMPORT_STATE.dismissed=true; IMPORT_STATE.firstOpen=false;
+  renderImportEntry(); toast('已忽略，之后可在工具栏再次导入');
+}
+function renderImportPanel(){
+  const host=document.getElementById('importPanel');
+  if(!host) return;
+  const S=IMPORT_STATE;
+  if(S.phase==='idle'){ host.innerHTML=''; return; }
+  if(S.phase==='preview'){
+    host.innerHTML=`<div class="card" style="margin-bottom:10px"><div class="card-b">
+      <div style="font-size:13px;font-weight:600;margin-bottom:8px">导入预览</div>
+      <div style="font-size:13px;line-height:1.8">将扫描 <b>${S.preview.sessions}</b> 个历史会话<br>
+        预计新增 <b>${S.preview.willAdd}</b> 条记忆 · <b>${S.preview.filtered}</b> 条候选会被噪声过滤</div>
+      <div class="acts"><button class="btn primary sm" onclick="startImport()">确认导入</button>
+        <button class="btn sm" onclick="cancelImport()">取消</button></div>
+    </div></div>`;
+    return;
+  }
+  if(S.phase==='running'){
+    const pct=Math.round(S.progress.done/S.progress.total*100);
+    host.innerHTML=`<div class="card" style="margin-bottom:10px"><div class="card-b">
+      <div style="font-size:13px;margin-bottom:8px">正在扫描历史会话…  ${S.progress.done}/${S.progress.total}</div>
+      <div style="height:6px;background:var(--bg);border-radius:3px;overflow:hidden">
+        <div style="height:100%;width:${pct}%;background:var(--blue);transition:width .2s"></div></div>
+      <div class="note" style="padding-top:8px">面板其他功能仍可正常使用</div>
+    </div></div>`;
+    return;
+  }
+  if(S.phase==='done' && S.result){
+    host.innerHTML=`<div class="card" style="margin-bottom:10px"><div class="card-b">
+      <div style="font-size:13px;font-weight:600;margin-bottom:6px;color:var(--green)">✓ 导入完成</div>
+      <div style="font-size:13px">扫描 ${S.result.sessions} 个会话 · 新增 <b>${S.result.added}</b> 条 · 过滤 ${S.result.filtered} 条</div>
+      <div class="acts"><button class="btn sm" onclick="cancelImport()">查看记忆库</button>
+        <button class="btn danger sm" onclick="undoImport()">撤销本次导入</button></div>
+    </div></div>`;
+  }
+}
+function openImportPreview(){
+  IMPORT_STATE.phase='preview'; IMPORT_STATE.firstOpen=false;
+  renderImportEntry(); renderImportPanel();
+}
+function cancelImport(){ IMPORT_STATE.phase='idle'; IMPORT_STATE.result=null; renderImportEntry(); renderImportPanel(); }
+let importTimer=null;
+function startImport(){
+  IMPORT_STATE.phase='running'; IMPORT_STATE.progress={done:0,total:IMPORT_STATE.preview.sessions};
+  renderImportPanel();
+  clearInterval(importTimer);
+  importTimer=setInterval(()=>{
+    IMPORT_STATE.progress.done++;
+    if(IMPORT_STATE.progress.done>=IMPORT_STATE.progress.total){
+      clearInterval(importTimer); importTimer=null;
+      const add=IMPORT_STATE.preview.willAdd;
+      IMPORT_STATE.phase='done';
+      IMPORT_STATE.result={sessions:IMPORT_STATE.preview.sessions,added:add,
+        filtered:IMPORT_STATE.preview.filtered,batchId:'import-'+Date.now()};
+      IMPORT_STATE.unimported=0;
+      // 演示：向记忆库追加若干条
+      let id=Math.max(...MEM.map(m=>m.id));
+      for(let i=0;i<Math.min(add,8);i++){
+        MEM.push({id:++id,text:`[从历史会话导入] 第 ${i+1} 条示例记忆（真实产品由 extract 抽取）`,
+          kind:'semantic',tier:'mtm',state:'active',scope_type:'user',scope_key:'',
+          value:.7,stability:2,hits:0,origin:'auto',session:'imported'});
+      }
+      renderImportEntry(); renderImportPanel(); renderList(); renderIns();
+      toast(`导入完成：新增 ${add} 条`);
+    } else renderImportPanel();
+  },120);
+}
+function undoImport(){
+  if(!IMPORT_STATE.result) return;
+  const n=IMPORT_STATE.result.added;
+  // 演示：移除刚导入的示例记忆
+  for(let i=MEM.length-1;i>=0;i--){ if(String(MEM[i].session)==='imported') MEM.splice(i,1); }
+  IMPORT_STATE.phase='idle'; IMPORT_STATE.result=null;
+  IMPORT_STATE.unimported=IMPORT_STATE.preview.sessions;
+  renderImportEntry(); renderImportPanel(); renderList(); renderIns();
+  toast(`已撤销本次导入（移除 ${n} 条）`);
+}
+
 /* ===== 记忆库 ===== */
 function renderList(){
   const h=document.getElementById('listHost');
@@ -1092,6 +1206,91 @@ function decayCurve(m){
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;background:var(--bg);border-radius:7px;border:1px solid var(--line)">${g}</svg>`;
 }
 
+/* ===== 规格 §2.12 锚点可编辑 ===== */
+let ANCHOR_EDIT = { id: null, field: null, value: '' };
+function renderAnchorHTML(m){
+  const editing = ANCHOR_EDIT.id===m.id;
+  const row = (field, label, cur) => {
+    if(editing && ANCHOR_EDIT.field===field){
+      return `<div class="slotrow" style="gap:6px;flex-wrap:wrap">
+        <span class="sk">${label}</span>
+        <input id="anchorIn" type="text" value="${esc(ANCHOR_EDIT.value)}"
+          style="flex:1;min-width:140px;font-size:12.5px;padding:4px 7px"
+          onkeydown="if(event.key==='Enter')saveAnchor(${m.id},'${field}');if(event.key==='Escape')cancelAnchor()">
+        <button class="btn primary sm" onclick="saveAnchor(${m.id},'${field}')">保存</button>
+        <button class="btn sm" onclick="cancelAnchor()">取消</button>
+        ${cur?`<button class="btn danger sm" onclick="clearAnchor(${m.id},'${field}')">清除锚点</button>`:''}
+      </div>`;
+    }
+    return `<div class="slotrow" style="gap:6px">
+      <span class="sk">${label}</span>
+      <span class="sv" style="font-weight:400;${cur?'':'color:var(--muted)'}">${cur?esc(cur):'未设置'}</span>
+      <button class="btn ghost" style="margin-left:auto" onclick="startEditAnchor(${m.id},'${field}')">${cur?'编辑':'添加'}</button>
+    </div>`;
+  };
+  let h = row('file','文件', m.anchor_file) + row('topic','主题', m.anchor_topic);
+  if(m.anchor_file){
+    h += `<div style="margin-top:6px"><button class="btn sm" onclick="viewAllByAnchor('${esc(m.anchor_file)}')">查看该文件全部记忆</button></div>`;
+  }
+  return h;
+}
+function startEditAnchor(id, field){
+  const m=MEM.find(x=>x.id===id); if(!m) return;
+  ANCHOR_EDIT={ id, field, value: (field==='file'?m.anchor_file:m.anchor_topic)||'' };
+  const host=document.getElementById('anchorSection');
+  if(host) host.innerHTML=renderAnchorHTML(m);
+  const inp=document.getElementById('anchorIn');
+  if(inp){ inp.focus(); inp.select?.(); }
+}
+function cancelAnchor(){
+  const id=ANCHOR_EDIT.id;
+  ANCHOR_EDIT={ id:null, field:null, value:'' };
+  const m=MEM.find(x=>x.id===id);
+  const host=document.getElementById('anchorSection');
+  if(m&&host) host.innerHTML=renderAnchorHTML(m);
+}
+function saveAnchor(id, field){
+  const m=MEM.find(x=>x.id===id); if(!m) return;
+  const inp=document.getElementById('anchorIn');
+  const val=(inp?inp.value:ANCHOR_EDIT.value).trim();
+  // 校验
+  if(field==='file'){
+    if(!val){ toast('路径不能为空'); return; }
+    if(val.length>200){ toast('路径过长（≤200 字符）'); return; }
+  } else {
+    if(val.length<2||val.length>12){ toast('主题需 2~12 字'); return; }
+  }
+  const before={file:m.anchor_file||null, topic:m.anchor_topic||null};
+  if(field==='file') m.anchor_file=val; else m.anchor_topic=val;
+  const after={file:m.anchor_file||null, topic:m.anchor_topic||null};
+  ANCHOR_EDIT={ id:null, field:null, value:'' };
+  const host=document.getElementById('anchorSection');
+  if(host) host.innerHTML=renderAnchorHTML(m);
+  renderList();
+  toast(`已保存${field==='file'?'文件':'主题'}锚点（可回滚）`, ()=>{
+    m.anchor_file=before.file; m.anchor_topic=before.topic;
+    const h2=document.getElementById('anchorSection');
+    if(h2) h2.innerHTML=renderAnchorHTML(m);
+    renderList(); toast('已撤销');
+  });
+}
+function clearAnchor(id, field){
+  const m=MEM.find(x=>x.id===id); if(!m) return;
+  if(field==='file') m.anchor_file=null; else m.anchor_topic=null;
+  ANCHOR_EDIT={ id:null, field:null, value:'' };
+  const host=document.getElementById('anchorSection');
+  if(host) host.innerHTML=renderAnchorHTML(m);
+  renderList();
+  toast('已清除锚点，整理时可重新补全');
+}
+function viewAllByAnchor(file){
+  closeDrawer();
+  switchTab('lib');
+  const q=document.getElementById('fq'); if(q){ q.value=file; }
+  S.query=file; renderList();
+  toast(`已筛选：${file}`);
+}
+
 /* ===== 详情（规格 §6 八个区块）===== */
 function openDetail(id){
   const m=MEM.find(x=>x.id===id);if(!m)return;
@@ -1121,6 +1320,7 @@ function openDetail(id){
       <dt>可提取概率</dt><dd>R ${Math.round(R(m)*100)}%</dd>
       <dt>稳定性</dt><dd>${(m.stability||0).toFixed(1)} 天</dd>
       <dt>价值分</dt><dd>${(m.value||0).toFixed(2)}</dd></dl></div>
+    <div class="sec"><h4>锚点</h4><div id="anchorSection">${renderAnchorHTML(m)}</div></div>
     <div class="sec"><h4>衰减曲线 · 记住的概率随时间下降</h4>
       <div id="curveBox">${decayCurve(m)}</div>
       <p class="note" style="padding-top:4px">曲线：R(t)=(1+0.2346·t/S)^(-0.5)。S=${(m.stability||3).toFixed(1)}d。
@@ -1396,7 +1596,7 @@ function toast(msg,undo){
   clearTimeout(TT);TT=setTimeout(()=>e.classList.remove('show'),10000);
 }
 /* init */
-MEM.forEach(m=>{m._lr=m._lr||Date.now()-Math.random()*2*864e5;m.scope_type=m.scope_type||'user';});
+MEM.forEach(m=>{m._lr=m._lr||Date.now()-Math.random()*2*864e5;m.scope_type=m.scope_type||'user';m.anchor_file=m.anchor_file||null;m.anchor_topic=m.anchor_topic||null;});
 
 /* 演示数据：模拟一次已发生的合并（让「已合并」诊断组可见）
    真实产品里这由整合流程产生；这里仅用于原型展示该组的样子 */
@@ -1418,7 +1618,14 @@ MEM.forEach(m=>{m._lr=m._lr||Date.now()-Math.random()*2*864e5;m.scope_type=m.sco
   b.state='tombstone'; b.merged_into=newId;
 })();
 
-renderCog();renderList();
+(function seedAnchors(){
+  const bm=MEM.filter(m=>m.state==='active'&&m.text.includes('Biome'));
+  if(bm[0]){ bm[0].anchor_file='src/client.css'; }
+  if(bm[1]){ bm[1].anchor_topic='代码格式化'; }
+  const pkg=MEM.find(m=>m.state==='active'&&m.text.includes('pnpm'));
+  if(pkg){ pkg.anchor_file='package.json'; }
+})();
+renderCog();renderList();renderImportEntry();renderImportPanel();
 </script>
 </body>
 </html>

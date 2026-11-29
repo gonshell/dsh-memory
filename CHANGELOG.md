@@ -4,6 +4,15 @@
 
 ---
 
+## v0.14.28 (2026-11-29) — 新需求#51 / T83~T85 锚点可编辑
+
+- **T83 RPC `setMemoryAnchor({id, file?, topic?, expected_updated_at?})`**：file/topic 独立编辑、可共存、各自可清除（空串=清除）；校验 file ≤200 字符、topic 2~12 字；乐观锁；审计 `op='anchor_edit'`（before/after 含 anchor_file/anchor_topic）→ 通用 rollback 可还原；保存即时生效（注入索引/按锚点检索实时读库）。
+- **T84 UI**：详情抽屉「锚点」区块行内编辑（不弹窗、无图标）：文件/主题各一行，显示值+[编辑]；编辑态=输入框+[保存][取消][清除锚点（红字）]；未设置显示「未设置」+[添加]；保留 [查看该文件全部记忆]；删除旧「可在整理『锚定补全』中生成」文案。
+- **T85 协同**：自动整理只处理无锚点记忆（不覆盖人工锚点）；清除锚点后可再次被「锚定补全」补全（smoke 双向断言）。
+- 端点 24→25；回归：双 tsc/build/smoke（T83 独立/共存/校验/乐观锁/审计/回滚/自动整理不覆盖与再补全）/noise-gate/profile-aggregate/render-xss 全绿。
+
+---
+
 ## v0.14.27 (2026-11-29) — bug#58 方案A：项目 scope 数据链路自动化覆盖
 
 - 新增 `src/scope.ts`：`resolveMemoryScope(cwd)` 纯函数（project=workspace：非根 cwd → `scope_type='project'`+`scope_key=cwd`；根/空/未提供 → user），与既有内联判定行为一致，便于单测/审查。

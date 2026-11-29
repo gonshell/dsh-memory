@@ -486,6 +486,38 @@ export class MemoryRemote extends TypertRemoteService {
     }
   }
 
+  /**
+   * T83（DSH-18 §2.12 / 新需求#51）：锚点可编辑（仅 anchor_file / anchor_topic）。
+   * - file 与 topic 独立编辑、可共存、各自可清除（传空串 '' 表示清除；省略表示不变）
+   * - 校验：file ≤200 字符；topic 2~12 字
+   * - 乐观锁（expected_updated_at）+ 审计 op='anchor_edit'（before/after 含 file/topic）+ 可回滚
+   * - 保存后立即生效：注入索引/按锚点检索均实时读库（无缓存需失效）
+   */
+  setMemoryAnchor(input: { id?: number; file?: string | null; topic?: string | null; expected_updated_at?: number } = {}) {
+    const row = this.store.get(Number(input.id))
+    if (!row) return { ok: false as const, error: { message: 'not found' } }
+    if (input.expected_updated_at != null && row.updated_at !== Number(input.expected_updated_at)) {
+      return { ok: false as const, error: { message: 'conflict: memory changed since load (optimistic lock)' } }
+    }
+    const hasFile = input.file !== undefined && input.file !== null
+    const hasTopic = input.topic !== undefined && input.topic !== null
+    if (!hasFile && !hasTopic) return { ok: false as const, error: { message: 'file or topic required' } }
+    const nextFile = hasFile ? String(input.file ?? '').trim() : (row.anchor_file ?? '')
+    const nextTopic = hasTopic ? String(input.topic ?? '').trim() : (row.anchor_topic ?? '')
+    if (nextFile && [...nextFile].length > 200) return { ok: false as const, error: { message: 'anchor_file 不能超过 200 字符' } }
+    if (nextTopic) {
+      const n = [...nextTopic].length
+      if (n < 2 || n > 12) return { ok: false as const, error: { message: 'anchor_topic 需为 2~12 字' } }
+    }
+    const before = { ...row }
+    const ok = this.store.setAnchor(row.id, { file: nextFile || null, topic: nextTopic || null }, Date.now())
+    if (!ok) return { ok: false as const, error: { message: 'anchor update failed' } }
+    const after = this.store.get(row.id)
+    this.store.logAudit(row.id, 'anchor_edit', 'manual', before, { anchor_file: after?.anchor_file ?? null, anchor_topic: after?.anchor_topic ?? null }, Date.now())
+    diag('anchor/edited', { id: row.id, file: after?.anchor_file ?? null, topic: after?.anchor_topic ?? null })
+    return { ok: true as const, id: row.id }
+  }
+
   /** #109：开启/关闭整理能力 LLM（写入 profile patch；persisted 表示是否持久化）。 */
   async setLlmConsolidate(input: { enabled?: boolean } = {}) {
     const enabled = input.enabled === true

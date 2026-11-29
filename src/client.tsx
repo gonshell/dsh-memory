@@ -48,11 +48,16 @@ import { GATEWAY_METHODS, NO_ARG_METHODS } from './endpoints.ts'
 import { safeJsonArray, isUnparseableJsonArray } from './safe-json.ts'
 
 // BUG #76: derive from the single source of truth (endpoints.ts) — hand-lists drifted.
-function rpc<T = any>(endpoint: string, payload: Record<string, unknown> = {}): Promise<RpcResult<T>> {
+function rpc<T = any>(endpoint: string, payload: Record<string, unknown> = {}, opts?: { keepEmpty?: boolean }): Promise<RpcResult<T>> {
   const ctx = rpcCtx
   if (!ctx?.connection?.rpc?.call) return Promise.resolve({ ok: false, error: { message: 'connection unavailable' } })
   const clean: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(payload)) if (v !== undefined && v !== null && v !== '') clean[k] = v
+  for (const [k, v] of Object.entries(payload)) {
+    if (v === undefined) continue
+    if (v === null) continue
+    if (v === '' && !opts?.keepEmpty) continue
+    clean[k] = v
+  }
   // all endpoints have an `input` parameter (or accept {} input) — wrap uniformly
   // endpoints with no declared parameters require exactly {args:{}}; the rest
   // take {args:{input:{...}}} (descriptor parameters[0].wire = "input")
@@ -403,6 +408,8 @@ function DetailDrawer() {
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState('')
+  // T83：锚点行内编辑（file/topic 各自独立，可共存、可清除）
+  const [anchorEdit, setAnchorEdit] = useState<{ field: 'file' | 'topic'; value: string } | null>(null)
   if (s.selected == null) return null
   const item = s.items.find((m) => m.id === s.selected)
   const d = s.detail
@@ -450,13 +457,40 @@ function DetailDrawer() {
           <dt>价值分</dt><dd>{(item?.value_score ?? 0).toFixed(2)}</dd>
         </dl></div>
       <div className="dsh-memory__sec"><h4>锚点</h4>
-        {item?.anchor_file ? <p style={{ fontSize: 12.5 }}><code>{item.anchor_file}</code>{' '}
-          <button type="button" className="dsh-memory__link" onClick={() => {
-            setState({ selected: null, detail: null, view: 'library', filterExtra: `anchor:${item.anchor_file}` })
-            void loadList()
-          }}>查看该文件全部记忆</button></p>
-          : item?.anchor_topic ? <p style={{ fontSize: 12.5 }}>主题：{item.anchor_topic}</p>
-            : <p style={{ fontSize: 12, color: '#868d98' }}>未锚定（可在整理「锚定补全」中生成）</p>}
+        {(['file', 'topic'] as const).map((field) => {
+          const cur = field === 'file' ? item?.anchor_file : item?.anchor_topic
+          const editing = anchorEdit?.field === field
+          const save = async (value: string) => {
+            const r = await rpc('setMemoryAnchor', { id: s.selected ?? undefined, [field]: value }, { keepEmpty: true })
+            const v = r.value as { ok?: boolean; error?: { message?: string } } | undefined
+            if (r.ok && v?.ok) {
+              setAnchorEdit(null)
+              if (s.selected != null) await loadDetail(s.selected)
+              await loadList()
+              toast(value ? '锚点已更新' : '锚点已清除')
+            } else setState({ actionError: v?.error?.message ?? r.error?.message ?? '锚点保存失败' })
+          }
+          return <div key={field} style={{ marginBottom: 6, fontSize: 12.5 }}>
+            <span style={{ color: '#868d98' }}>{field === 'file' ? '文件锚点：' : '主题锚点：'}</span>
+            {editing ? <>
+              <input type="text" value={anchorEdit!.value} style={{ width: 220 }}
+                onChange={(e) => setAnchorEdit({ field, value: e.target.value })} />
+              {' '}<button type="button" className="dsh-memory__link" onClick={() => void save(anchorEdit!.value.trim())}>保存</button>
+              {' '}<button type="button" className="dsh-memory__link" onClick={() => setAnchorEdit(null)}>取消</button>
+              {' '}<button type="button" className="dsh-memory__link" style={{ color: '#cf4141' }} onClick={() => void save('')}>清除锚点</button>
+            </> : cur ? <>
+              <code>{cur}</code>
+              {' '}<button type="button" className="dsh-memory__link" onClick={() => setAnchorEdit({ field, value: cur })}>编辑</button>
+              {field === 'file' ? <> {' '}<button type="button" className="dsh-memory__link" onClick={() => {
+                setState({ selected: null, detail: null, view: 'library', filterExtra: `anchor:${cur}` })
+                void loadList()
+              }}>查看该文件全部记忆</button></> : null}
+            </> : <>
+              未设置
+              {' '}<button type="button" className="dsh-memory__link" onClick={() => setAnchorEdit({ field, value: '' })}>添加</button>
+            </>}
+          </div>
+        })}
       </div>
       <div className="dsh-memory__sec"><h4>按批次查看</h4>
         {s.audit.length ? <ul className="dsh-memory__tl">
