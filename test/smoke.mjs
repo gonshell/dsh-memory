@@ -308,6 +308,16 @@ const noiseRes = await runConsolidation(svc.store, verifySess, Date.now(), true,
 assert.ok(llmPurposes.includes('memory-noise'), 'T75: 噪声层2 调用 LLM（purpose=memory-noise）')
 assert.ok(noiseRes.noiseMarked.includes(noiseMem), 'T75: 指令句被标记为噪声')
 assert.equal(svc.store.get(noiseMem).noise, 1, 'T75: noise=1 落库')
+// T75 修正：偏好陈述即使含动词也不得被 LLM 判为噪声
+const prefSafe = svc.store.add({ text: '回答风格保持简洁，不要长篇大论', kind: 'preference' })
+const prefRes = await runConsolidation(svc.store, verifySess, Date.now(), true, fakeConsolidateCaller((req) => {
+  if (req.purpose === 'memory-noise') return { isInstruction: true, reason: '含动词（误判模拟）' }
+  if (req.purpose === 'memory-anchor') return { topic: '' }
+  if (req.purpose === 'memory-merge') return { isSame: false, merged: '' }
+  return { problem: '无', suggested: '', reason: '一致' }
+}))
+assert.ok(!prefRes.noiseMarked.includes(prefSafe), 'T75 修正: preference 不会被噪声层2标记')
+assert.equal(svc.store.get(prefSafe).noise, 0, 'T75 修正: preference noise 保持 0')
 // T62：主题抽取走 LLM（2~12 字），file 锚定仍由正则
 llmPurposes.length = 0
 const anchorMem = svc.store.add({ text: '数据库迁移方案需要分批执行', kind: 'semantic' })

@@ -27,7 +27,8 @@ export const ANCHOR_SYSTEM = `你负责从一条记忆文本中抽取一个能�
 
 /** T75 噪声层 2 语义判定（§4.2）：判断陈述 vs 指令。 */
 export const NOISE_SYSTEM = `你负责判断一条已经入库的「记忆」文本是陈述事实/偏好，还是向助手下达的指令/请求。
-规则：只依据文本判断。指令/请求（例如「检查一下这个」「帮我看看」「把 A 改成 B」）→ isInstruction=true；陈述事实或偏好 → isInstruction=false。
+规则：只依据文本判断。指令/请求（例如「检查一下这个」「帮我看看」「把 A 改成 B」）→ isInstruction=true；陈述事实或偏好/约定 → isInstruction=false。
+注意：关于用户偏好或项目约定的陈述（例如「回答风格保持简洁」「统一使用 pnpm 管理依赖」「不要再用 Jest」）即使含动词，也是偏好陈述，**不是**指令。
 只输出一个 JSON 对象，不要解释、不要代码块：
 {"isInstruction":true|false,"reason":"一句话理由"}`
 

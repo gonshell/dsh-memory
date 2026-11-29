@@ -195,6 +195,8 @@ export async function runConsolidation(
     let calls = 0
     for (const m of active) {
       if (calls >= NOISE_LLM_CAP) break
+      // T75 修正：偏好/约定类记忆永不判为噪声（避免「回答风格保持简洁」被误杀）
+      if (m.kind === 'preference') continue
       const judged = await caller.json({
         purpose: 'memory-noise', system: NOISE_SYSTEM,
         input: buildNoiseInput(m.text), maxTokens: 60, temperature: 0.2,
