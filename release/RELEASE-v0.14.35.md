@@ -9,6 +9,9 @@ owner: AI-开发者
 
 # Release · dsh-memory v0.14.35（release#1 后跟进版）
 
+## 发布记录
+- ZenTao **release#2 · v0.14.35**：build#25，releasedDate `2026-11-29 17:49:22`，status normal（release#1 = v0.14.33 / build#22 / 2026-11-29 14:58:03）
+
 ## 依据
 - 审查：REVIEW-2026-11-29-v0.14.34 **approved**（4 项遗留落地）、REVIEW-2026-11-29-v0.14.35 **approved**（#128 修复）
 - 测试：testtask#9 **5/5 全通过**（status 口径、轮询缓存、多帧 zstd #128、写入进度 UI、R7 冒烟+锚点）
