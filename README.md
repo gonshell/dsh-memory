@@ -71,6 +71,18 @@ docs/       design/tech/review notes
 release/    build ledger and release notes
 ```
 
+## Status & Releases
+
+- **Latest release:** [v0.14.35](https://github.com/gonshell/dsh-memory/releases) — `release#2` (build v0.14.35)
+- **Versioning:** `MAJOR.MINOR.PATCH`; every shipped version is tagged `vX.Y.Z` and recorded in [`release/BUILDS.md`](release/BUILDS.md)
+- **Compatibility:** DSH `0.2.2-rc.1`, Node.js `>=24.9` (tested with v24.12), Cordis peer packages from DSH
+- **Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
+- **Issues:** https://github.com/gonshell/dsh-memory/issues
+
+## Contributing
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md). In short: open an issue first for non-trivial changes, keep changes scoped, run `pnpm test` before sending a PR, and reference an issue ID in the commit message.
+
 ## License
 
 [MIT](LICENSE) © 2026 xiesg (gonshell)
