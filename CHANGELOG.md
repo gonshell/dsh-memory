@@ -4,6 +4,17 @@
 
 ---
 
+## v0.14.35 (2026-11-29) — 审查 #128 修复（多帧 sanity 补漏）
+
+- **#128（P3）**：`decompressZstdFrames` 判据补漏——截断/空帧解压可能返回空字符串而不抛错：
+  - 每帧解出空文本记为 `failed`；
+  - 非空文本为空或 `failed === frames` → 抛错（不可读），不再静默返回空/仅 header；
+  - 单帧路径同样拒绝空文本；
+  - smoke 新增：全坏帧必须抛错、截断尾帧 `failed≥1` 且好帧内容保留。
+- 回归：双 tsc / build / smoke / noise-gate / profile-aggregate / render-xss 全绿。
+
+---
+
 ## v0.14.34 (2026-11-29) — 审查遗留小项
 
 - **status 口径**：`listSessionHeaders` 平台路径改为 `open+read(0,1)` 轻量验证——能 open 但 read 抛错的会话也不再计入未导入（窄化版 #127 闭环）。

@@ -44,17 +44,30 @@ export function decompressZstdFrames(buf: Buffer): { text: string; frames: numbe
   const offsets: number[] = []
   let at = 0
   while ((at = buf.indexOf(ZSTD_MAGIC, at)) !== -1) { offsets.push(at); at += 4 }
-  if (offsets.length <= 1) return { text: zstdDecompressSync(buf).toString('utf8'), frames: Math.max(1, offsets.length), failed: 0 }
+  if (offsets.length <= 1) {
+    const text = zstdDecompressSync(buf).toString('utf8')
+    // #128：截断/空帧可能返回空而不抛错 → 空内容一律视为不可读
+    if (!text.trim()) throw new Error('zstd decode produced empty text')
+    return { text, frames: Math.max(1, offsets.length), failed: 0 }
+  }
   const parts: string[] = []
   let failed = 0
   for (let i = 0; i < offsets.length; i++) {
     const end = i + 1 < offsets.length ? offsets[i + 1] : buf.length
-    try { parts.push(zstdDecompressSync(buf.subarray(offsets[i], end)).toString('utf8')) } catch { failed++ }
+    try {
+      const text = zstdDecompressSync(buf.subarray(offsets[i], end)).toString('utf8')
+      // #128：截断帧可能返回空字符串而不抛错 → 计为坏帧（真实会话帧不会为空）
+      if (!text.trim()) failed++
+      else parts.push(text)
+    } catch { failed++ }
   }
-  // sanity：帧数>1 但一帧都没解出 → 视为不可读（避免把 header 当全部事件静默使用）
-  if (parts.length === 0) throw new Error(`zstd multi-frame decode failed (${offsets.length} frames)`)
+  // #128 sanity：非空文本为空或全部帧失败 → 视为不可读（避免静默把 header 当全部事件）
+  const text = parts.join('')
+  if (!text.trim() || failed === offsets.length) {
+    throw new Error(`zstd multi-frame decode failed (${offsets.length} frames, ${failed} failed)`)
+  }
   if (failed) diag('history/zstd-frames-partial', { frames: offsets.length, failed })
-  return { text: parts.join(''), frames: offsets.length, failed }
+  return { text, frames: offsets.length, failed }
 }
 
 /** #124：只读会话头（id/cwd），不读事件——getImportStatus 用它算未导入数。 */

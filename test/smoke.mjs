@@ -1070,6 +1070,16 @@ const mf = decompressZstdFrames(Buffer.concat([zstdCompressSync(Buffer.from(JSON
 assert.equal(mf.frames, 2, 'v0.14.34: 多帧解压帧数正确')
 assert.equal(mf.failed, 0, 'v0.14.34: 无坏帧')
 assert.ok(mf.text.includes('决定统一使用 pnpm'), 'v0.14.34: 多帧内容完整拼接')
+// #128：全坏帧必须抛错（不再静默返回空/header）
+const zmagic = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
+const junk = Buffer.from('not-a-zstd-frame')
+assert.throws(() => decompressZstdFrames(Buffer.concat([zmagic, junk, zmagic, junk])), /zstd/, '#128: 全坏帧抛错（不可读）')
+// 截断尾帧：好帧 + 截断帧 → failed>=1 且好帧内容保留
+const two = Buffer.concat([zstdCompressSync(Buffer.from(JSON.stringify(header) + '\n')), zstdCompressSync(Buffer.from(JSON.stringify(ev) + '\n'))])
+const truncated = two.subarray(0, two.length - 6)
+const mt = decompressZstdFrames(truncated)
+assert.ok(mt.failed >= 1, '#128: 截断帧计为 failed')
+assert.ok(mt.text.includes('"type":"session"'), '#128: 好帧内容保留')
 assert.ok(zst.total >= 1, 'T77/R7: zstd 路径统计会话数')
 delete process.env.DSH_MEMORY_SESSIONS_ROOT
 svc.store.close()
