@@ -11,7 +11,9 @@ owner: AI-开发者
 
 ## 审查/测试依据
 - 审查：`docs/review/REVIEW-2026-11-29-v0.14.25.md` **status: approved**（无 P0/P1/P2 残留；#115 已修，T75 偏好误杀修复一并验证；8/8 探针 PASS，含「回退即红」守卫验证）
-- 测试：`test/REPORT-v0.14.24-testtask6-FINAL-2026-11-29.md`（可达用例全通过；B4/B6/C3 为环境触发能力限制，非产品缺陷）；本轮待测试员在 v0.14.25 做最终确认
+- 测试：`test/REPORT-v0.14.24-FINAL-2026-11-29.md`（**testtask#6 全 20 条判定：17 pass / 3 blocked（环境限制）/ 0 fail**；B4 自动整理回调未触发、B6 历史 session 不可读、C3 会话 cwd=/app 非 workspace，均为环境触发能力限制，非产品缺陷）
+- T75 复审：`test/REVIEW-v0.14.24-T75-2026-11-29.md` **approved**（一行门控 + prompt 规则，无新问题）
+- 版本差异说明：测试报告基线为 v0.14.24/build#13；当前 release candidate 为 v0.14.25/build#14，delta 仅 #115 空态模板修复（已由 `REVIEW-2026-11-29-v0.14.25` approved）；如需严格同版本记录，可由测试员在 v0.14.25 做一次快速确认
 - 构建：build#14（v0.14.25），产物 `artifacts/dsh-memory-0.14.25.tgz` sha256 `32a92ae09b99af3d`；tag `v0.14.25`（commit `f95d270`）
 
 ## 本批内容（自上轮 approved 基线 v0.14.11 之后）
