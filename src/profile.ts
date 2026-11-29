@@ -94,24 +94,37 @@ export function aggregateProfile(
   return { user, projects: [] }
 }
 
+/**
+ * #114（审查 v0.14.22）：weak 槽位必须标注「（待确认）」；模板兜底也必须能过
+ * validateProfileParagraph（长度 20~120 / 防编造 / 含待确认）——否则 LLM 关闭时 AC 不满足。
+ */
+function ensureMinLen(text: string, min: number, filler: string): string {
+  let out = text.trim()
+  if ([...out].length < min) out = out ? `${out}${filler}` : filler
+  return out
+}
+
 /** T64: 描述段生成（SPEC §2.4，给模型注入用）。 */
 export function renderProfileParagraph(profile: ProfileSlot[]): string {
   const parts: string[] = []
   const byKey = new Map(profile.map((p) => [p.slot_key, p]))
   const pkg = byKey.get('pkg_mgr')
   const avoid = byKey.get('avoid')
-  if (byKey.get('lang')) parts.push(`偏好${byKey.get('lang')!.value}回答`)
+  const weak = (slot?: ProfileSlot) => slot?.confidence === 'weak' ? '（待确认）' : ''
+  if (byKey.get('lang')) parts.push(`偏好${byKey.get('lang')!.value}回答${weak(byKey.get('lang'))}`)
   if (pkg) {
     const avoidTxt = avoid?.value.match(/(npm|yarn|pnpm|cargo|pip)/i)?.[1]
-    parts.push(avoidTxt && pkg.value.toLowerCase() !== avoidTxt.toLowerCase()
+    const pkgText = avoidTxt && pkg.value.toLowerCase() !== avoidTxt.toLowerCase()
       ? `用 ${pkg.value}，不要用 ${avoidTxt}`
-      : `用 ${pkg.value} 管理依赖`)
+      : `用 ${pkg.value} 管理依赖`
+    parts.push(`${pkgText}${weak(pkg)}`)
   }
-  if (byKey.get('test_fw')) parts.push(`测试用 ${byKey.get('test_fw')!.value}`)
-  if (byKey.get('formatter')) parts.push(`格式化用 ${byKey.get('formatter')!.value}`)
-  if (byKey.get('style')) parts.push(`回答风格：${byKey.get('style')!.value}`)
+  if (byKey.get('test_fw')) parts.push(`测试用 ${byKey.get('test_fw')!.value}${weak(byKey.get('test_fw'))}`)
+  if (byKey.get('formatter')) parts.push(`格式化用 ${byKey.get('formatter')!.value}${weak(byKey.get('formatter'))}`)
+  if (byKey.get('style')) parts.push(`回答风格：${byKey.get('style')!.value}${weak(byKey.get('style'))}`)
 
-  return parts.join('；').slice(0, 60)
+  const text = ensureMinLen(parts.join('；').slice(0, 118), 20, '；其余偏好尚待更多证据确认')
+  return [...text].slice(0, 120).join('')
 }
 
 /** T72（DSH-18 §2.4.4）: 项目画像描述段——规则模板兜底（LLM 失败/关闭时使用）。 */
@@ -123,7 +136,8 @@ export function renderProjectParagraph(labels: { name: string; value: string }[]
   const conv = by.get('团队约定')
   if (conv) parts.push(conv)
   if (pits.length) parts.push(`注意：${pits[0]}`)
-  return parts.join('；').slice(0, 100) || '（该项目暂无足够记忆形成描述）'
+  const text = ensureMinLen(parts.join('；').slice(0, 146), 20, '；该项目其它约定尚待更多记忆补充')
+  return text || '（该项目暂无足够记忆形成描述，后续会随使用自动补充）'
 }
 
 /** profile_ignored 表（SPEC §2.5 忽略操作）的内存态 helper（表在 store 建）。 */

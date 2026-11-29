@@ -4,6 +4,16 @@
 
 ---
 
+## v0.14.23 (2026-11-29) — 审查 v0.14.22 修复（#114）
+
+- **#114（P2，#113 未达成部分）**：
+  - `renderProfileParagraph`：weak 槽位逐项标注「（待确认）」；不足 20 字时追加说明，最终长度 20~120 → 模板兜底也能过 `validateProfileParagraph`。
+  - `renderProjectParagraph`：保证 20~150 字、保留「已知陷阱」。
+  - `getProfile`：user paragraph 与项目 `desc` 的缓存读取均用 `profileDescCacheValid()` 复验（digest 匹配但内容不合规 → 回退模板），消除首屏闪现不合规文案。
+- 回归：双 tsc、build、smoke（新增模板弱槽位/长度/getProfile 拒绝不合规缓存/项目模板陷阱断言）、noise-gate、profile-aggregate、render-xss 全绿。
+
+---
+
 ## v0.14.22 (2026-11-29) — testtask#6 反馈 #113 + 测试数据
 
 - **#113（P2）** 画像描述段缓存可能绕过「待确认」校验：新增 `profileDescCacheValid()`，`generateProfileParagraph` 缓存命中时按**当前标签**复验（weak 槽位必须含「待确认」）；不合格视为 miss → 重新生成/模板兜底，并写 `profile-llm/cache-invalid` diag。

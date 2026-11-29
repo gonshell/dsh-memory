@@ -390,7 +390,10 @@ export class MemoryRemote extends TypertRemoteService {
         // T72（DSH-18 §2.4）: 项目描述段——缓存指纹一致复用 LLM 文案，否则模板兜底。
         const descSource = this.projectDescSource(scopeKey)
         const descCache = this.store.getProfileDesc('project', scopeKey)
-        const desc = descCache && descCache.digest === descSource.digest ? descCache.text : descSource.template
+        const descInput = { kind: 'project' as const, scopeKey, labels: descSource.labels, pits: descSource.pits }
+        const desc = descCache && descCache.digest === descSource.digest && profileDescCacheValid(descCache.text, descInput)
+          ? descCache.text
+          : descSource.template
         return { scopeKey, name, slots: [slots], memories: list.length, anchoredFiles: anchored, desc }
       })
     // BUG #69: expose noise samples (layer-3 feedback loop — tuning source).
@@ -416,7 +419,11 @@ export class MemoryRemote extends TypertRemoteService {
     }))
     const digest = profileDigest({ kind: 'user', labels })
     const userCache = this.store.getProfileDesc('user')
-    const paragraph = userCache && userCache.digest === digest ? userCache.text : renderProfileParagraph(profile.user)
+    // #114：缓存与模板都必须能过当前标签校验（weak 含「待确认」/长度/防编造）
+    const userTpl = renderProfileParagraph(profile.user)
+    const paragraph = userCache && userCache.digest === digest && profileDescCacheValid(userCache.text, { kind: 'user', labels })
+      ? userCache.text
+      : userTpl
     return { ...profile, projects, paragraph, noiseSamples, currentWorkspace }
   }
 

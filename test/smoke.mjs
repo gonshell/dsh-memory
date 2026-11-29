@@ -871,5 +871,28 @@ assert.equal(reinforced.length, 0, 'single-token mention must NOT reinforce (bug
 const reinforced2 = svc.confirmUsedInAnswer('session-bug47-2', '我们决定统一使用 Kubernetes 部署服务')
 // second call has no pending injections (consumed), so this validates consumption instead
 assert.equal(reinforced2.length, 0, 'pending consumed once')
+// #114（审查 v0.14.22）：模板兜底与 getProfile 读取也必须满足「weak 含待确认 + 长度校验」
+const weakMem = svc.store.add({ text: '格式化工具用 Prettier 统一处理', kind: 'preference', source_session: 'sess-weak-114' })
+const weakProf = noLlmRemote.getProfile()
+const weakSlots = weakProf.user
+const weakLabels = weakSlots.map((p) => ({ slot_key: p.slot_key, name: p.name, value: p.value, evidence: p.evidence.length, confidence: p.confidence }))
+const hasWeak = weakLabels.some((l) => l.confidence === 'weak')
+assert.ok(hasWeak, '#114: 测试数据构造出 weak 槽位')
+assert.ok(weakProf.paragraph.includes('待确认'), '#114: 模板兜底段落对 weak 槽位标注（待确认）')
+const weakChecked = validateProfileParagraph(weakProf.paragraph, { kind: 'user', labels: weakLabels })
+assert.equal(weakChecked.ok, true, '#114: 模板兜底段落能通过 validateProfileParagraph（长度/待确认/防编造）')
+const weakDesc = await noLlmRemote.generateProfileParagraph({ kind: 'user' })
+assert.equal(weakDesc.source, 'template', '#114: 无 LLM 时 generate 返回模板')
+assert.ok((weakDesc.paragraph).includes('待确认'), '#114: generate 的模板兜底也含待确认')
+// 预置「digest 匹配但不合规」的缓存 → getProfile 必须拒绝并回退模板
+const weakDigest = profileDigest({ kind: 'user', labels: weakLabels })
+svc.store.setProfileDesc('user', '', weakDigest, '用 pnpm 管理依赖；测试用 Vitest。')
+const guarded = noLlmRemote.getProfile()
+assert.notEqual(guarded.paragraph, '用 pnpm 管理依赖；测试用 Vitest。', '#114: getProfile 不接受不合规缓存（回退模板）')
+assert.ok(guarded.paragraph.includes('待确认'), '#114: 回退后的 getProfile 段落含待确认')
+// 项目模板兜底同样可过校验（含已知陷阱）
+const projTpl = renderProjectParagraph([{ name: '技术栈', value: 'SQLite、FTS5' }], ['FTS5 对版本号查询报错'])
+const projChecked = validateProfileParagraph(projTpl, { kind: 'project', scopeKey: '/x', labels: [{ name: '技术栈', value: 'SQLite、FTS5', evidence: 2, confidence: 'strong' }], pits: ['FTS5 对版本号查询报错'] })
+assert.equal(projChecked.ok, true, '#114: 项目模板兜底能过校验且保留已知陷阱')
 svc.store.close()
 console.log('smoke OK: tools, add/search/explain/pin/correct/forget/restore, anti-bias, 0600, capture/sanitize/extract/score')
