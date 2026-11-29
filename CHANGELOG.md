@@ -4,6 +4,16 @@
 
 ---
 
+## v0.14.27 (2026-11-29) — bug#58 方案A：项目 scope 数据链路自动化覆盖
+
+- 新增 `src/scope.ts`：`resolveMemoryScope(cwd)` 纯函数（project=workspace：非根 cwd → `scope_type='project'`+`scope_key=cwd`；根/空/未提供 → user），与既有内联判定行为一致，便于单测/审查。
+- `index.ts` capture 路径改用该函数（不再内联）。
+- smoke 新增 13 条断言：纯函数 6 种 cwd 形态 + capture 真链路 2 组（项目 session header.cwd → 落库 scope_type=project/scope_key 正确；根目录 → user/scope_key 空）。
+- 说明：SPEC §3.1 rule 4「子目录 cwd 归一化到 workspace 根」未额外实现（与既有行为一致，session header.cwd 通常即 workspace 根）；若真机验证发现子目录场景不满足，再单独修。
+- 回归：双 tsc / build / smoke / noise-gate 5/5 / profile-aggregate / render-xss 全绿。
+
+---
+
 ## v0.14.26 (2026-11-29) — active bug 复核修复
 
 - 复核 20 个 active bug：13 项已随历史版本修复（提供证据）；本版新修 6 项：

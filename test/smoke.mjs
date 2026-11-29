@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
 import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
-import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, resolveConsolidateEnabled, GATEWAY_METHODS, NO_ARG_METHODS } from '../dist/index.mjs'
+import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, resolveConsolidateEnabled, GATEWAY_METHODS, NO_ARG_METHODS, resolveMemoryScope } from '../dist/index.mjs'
 import { profileDigest, validateProfileParagraph, profileDescCacheValid, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProfileParagraph, renderProjectParagraph } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 
@@ -125,6 +125,44 @@ const countBefore = svc.store.activeMemories().length
 captureListener(fakeSession, { type: 'turn/end', data: { turn: 2, reason: { kind: 'aborted' } } })
 await new Promise(r => setTimeout(r, 50))
 assert.equal(svc.store.activeMemories().length, countBefore, 'aborted turn not captured')
+
+// T63 / bug#58: scope 判定纯函数——项目 cwd → project/scope_key；根或空 → user
+assert.deepEqual(resolveMemoryScope('/root/dev/smoke-project'), { scope_type: 'project', scope_key: '/root/dev/smoke-project' })
+assert.deepEqual(resolveMemoryScope('/root/dev/smoke-project/pkg'), { scope_type: 'project', scope_key: '/root/dev/smoke-project/pkg' })
+assert.deepEqual(resolveMemoryScope('/'), { scope_type: 'user' }, 'root cwd -> user')
+assert.deepEqual(resolveMemoryScope(null), { scope_type: 'user' }, 'null cwd -> user')
+assert.deepEqual(resolveMemoryScope(undefined), { scope_type: 'user' }, 'undefined cwd -> user')
+assert.deepEqual(resolveMemoryScope(''), { scope_type: 'user' }, 'empty cwd -> user')
+
+// T63 / bug#58: scope=project 数据链路（capture → store）——session header.cwd 落在项目目录
+const projSession = {
+  id: 'smoke-project-session',
+  header: { cwd: '/root/dev/smoke-project' },
+  snapshotEvents: () => [
+    { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '决定使用 SQLite 存数据，因为零配置依赖' }] } },
+  ],
+}
+captureListener(projSession, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+await new Promise(r => setTimeout(r, 50))
+const projRows = svc.store.activeMemories().filter(m => m.text.includes('SQLite 存数据'))
+assert.equal(projRows.length, 1, 'project-scope turn captured')
+assert.equal(projRows[0].scope_type, 'project', 'cwd in project dir -> scope_type=project')
+assert.equal(projRows[0].scope_key, '/root/dev/smoke-project', 'scope_key = session header cwd')
+
+// T63 / bug#58: 根目录 cwd → user scope（scope_key 空串）
+const rootSession = {
+  id: 'smoke-root-session',
+  header: { cwd: '/' },
+  snapshotEvents: () => [
+    { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '决定使用 Vite 构建前端，因为构建速度快' }] } },
+  ],
+}
+captureListener(rootSession, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+await new Promise(r => setTimeout(r, 50))
+const rootRows = svc.store.activeMemories().filter(m => m.text.includes('Vite 构建前端'))
+assert.equal(rootRows.length, 1, 'root-cwd turn captured')
+assert.equal(rootRows[0].scope_type, 'user', 'root cwd -> user scope')
+assert.equal(rootRows[0].scope_key, '', 'user scope keeps empty scope_key')
 
 // T7: tier promotion rules
 assert.equal(initialTier('preference'), 'ltm')
