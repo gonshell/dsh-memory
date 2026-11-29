@@ -63,6 +63,15 @@ export async function listSessionHeaders(
   if (persistence && typeof persistence.list === 'function') {
     try {
       const snaps = await persistence.list()
+      // #127：与导入同口径——只统计「可读（open 成功）」的会话，避免 status 永远清不掉。
+      // 只 open/close、不 read 事件（保持 #124 的轻量性）。
+      const headers: { id: string; cwd: string | null }[] = []
+      if (typeof persistence.open === 'function') {
+        for (const snap of snaps) {
+          try { const h = await persistence.open(snap.header.id, 'read'); await h.close(); headers.push({ id: snap.header.id, cwd: snap.header.cwd ?? null }) } catch { /* unreadable → 不计入（与导入一致） */ }
+        }
+        return { headers, source: 'platform' }
+      }
       return { headers: snaps.map((x) => ({ id: x.header.id, cwd: x.header.cwd ?? null })), source: 'platform' }
     } catch { /* fall through */ }
   }
@@ -84,14 +93,14 @@ export async function listSessionHeaders(
       if (!file.endsWith('.zstd')) {
         const first = raw.toString('utf8').split('\n')[0]
         const h = JSON.parse(first) as { id?: string; cwd?: string }
-        headers.push({ id: String(h.id ?? file), cwd: h.cwd ?? null })
+        headers.push({ id: String(h.id ?? file.split('/').slice(-2, -1)[0] ?? file), cwd: h.cwd ?? null })
         continue
       }
       // 只解首帧（header 帧）拿到 id/cwd；避免全量解压（#124）
       let second = raw.indexOf(ZSTD_MAGIC, 4)
       const firstFrame = raw.subarray(0, second === -1 ? raw.length : second)
       const h = JSON.parse(zstdDecompressSync(firstFrame).toString('utf8').split('\n')[0]) as { id?: string; cwd?: string }
-      headers.push({ id: String(h.id ?? file), cwd: h.cwd ?? null })
+      headers.push({ id: String(h.id ?? file.split('/').slice(-2, -1)[0] ?? file), cwd: h.cwd ?? null })
     } catch { /* skip */ }
   }
   return { headers, source: headers.length ? 'zstd' : 'none' }

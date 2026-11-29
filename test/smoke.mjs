@@ -1003,12 +1003,14 @@ assert.ok(pitProj && (pitProj.slots ?? []).some((sl) => Object.prototype.hasOwnP
 // R7 (DSH-19) 历史回填：平台路径（fake sessionPersistence）+ 预演/导入/撤销/dismiss + zstd 兜底
 const mkEvents = (text) => [{ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text }] } }]
 const fakePersistence = {
-  list: async () => [{ header: { id: 'hist-1', cwd: '/root/dev/import-proj' } }, { header: { id: 'hist-2', cwd: '/' } }],
-  open: async (id) => ({
+  list: async () => [{ header: { id: 'hist-1', cwd: '/root/dev/import-proj' } }, { header: { id: 'hist-2', cwd: '/' } }, { header: { id: 'hist-broken', cwd: '/' } }],
+  open: async (id) => {
+    if (id === 'hist-broken') throw new Error('unreadable session')
+    return ({
     header: { id, cwd: id === 'hist-1' ? '/root/dev/import-proj' : '/' },
     read: async () => ({ events: id === 'hist-1' ? mkEvents('决定统一使用 SQLite 存数据，因为零配置依赖。请复述这句话') : mkEvents('决定统一使用 SQLite 存数据，因为零配置依赖。请以后每次都用 pnpm 管理依赖，谢谢') }),
     close: async () => {},
-  }),
+  }) },
 }
 const importCtx = { reflect: { provide: () => () => {} }, get: (n) => n === 'sessionPersistence' ? fakePersistence : undefined }
 const importRemote = new MemoryRemote(importCtx, svc.store)
@@ -1017,6 +1019,7 @@ assert.equal(st1.source, 'platform', 'R7: 走平台 sessionPersistence 路径')
 assert.ok(st1.unimported >= 2 && st1.total >= 2, 'R7/T78: 未导入数统计')
 const pre = await importRemote.previewImport()
 assert.equal(pre.sessions, st1.unimported, 'R7/T45: 预览会话数')
+assert.equal(pre.sessions, 2, 'bug#127: 不可读会话不计入导入集合（status 与 preview 同口径）')
 assert.ok(pre.candidates >= 1, 'R7/T45: 预览候选数')
 assert.ok(pre.filtered >= 1, 'bug#120: 预览噪声过滤数不再结构性为 0')
 assert.ok(pre.candidates >= 1, 'R7/T46: 候选来自陈述句')
@@ -1026,7 +1029,8 @@ assert.equal(run.added, pre.candidates, 'bug#117: preview.candidates === runImpo
 assert.equal(run.duplicates, pre.duplicates, 'bug#117: duplicates 也一致')
 assert.ok(!svc.store.activeMemories().some((m) => m.text.includes('请复述')), 'R7/T46: 导入结果不含噪声指令句')
 assert.ok(svc.store.importedSessions().includes('hist-1'), 'R7/T78: imported_sessions 记账')
-assert.equal((await importRemote.getImportStatus()).unimported, 0, 'R7: 导入后未导入数归零')
+assert.equal((await importRemote.getImportStatus()).unimported, 0, 'R7/T49: 导入后未导入数归零（与 preview 同口径）')
+assert.equal((await importRemote.getImportStatus()).progress.running, false, 'bug#127/审查观察: 导入结束 progress.running=false')
 const undo = await importRemote.undoImport({ batchId: run.batchId })
 assert.equal(undo.ok, true, 'R7/T49: 整批撤销')
 assert.ok(undo.removed >= 1, 'R7/T49: 撤销移除条数')

@@ -573,6 +573,7 @@ export class MemoryRemote extends TypertRemoteService {
       this.store.setMeta('import_progress', { running: true, scanned, total, written: 0 })
     })
     const ids: number[] = []
+    try {
     const CHUNK = 200
     for (let i = 0; i < r.items.length; i += CHUNK) {
       const chunk = r.items.slice(i, i + CHUNK).map(({ session, c }) => {
@@ -594,6 +595,13 @@ export class MemoryRemote extends TypertRemoteService {
     this.store.setMeta(`import_batch:${batchId}`, { ids, sessions: r.pending.map((x) => x.id) })
     diag('import/applied', { batchId, sessions: r.pending.length, added: ids.length, filtered: r.filtered, duplicates: r.duplicates })
     return { batchId, sessions: r.pending.length, added: ids.length, filtered: r.filtered, duplicates: r.duplicates }
+    } finally {
+      // 审查观察：写入中途抛错时不得把 import_progress 留在 running:true
+      try {
+        const cur = this.store.getMeta('import_progress') as { running?: boolean; scanned?: number; total?: number; written?: number } | undefined
+        if (cur?.running) this.store.setMeta('import_progress', { ...cur, running: false })
+      } catch { /* fail-open */ }
+    }
   }
 
   /** T49: 整批撤销（软删除 + 解除 session 导入标记，允许再次导入）。 */

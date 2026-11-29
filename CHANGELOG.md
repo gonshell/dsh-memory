@@ -4,6 +4,14 @@
 
 ---
 
+## v0.14.33 (2026-11-29) — 测试复验修复（#127）
+
+- **#127（P1）** 状态与预览会话集合不一致：`getImportStatus` 用 `list()` 全量 header，而导入用 `open()+read()`（失败即跳过）→ unimported 永远清不掉、T49 不成立。修复：`listSessionHeaders` 平台路径对每个 session 仅 `open()+close()` 验证可读性（不 read 事件，保持 #124 轻量），只统计可读会话；zstd header id 回退与导入路径统一为目录名。smoke 断言 `status.unimported === previewImport().sessions`、不可读会话不计入、导入后归零。
+- 审查观察：`runImport` 增加 try/finally 复位 `import_progress.running=false`（异常不脏状态）。
+- 回归：双 tsc / build / smoke / noise-gate / profile-aggregate / render-xss 全绿。
+
+---
+
 ## v0.14.32 (2026-11-29) — 复审 v0.14.31 修复（#122/#124/#125/#126）
 
 - **#122（P3，复验未过）** InsightsView 错误态「重试」仍错接 `loadList()` → 改为 `loadInsights()`（LibraryView 保持 `loadList`）。
