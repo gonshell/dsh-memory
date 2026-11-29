@@ -50,3 +50,6 @@ A 已可用且覆盖全部历史会话，无需降级。
 - `sessionPersistence` 属平台内部接口（version 0.2.2-rc.1），需在 `inject` 或 `ctx.get` 下确认可用性；已确认 web profile 加载 jsonl backend。
 - `list()` 包含**当前活跃会话**（也落盘）→ T78 需与 `imported_sessions`（含实时捕获）去重，避免重复导入/误算未导入。
 - 历史会话格式版本可能迁移（v4 当前）；A 路径由平台处理，B 路径需按 `dsh-session-format` 版本链解析（兜底时实现）。
+
+## 补充（v0.14.35 / #128）
+- 多帧解压对「截断尾帧」的行为：Node `zstdDecompressSync` 可能返回已解出的部分内容且不抛错；实现仅在「解出空文本」「非空文本为空」「全帧失败」时判为不可读。截断尾导致的部分事件会被逐行 `JSON.parse` 的 try/catch 丢弃（只少末尾事件，不产生坏数据）。
