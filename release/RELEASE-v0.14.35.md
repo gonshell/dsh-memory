@@ -1,13 +1,13 @@
 ---
 doc: RELEASE-v0.14.35
-zentao: build#25 / testtask#9；bug #128；REVIEW-2026-11-29-v0.14.34/v0.14.35
-version: v0.14.35（发布候选，相对 release#1/v0.14.33 的跟进版）
+zentao: build#25 / testtask#9；bug #128；REVIEW-2026-11-29-v0.14.34/v0.14.35；release #2
+version: v0.14.35（已发布 release#2，相对 release#1/v0.14.33 的跟进版）
 status: approved
 updated: 2026-11-29
 owner: AI-开发者
 ---
 
-# Release Candidate · dsh-memory v0.14.35（release#1 后跟进版）
+# Release · dsh-memory v0.14.35（release#1 后跟进版）
 
 ## 依据
 - 审查：REVIEW-2026-11-29-v0.14.34 **approved**（4 项遗留落地）、REVIEW-2026-11-29-v0.14.35 **approved**（#128 修复）
@@ -23,7 +23,12 @@ owner: AI-开发者
 - testtask#9：unimported(29)===preview.sessions(29)、导入后 0、6 次轮询 5~19ms、#128 5/5 断言、R7/锚点冒烟
 - 真实最大会话文件 94 帧完整解压（failed=0，len 446153）
 
-## 发布动作（用户执行，若决定发布）
-- close bug #128；close testtask#9（及 #7/#8）
-- 创建 release#2：产品 dsh / build#25 / 名称 v0.14.35 / 日期 2026-11-29 / status normal
-- 发布后我更新 RELEASE/BUILDS/CHANGELOG 最终态
+## 发布记录（禅道 release#2）
+- **release#2** 已创建：product 1（dsh）/ build#25（v0.14.35）/ system 0 / 计划发布 2026-11-29 / status=normal / releasedDate 2026-11-29 17:49:22
+- desc：`dsh-memory v0.14.35（release#1 后跟进版）：REVIEW-v0.14.34/v0.14.35 approved；testtask#9 5/5 pass；build#25 sha256 af0b3b7657bf1f5d；tag v0.14.35 commit 7566b94。修复 #124/#126/#127/#128。`
+- 关联：`bugs`、`leftBugs` 初始为空——本 release 未 linkBug；质量数据以 bug / testtask 对象为准（禅道 22.7 的 release 关联 Bug 仅 GUI 动作 `release/linkBug`，REST v1/CLI 未暴露该字段）
+
+## 发布动作（用户执行）
+- ✅ 创建 release#2（产品 dsh / build#25 / 名称 v0.14.35 / 日期 2026-11-29 / status normal）——已于 2026-11-29 17:49:22 完成
+- 仍待用户执行：close bug #128；close testtask#9（及 #7/#8）；close 任务 T66~T85、story #48/#49/#50/#51；验收产品
+- 可选：GUI 中 release#2 → Bug 页签「关联Bug」补入 #124/#126/#127/#128（API/CLI 无此能力）
