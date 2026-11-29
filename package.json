@@ -64,5 +64,22 @@
     "react-dom": "^18.3.1",
     "tsdown": "latest",
     "typescript": "^6.0.3"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gonshell/dsh-memory.git"
+  },
+  "homepage": "https://github.com/gonshell/dsh-memory#readme",
+  "bugs": {
+    "url": "https://github.com/gonshell/dsh-memory/issues"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "cordis",
+    "memory",
+    "plugin",
+    "forgetting-curve",
+    "llm"
+  ]
 }

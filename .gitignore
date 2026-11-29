@@ -4,3 +4,6 @@ dist/
 *.log
 .DS_Store
 .obsidian.env
+*.bak
+artifacts/
+verify-v042.mjs

@@ -1,38 +1,76 @@
 # dsh-memory
 
-DeepSeek Harness 的长期记忆插件（Cordis plugin）：短期/中期/长期三层记忆 + 基于遗忘曲线的衰减与巩固 + 记忆与知识的区分与转换。
+A standalone [Cordis](https://github.com/cordiverse/cordis) plugin for **DeepSeek Harness (DSH)**: short/mid/long-term memory with a forgetting curve, LLM-backed consolidation, profile aggregation, anchor navigation, and one-click import of historical sessions.
 
-## 状态
+> Compatible with DSH `0.2.2-rc.1` (Node.js >= 24.9). The plugin lives in the DSH `web` profile and ships a Node half (`dist/index.mjs`) plus a browser half (`dist/client.js`).
 
-开发骨架（T15/T16 任务）。完整设计见 NOTES.md 中的 Obsidian 笔记链接。
+## Features
 
-## 开发（vibecodesrv01）
+- **Capture** decisions / preferences / lessons / corrections from live sessions (rule extraction + noise gate + de-personalization).
+- **Retention**: three tiers (S/M/L), forgetting curve `R(t)`, reinforcement only when a memory is actually used, soft-delete + audit + rollback.
+- **Recall**: first-turn index injection with byte budget, keyword search (FTS5), explain/why-this-memory diagnostics.
+- **Profile**: user & project profiles aggregated into slots, with optional LLM-written descriptions and template fallback.
+- **Consolidation**: verify / merge / anchor / archive pipeline; optional LLM for verify, merge, topic anchor and noise (5s timeout, JSON validation, anti-fabrication, graceful fallback).
+- **Anchor navigation**: file/topic anchors, inline editing with optimistic lock + audit + rollback.
+- **History import (R7)**: scan historical DSH sessions (platform `sessionPersistence` first, `node:zlib` zstd fallback), preview → import → progress → undo.
+- **Web panel**: memory library, insights dashboard, decay curves, trend charts, two-step consolidation with 10s undo.
+
+## Install
 
 ```bash
-export PATH="$HOME/.local/share/dsh-ssh-workspaces/node-v24.12.0-linux-x64/bin:$PATH"  # 默认 v22 不满足 engines
-corepack enable             # 首次，提供 pnpm
+# build from source
 pnpm install
-pnpm build                  # 产出 dist/
-pnpm pack                   # 产出 dsh-memory-0.0.1.tgz
+pnpm build          # dist/index.mjs + dist/client.js
+npm pack --pack-destination artifacts
+
+# install into the DSH web profile
+dsh plugin --profile web remove dsh-memory 2>/dev/null || true
+dsh plugin --profile web add ./artifacts/dsh-memory-<version>.tgz
+# verify the patch injection (should be 3 lines)
+grep -c dsh-memory ~/.dsh/profiles/web/cordis.patch.yml
 ```
 
-## 安装试用（当前 dsh web 所在机）
+Restart `dsh web` afterwards. See [`SMOKE.md`](SMOKE.md) for verification steps.
+
+## Configuration
+
+Add to the `dsh-memory` entry in `~/.dsh/profiles/web/cordis.patch.yml`:
+
+```yaml
+- id: dsh-memory
+  name: dsh-memory
+  config:
+    enabled: true
+    llmProfile: true          # LLM-written profile descriptions (template fallback)
+    llmConsolidate: false     # opt-in LLM for consolidation (default off)
+    llmTimeoutMs: 5000
+    topK: 4
+    injectBudgetChars: 4000
+    forgetThreshold: 0.2
+```
+
+LLM routing follows the DSH default model unless you pin `llmProvider` / `llmModel` (also editable in the panel: Cognitive tab → AI Model).
+
+## Development
 
 ```bash
-scp dsh-memory-0.0.1.tgz <当前机>:/tmp/
-dsh plugin --profile web add /tmp/dsh-memory-0.0.1.tgz
-dsh --profile web --dump-config | grep -i memory
-# 重启 dsh web（或 HMR）→ 新会话试用
-dsh plugin --profile web remove dsh-memory   # 卸载
+pnpm install
+npx tsc -p tsconfig.json && npx tsc -p tsconfig.client.json
+pnpm build
+pnpm test            # smoke + render-xss
+pnpm test:all        # + noise-gate + profile-aggregate
 ```
 
-## 架构
+## Layout
 
-- 独立插件包（peerDependencies 引用已发布 dsh 包，不打包 DSH 库），不依赖 deepseek-harness 源码仓库。
-- 扩展点：`system-prompt/assemble`（首轮召回注入）、`session/event`（轮末捕获入队）、`ctx.tools.register`（memory_* 工具）。
-- 存储：本地 SQLite（0600）+ FTS5，路径 `$DSH_HOME/memory/`。
-- 失败策略：fail-open，记忆服务异常不阻断 Agent。
+```
+src/        Node (Cordis) half: store, capture, decay, profile, consolidation, RPC, history import
+src/client* Browser half: panel UI (library, insights, drawer, charts)
+test/       smoke and regression scripts
+docs/       design/tech/review notes
+release/    build ledger and release notes
+```
 
-## 交付边界
+## License
 
-本轮禅道范围：8 条需求 + 16 个任务（迭代截止 2026-11-24）。详见 NOTES.md。
+[MIT](LICENSE) © 2026 xiesg (gonshell)
