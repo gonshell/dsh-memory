@@ -4,6 +4,15 @@
 
 ---
 
+## v0.14.30 (2026-11-29) — bug#116 锚点字段未暴露给面板（story#51 P1）
+
+- 根因：`typert-spec.ts` 的 `memorySchema` 未声明、`summarize()` 未输出 `anchor_file`/`anchor_topic` → strictCodec 剥离 → 抽屉锚点回显与「全部锚点」筛选真机永远为空（与 bug#59 同类）。
+- 修复：schema 补 `anchor_file: string|null`、`anchor_topic: string|null`；`summarize()` 输出两字段；smoke 增「已设锚点经 listMemories/getMemory 透出且契约通过」断言。
+- 说明：后端 setMemoryAnchor/audit/rollback/索引同步在 v0.14.28 已正确（本地 18/18、DB 可查），本版修复的是 API 序列化层；tester 报告的 DB 损坏事故（直接 SQL 并发写）已由其修复，需重启容器使插件重新打开库。
+- 回归：双 tsc / build / smoke / noise-gate / profile-aggregate / render-xss 全绿。
+
+---
+
 ## v0.14.29 (2026-11-29) — R7 历史回填（epic #47 / T78~T82）
 
 - **T77 前置验证 PASS**：路径A `ctx.sessionPersistence.list/open`（平台解压/迁移/完整性，零新依赖）优先；路径B `node:zlib` zstd 直读兜底（真机 36 会话/203 事件抽样验证）；无需路径C。产出 `docs/tech/TECH-T77-history-session-read.md` + `scripts/probe-history-sessions.mjs`。

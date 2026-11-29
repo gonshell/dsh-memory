@@ -756,6 +756,8 @@ for (const [ep, value] of contractChecks) {
 const listed0 = contractChecks[0][1].items[0]
 assert.ok('noise' in listed0 && 'merged_from' in listed0 && 'merged_into' in listed0,
   'noise/merged provenance survive strict codec (bug #74)')
+assert.ok('anchor_file' in listed0 && 'anchor_topic' in listed0,
+  'anchor fields survive strict codec (bug #116/story#51)')
 const allDescriptors = TYPERT.invocations.map(d => `${d.namespace}/${d.method}`).sort()
 assert.deepEqual(allDescriptors, [
     'dsh-memory/applyConsolidate', 'dsh-memory/consolidate', 'dsh-memory/dismissImport', 'dsh-memory/generateProfileParagraph',
@@ -919,6 +921,17 @@ assert.equal(reinforced.length, 0, 'single-token mention must NOT reinforce (bug
 const reinforced2 = svc.confirmUsedInAnswer('session-bug47-2', '我们决定统一使用 Kubernetes 部署服务')
 // second call has no pending injections (consumed), so this validates consumption instead
 assert.equal(reinforced2.length, 0, 'pending consumed once')
+// BUG #116：setMemoryAnchor 后 listMemories/getMemory 必须返回 anchor_file（strict codec）
+const anchorProbe = svc.store.add({ text: 'BUG116 锚点序列化探针 src/probe.ts', kind: 'semantic' })
+await noLlmRemote.setMemoryAnchor({ id: anchorProbe, file: 'src/probe.ts', topic: '探针主题' })
+const listedAnchor = noLlmRemote.listMemories({ page: 1, pageSize: 1000 }).items.find((m) => m.id === anchorProbe)
+assert.equal(listedAnchor.anchor_file, 'src/probe.ts', 'bug#116: listMemories 返回 anchor_file')
+assert.equal(listedAnchor.anchor_topic, '探针主题', 'bug#116: listMemories 返回 anchor_topic')
+const gotAnchor = noLlmRemote.getMemory({ id: anchorProbe })
+assert.equal(gotAnchor.memory.anchor_file, 'src/probe.ts', 'bug#116: getMemory 返回 anchor_file')
+const anchorDesc = TYPERT.invocations.find((d) => d.method === 'listMemories')
+assert.ok(anchorDesc?.result?.create().parse(noLlmRemote.listMemories({ page: 1, pageSize: 1000 })) != null,
+  'bug#116: listMemories 契约在含锚点字段后仍通过 strict codec')
 // T83（DSH-18 §2.12 / 新需求#51）：锚点可编辑——独立/共存/校验/乐观锁/审计/回滚/自动整理不覆盖人工锚点
 const t83 = svc.store.add({ text: '决定重构 src/store.ts 的缓存层实现', kind: 'semantic' })
 const a1 = await noLlmRemote.setMemoryAnchor({ id: t83, file: 'src/other.ts' })

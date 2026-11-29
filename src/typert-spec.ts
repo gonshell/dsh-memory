@@ -18,6 +18,9 @@ const memorySchema = z.object({
   // BUG #59: expose noise/merge provenance to the panel (strict codec strips
   // undeclared keys — the merge UI and noise filters depend on them).
   noise: z.number(), merged_from: z.string().nullable(), merged_into: z.number().nullable(),
+  // BUG #116 (story#51): expose anchors to the panel (strict codec strips undeclared keys —
+  // the drawer inline editor and「全部锚点」filter depend on them).
+  anchor_file: z.string().nullable(), anchor_topic: z.string().nullable(),
 })
 
 /** Wrap a lazily-built zod schema into a Typert strict codec spec. */
@@ -38,6 +41,8 @@ function summarize(row: MemoryRow) {
     // BUG #74: schema declares these as required — summarize must output them
     // (strict codec strips undeclared AND rejects missing → listMemories died).
     noise: row.noise, merged_from: row.merged_from, merged_into: row.merged_into,
+    // BUG #116: anchors must be surfaced (strict codec strips undeclared keys).
+    anchor_file: row.anchor_file, anchor_topic: row.anchor_topic,
   }
 }
 
