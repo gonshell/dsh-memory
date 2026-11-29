@@ -588,9 +588,55 @@ function TestBar() {
 
 function LibraryView() {
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+  // R7 (DSH-19)：历史回填状态（首次提示/工具栏入口/预览/进度/结果/撤销）
+  const [imp, setImp] = useState<any | null>(null)
+  const [impPreview, setImpPreview] = useState<any | null>(null)
+  const [impResult, setImpResult] = useState<any | null>(null)
+  const [impBusy, setImpBusy] = useState(false)
+  const [impScanned, setImpScanned] = useState(0)
+  async function loadImportStatus() {
+    const r = await rpc('getImportStatus')
+    if (r.ok && r.value) {
+      setImp(r.value)
+      const p = (r.value as any).progress
+      if (p?.scanned != null) setImpScanned(p.scanned)
+    }
+  }
+  async function startImportPreview() {
+    setImpBusy(true); setImpResult(null)
+    const r = await rpc('previewImport')
+    setImpBusy(false)
+    if (r.ok && r.value) setImpPreview(r.value)
+    else setState({ actionError: '生成导入预览失败' })
+  }
+  async function confirmImport() {
+    setImpBusy(true); setImpPreview(null); setImpScanned(0)
+    const poll = window.setInterval(() => { void loadImportStatus() }, 600)
+    const r = await rpc('runImport')
+    window.clearInterval(poll)
+    setImpBusy(false)
+    if (r.ok && r.value) {
+      setImpResult(r.value)
+      await loadList(); await loadImportStatus()
+    } else setState({ actionError: '导入失败，请重试' })
+  }
+  async function undoImportRun() {
+    if (!impResult) return
+    const r = await rpc('undoImport', { batchId: impResult.batchId })
+    if (r.ok && (r.value as any)?.ok) {
+      toast(`已撤销本次导入（${(r.value as any).removed} 条）`)
+      setImpResult(null)
+      await loadList(); await loadImportStatus()
+    } else setState({ actionError: '撤销导入失败' })
+  }
+  async function dismissImportBanner() {
+    await rpc('dismissImport')
+    await loadImportStatus()
+  }
   useEffect(() => {
     void loadList()
     void loadExtras()
+    void loadImportStatus()
   }, [])
 
   const f = s.filter
@@ -613,6 +659,15 @@ function LibraryView() {
     {s.fromInsights ? <p style={{ margin: '0 0 6px' }}>
       <button type="button" className="dsh-memory__link" onClick={() => { setState({ view: 'insights', fromInsights: false }); void loadInsights() }}>←返回全局洞察</button>
     </p> : null}
+    {imp?.unimported > 0 && (s.items.length === 0 && imp.dismissed !== true) ? <div className="dsh-memory__card" style={{ marginBottom: 12 }}>
+      <div className="dsh-memory__card-b">
+        <p style={{ margin: '0 0 8px' }}><b>检测到 {imp.unimported} 个历史会话</b>，可以导入生成记忆，不用从零积累。</p>
+        <div className="dsh-memory__acts">
+          <button type="button" className="dsh-memory__btn dsh-memory__btn-primary dsh-memory__btn-sm" disabled={impBusy} onClick={() => void startImportPreview()}>导入</button>
+          <button type="button" className="dsh-memory__btn dsh-memory__btn-sm" onClick={() => void dismissImportBanner()}>以后再说</button>
+        </div>
+      </div>
+    </div> : null}
     <div className="dsh-memory__toolbar">
       {/* 原型 V4: .ms 按钮组始终显示（browse/test 两态都在 toolbar），data-on 驱动选中样式；筛选下拉同样始终显示（原型 renderList 两态共用） */}
       <div className="dsh-memory__ms" role="tablist">
@@ -637,7 +692,33 @@ function LibraryView() {
         <option value="">全部记忆</option><option value="noise">仅噪声</option><option value="merged">已合并</option><option value="clean">隐藏噪声</option>
       </select>
       <input type="text" aria-label="搜索记忆" placeholder="搜索…" value={f.query} onChange={(e) => setState({ filter: { ...f, query: e.target.value }, page: 1 })} />
+      {imp?.unimported > 0 ? <button type="button" className="dsh-memory__btn dsh-memory__btn-sm" disabled={impBusy}
+        onClick={() => void startImportPreview()}>从历史会话导入（{imp.unimported}）</button> : null}
     </div>
+    {impPreview ? <div className="dsh-memory__card" style={{ marginBottom: 12 }}>
+      <div className="dsh-memory__card-b">
+        <p style={{ margin: '0 0 8px' }}>将扫描 <b>{impPreview.sessions}</b> 个会话 · 预计新增 <b>{impPreview.candidates}</b> 条 · <b>{impPreview.filtered}</b> 条会被噪声过滤
+          {impPreview.duplicates > 0 ? ` · ${impPreview.duplicates} 条重复已跳过` : ''}。</p>
+        <div className="dsh-memory__acts">
+          <button type="button" className="dsh-memory__btn dsh-memory__btn-primary dsh-memory__btn-sm" onClick={() => void confirmImport()}>确认导入</button>
+          <button type="button" className="dsh-memory__btn dsh-memory__btn-sm" onClick={() => setImpPreview(null)}>取消</button>
+        </div>
+      </div>
+    </div> : null}
+    {impBusy ? <div className="dsh-memory__note">正在扫描… {impScanned}/{imp?.unimported ?? 0}
+      <span style={{ display: 'inline-block', width: 160, height: 6, marginLeft: 8, background: '#e4e6eb', borderRadius: 3, verticalAlign: 'middle' }}>
+        <span style={{ display: 'block', height: 6, borderRadius: 3, background: '#3f74d8', width: `${Math.min(100, imp?.unimported ? (impScanned / imp.unimported) * 100 : 0)}%` }} />
+      </span>
+    </div> : null}
+    {impResult ? <div className="dsh-memory__card" style={{ marginBottom: 12 }}>
+      <div className="dsh-memory__card-b">
+        <p style={{ margin: '0 0 8px' }}>扫描 <b>{impResult.sessions}</b> 个会话 · 新增 <b>{impResult.added}</b> 条 · 过滤 <b>{impResult.filtered}</b> 条{impResult.duplicates ? ` · 重复跳过 ${impResult.duplicates} 条` : ''}。</p>
+        <div className="dsh-memory__acts">
+          <button type="button" className="dsh-memory__btn dsh-memory__btn-sm" onClick={() => setImpResult(null)}>查看记忆库</button>
+          <button type="button" className="dsh-memory__btn dsh-memory__btn-sm dsh-memory__btn-danger" onClick={() => void undoImportRun()}>撤销本次导入</button>
+        </div>
+      </div>
+    </div> : null}
     {s.error ? <p className="dsh-memory__error" role="alert">记忆服务暂不可用：{s.error} <button type="button" className="dsh-memory__link" onClick={() => void loadInsights()}>重试</button></p> : null}
     {s.mode === 'test' ? <TestBar /> : <>
       {s.loading ? <p>正在读取记忆…</p> : null}

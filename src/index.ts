@@ -308,6 +308,8 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
             anchor_topic: c.anchorTopic,
           })
         }
+        // R7 (DSH-19 §5)：实时捕获到的会话也要记入 imported_sessions，避免被算成「未导入」
+        try { mem.store.markSessionImported(turn.sessionId) } catch { /* fail-open */ }
       },
       () => { /* fail-open: never let capture errors reach the Agent */ },
       // BUG #10: turn-end usage confirmation -> reinforce only memories that

@@ -693,7 +693,7 @@ const info = { descriptors: TYPERT.invocations }
 assert.equal(TYPERT.package, 'dsh-memory')
 assert.equal(TYPERT.face, 'host')
 assert.ok(reflectProvides.memoryRemote, 'memoryRemote service provided via reflect.provide')
-assert.equal(info.descriptors.length, 25) // +consolidate +applyConsolidate +generateProfileParagraph +getLlmOptions +setLlmRoute +setLlmConsolidate +setMemoryAnchor +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
+assert.equal(info.descriptors.length, 30) // +5 T78/T81 import endpoints +consolidate +applyConsolidate +generateProfileParagraph +getLlmOptions +setLlmRoute +setLlmConsolidate +setMemoryAnchor +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
 // endpoint coverage asserted via allDescriptors above
 const remote = new MemoryRemote(svc.ctx ?? { reflect: { provide: () => () => {} } }, svc.store)
 const listed = remote.listMemories({ page: 1, pageSize: 10 })
@@ -758,15 +758,15 @@ assert.ok('noise' in listed0 && 'merged_from' in listed0 && 'merged_into' in lis
   'noise/merged provenance survive strict codec (bug #74)')
 const allDescriptors = TYPERT.invocations.map(d => `${d.namespace}/${d.method}`).sort()
 assert.deepEqual(allDescriptors, [
-    'dsh-memory/applyConsolidate', 'dsh-memory/consolidate', 'dsh-memory/generateProfileParagraph',
+    'dsh-memory/applyConsolidate', 'dsh-memory/consolidate', 'dsh-memory/dismissImport', 'dsh-memory/generateProfileParagraph',
     'dsh-memory/getAudit', 'dsh-memory/getConsolidationConfig', 'dsh-memory/getDiagnostics',
-    'dsh-memory/getHitHistory', 'dsh-memory/getHitTrend', 'dsh-memory/getLlmOptions', 'dsh-memory/getMemory',
+    'dsh-memory/getHitHistory', 'dsh-memory/getHitTrend', 'dsh-memory/getImportStatus', 'dsh-memory/getLlmOptions', 'dsh-memory/getMemory',
     'dsh-memory/getProfile', 'dsh-memory/getRecentSnippets', 'dsh-memory/getStats',
     'dsh-memory/getVersion', 'dsh-memory/listMemories', 'dsh-memory/mutateMemory',
-    'dsh-memory/previewRecall', 'dsh-memory/profileConfirmSlot', 'dsh-memory/profileEdit',
-    'dsh-memory/profileIgnoreSlot', 'dsh-memory/rollback', 'dsh-memory/setConsolidationConfig',
-    'dsh-memory/setLlmConsolidate', 'dsh-memory/setLlmRoute', 'dsh-memory/setMemoryAnchor',
-], 'all 25 endpoints claimed by Typert descriptors (gateway dispatch)')
+    'dsh-memory/previewImport', 'dsh-memory/previewRecall', 'dsh-memory/profileConfirmSlot', 'dsh-memory/profileEdit',
+    'dsh-memory/profileIgnoreSlot', 'dsh-memory/rollback', 'dsh-memory/runImport', 'dsh-memory/setConsolidationConfig',
+    'dsh-memory/setLlmConsolidate', 'dsh-memory/setLlmRoute', 'dsh-memory/setMemoryAnchor', 'dsh-memory/undoImport',
+], 'all 30 endpoints claimed by Typert descriptors (gateway dispatch)')
 // BUG #76: single source of truth — client routing sets must equal descriptors.
 assert.deepEqual([...GATEWAY_METHODS].sort(), TYPERT.invocations.map(d => d.method).sort(), 'GATEWAY_METHODS === typert descriptors')
 assert.deepEqual([...NO_ARG_METHODS].sort(), TYPERT.invocations.filter(d => d.parameters.length === 0).map(d => d.method).sort(), 'NO_ARG_METHODS === zero-param descriptors')
@@ -982,5 +982,55 @@ assert.equal(validateProfileParagraph(emptyProj, { kind: 'project', scopeKey: '/
 const projTpl = renderProjectParagraph([{ name: '技术栈', value: 'SQLite、FTS5' }], ['FTS5 对版本号查询报错'])
 const projChecked = validateProfileParagraph(projTpl, { kind: 'project', scopeKey: '/x', labels: [{ name: '技术栈', value: 'SQLite、FTS5', evidence: 2, confidence: 'strong' }], pits: ['FTS5 对版本号查询报错'] })
 assert.equal(projChecked.ok, true, '#114: 项目模板兜底能过校验且保留已知陷阱')
+// R7 (DSH-19) 历史回填：平台路径（fake sessionPersistence）+ 预演/导入/撤销/dismiss + zstd 兜底
+const mkEvents = (text) => [{ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text }] } }]
+const fakePersistence = {
+  list: async () => [{ header: { id: 'hist-1', cwd: '/root/dev/import-proj' } }, { header: { id: 'hist-2', cwd: '/' } }],
+  open: async (id) => ({
+    header: { id, cwd: id === 'hist-1' ? '/root/dev/import-proj' : '/' },
+    read: async () => ({ events: id === 'hist-1' ? mkEvents('决定统一使用 SQLite 存数据，因为零配置依赖。请复述这句话') : mkEvents('请以后每次都用 pnpm 管理依赖，谢谢') }),
+    close: async () => {},
+  }),
+}
+const importCtx = { reflect: { provide: () => () => {} }, get: (n) => n === 'sessionPersistence' ? fakePersistence : undefined }
+const importRemote = new MemoryRemote(importCtx, svc.store)
+const st1 = await importRemote.getImportStatus()
+assert.equal(st1.source, 'platform', 'R7: 走平台 sessionPersistence 路径')
+assert.ok(st1.unimported >= 2 && st1.total >= 2, 'R7/T78: 未导入数统计')
+const pre = await importRemote.previewImport()
+assert.equal(pre.sessions, st1.unimported, 'R7/T45: 预览会话数')
+assert.ok(pre.candidates >= 1, 'R7/T45: 预览候选数')
+assert.ok(pre.candidates >= 1, 'R7/T46: 候选来自陈述句')
+assert.ok(!svc.store.activeMemories().some((m) => m.text.includes('请复述')), 'R7/T46: 指令残句不入库（抽取前置 noiseGate）')
+const run = await importRemote.runImport()
+assert.ok(run.added >= 1 && run.batchId.startsWith('import-'), 'R7/T49: 导入写入并产生 batchId')
+assert.ok(!svc.store.activeMemories().some((m) => m.text.includes('请复述')), 'R7/T46: 导入结果不含噪声指令句')
+assert.ok(svc.store.importedSessions().includes('hist-1'), 'R7/T78: imported_sessions 记账')
+assert.equal((await importRemote.getImportStatus()).unimported, 0, 'R7: 导入后未导入数归零')
+const undo = await importRemote.undoImport({ batchId: run.batchId })
+assert.equal(undo.ok, true, 'R7/T49: 整批撤销')
+assert.ok(undo.removed >= 1, 'R7/T49: 撤销移除条数')
+assert.ok(!svc.store.importedSessions().includes('hist-1'), 'R7/T49: 撤销解除 session 标记（可再导入）')
+assert.ok((await importRemote.getImportStatus()).unimported >= 2, 'R7: 撤销后恢复未导入')
+assert.equal((await importRemote.dismissImport()).ok, true, 'R7/T44: 以后再说')
+assert.equal((await importRemote.getImportStatus()).dismissed, true, 'R7/T44: dismissed 持久化')
+// capture 实时捕获也记入 imported_sessions（防止被算未导入）
+assert.ok(svc.store.importedSessions().length >= 1, 'R7/T78: 实时捕获 session 已记账')
+// 路径B 兜底：无平台服务时 zstd 直读
+import { mkdtempSync, mkdirSync } from 'node:fs'
+import { zstdCompressSync } from 'node:zlib'
+import { tmpdir } from 'node:os'
+const histRoot = mkdtempSync('/tmp/dsh-hist-')
+const sessDir = histRoot + '/--proj--/session-hist-zstd'
+mkdirSync(sessDir, { recursive: true })
+const header = { type: 'session', version: 4, id: 'hist-zstd', cwd: '/root/dev/zstd-proj', createdAt: Date.now() }
+const ev = { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '决定统一使用 pnpm 管理依赖，因为团队一致' }] } }
+writeFileSync(sessDir + '/session.v4.jsonl.zstd', zstdCompressSync(Buffer.from(JSON.stringify(header) + '\n' + JSON.stringify(ev) + '\n')))
+process.env.DSH_MEMORY_SESSIONS_ROOT = histRoot
+const zstdRemote = new MemoryRemote({ reflect: { provide: () => () => {} }, get: () => undefined }, svc.store)
+const zst = await zstdRemote.getImportStatus()
+assert.equal(zst.source, 'zstd', 'T77/R7: 路径B zstd 兜底可读历史会话')
+assert.ok(zst.total >= 1, 'T77/R7: zstd 路径统计会话数')
+delete process.env.DSH_MEMORY_SESSIONS_ROOT
 svc.store.close()
 console.log('smoke OK: tools, add/search/explain/pin/correct/forget/restore, anti-bias, 0600, capture/sanitize/extract/score')

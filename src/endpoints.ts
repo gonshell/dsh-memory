@@ -34,6 +34,11 @@ export const ENDPOINTS: EndpointDef[] = [
   { method: 'setLlmRoute', noArgs: false }, // T76: 手动指定/清除（patch 写入）
   { method: 'setMemoryAnchor', noArgs: false }, // T83: 锚点行内编辑
   { method: 'setLlmConsolidate', noArgs: false }, // #109: 整理 LLM 开关
+  { method: 'getImportStatus', noArgs: true }, // R7: 未导入会话数/首次提示/进度
+  { method: 'previewImport', noArgs: true }, // R7: 导入预演 dryRun
+  { method: 'runImport', noArgs: true }, // R7: 批量导入 apply
+  { method: 'undoImport', noArgs: false }, // R7: 整批撤销
+  { method: 'dismissImport', noArgs: true }, // R7: 以后再说
   { method: 'getConsolidationConfig', noArgs: true },
   { method: 'setConsolidationConfig', noArgs: false },
 ]

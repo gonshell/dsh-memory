@@ -200,6 +200,42 @@ export function createMemoryRemoteInfo() {
           paragraph: z.string(), source: z.enum(['llm', 'cache', 'template']),
         }) },
       },
+      'dsh-memory/getImportStatus': {
+        service: 'memoryRemote', description: 'R7 (DSH-19): unimported history-session count, onboarding dismissed, progress, source.',
+        implementation: 'getImportStatus', invocation: { kind: 'direct' }, parameters: [],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ImportStatus', create: () => z.object({
+          unimported: z.number(), total: z.number(), dismissed: z.boolean(),
+          lastImportAt: z.number().nullable(), source: z.enum(['platform', 'zstd', 'none']),
+          progress: z.object({ running: z.boolean(), scanned: z.number(), total: z.number() }),
+        }) },
+      },
+      'dsh-memory/previewImport': {
+        service: 'memoryRemote', description: 'R7: dry-run import preview (no writes).',
+        implementation: 'previewImport', invocation: { kind: 'direct' }, parameters: [],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ImportPreview', create: () => z.object({
+          sessions: z.number(), candidates: z.number(), filtered: z.number(), duplicates: z.number(),
+        }) },
+      },
+      'dsh-memory/runImport': {
+        service: 'memoryRemote', description: 'R7: batch import (noiseGate filtered, deduped, undoable batch).',
+        implementation: 'runImport', invocation: { kind: 'direct' }, parameters: [],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ImportRun', create: () => z.object({
+          batchId: z.string(), sessions: z.number(), added: z.number(), filtered: z.number(), duplicates: z.number(),
+        }) },
+      },
+      'dsh-memory/undoImport': {
+        service: 'memoryRemote', description: 'R7: undo one import batch (soft delete + unmark sessions).',
+        implementation: 'undoImport', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ batchId: z.string().optional() }), 'dsh-memory/types#UndoImportInput'),
+          strictCodec: codec(() => z.object({ batchId: z.string().optional() }).strict(), 'dsh-memory/types#UndoImportInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#UndoImportResult', create: () => z.object({ ok: z.boolean(), removed: z.number() }) },
+      },
+      'dsh-memory/dismissImport': {
+        service: 'memoryRemote', description: 'R7: dismiss the first-run import banner.',
+        implementation: 'dismissImport', invocation: { kind: 'direct' }, parameters: [],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#DismissImportResult', create: () => z.object({ ok: z.boolean() }) },
+      },
       'dsh-memory/getLlmOptions': {
         service: 'memoryRemote', description: 'T76 (DSH-18 §2.11.2): effective LLM route (manual > DSH default > none) + real providers/models.',
         implementation: 'getLlmOptions', invocation: { kind: 'direct' }, parameters: [],

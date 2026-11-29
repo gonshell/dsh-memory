@@ -10,6 +10,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-info'
 import type { MemoryStore, MemoryRow } from './store.ts'
 import { diag } from './diag.ts'
+import { listHistorySessions, userTextOf, sessionsRoot } from './history.ts'
+import { extractCandidates } from './extract.ts'
+import { noiseGate } from './noise.ts'
+import { sanitizeText } from './capture.ts'
+import { resolveMemoryScope } from './scope.ts'
 import { createLlmCaller, llmRuntimeState, resolveConsolidateEnabled, type LlmCaller } from './llm-call.ts'
 /** T72/#102：Cordis reflect.get 读取服务（豁免 inject 要求；strict 默认 true，仅返回 active 提供者）。 */
 type LlmLike = {
@@ -484,6 +489,121 @@ export class MemoryRemote extends TypertRemoteService {
       diag('profile-llm/error', { kind, scopeKey, route, message: err instanceof Error ? err.message : String(err) })
       return { paragraph: template, source: 'template' as const }
     }
+  }
+
+  /* ---------------- R7 (DSH-19) 历史回填 ---------------- */
+
+  private importDeps() {
+    return { sessions: undefined, root: sessionsRoot() }
+  }
+
+  private async scanHistory() {
+    const { sessions, source } = await listHistorySessions(this.ctx, { root: sessionsRoot() })
+    const imported = new Set(this.store.importedSessions())
+    return { sessions, source, imported, pending: sessions.filter((x) => !imported.has(x.id)) }
+  }
+
+  private collectFromSession(sessionId: string, cwd: string | null, events: ReturnType<typeof userTextOf>) {
+    const raw = sanitizeText(events)
+    if (!raw) return [] as { text: string; kind: string; valueScore: number; anchorFile?: string | null; anchorTopic?: string | null }[]
+    return extractCandidates({ sessionId, turn: 0, cwd: cwd ?? undefined, human: raw, assistant: '', capturedAt: Date.now() }, this.service?.options.valueThreshold ?? 0.3)
+  }
+
+  /** T78：未导入会话数 + 首次提示状态 + 进度（供轮询）。 */
+  async getImportStatus() {
+    try {
+      const { sessions, source, pending } = await this.scanHistory()
+      const progress = (this.store.getMeta('import_progress') as { running?: boolean; scanned?: number; total?: number } | undefined) ?? {}
+      return {
+        unimported: pending.length,
+        total: sessions.length,
+        dismissed: this.store.getMeta('onboarding_import_dismissed') === true,
+        lastImportAt: (this.store.getMeta('last_import_at') as number | undefined) ?? null,
+        source,
+        progress: { running: progress.running === true, scanned: Number(progress.scanned ?? 0), total: Number(progress.total ?? 0) },
+      }
+    } catch {
+      return { unimported: 0, total: 0, dismissed: false, lastImportAt: null, source: 'none' as const, progress: { running: false, scanned: 0, total: 0 } }
+    }
+  }
+
+  /** T81: 预演（dryRun）——只统计候选/噪声/重复，不写库（约束2）。 */
+  async previewImport() {
+    const { pending } = await this.scanHistory()
+    let candidates = 0
+    let filtered = 0
+    let duplicates = 0
+    for (const session of pending) {
+      for (const c of this.collectFromSession(session.id, session.cwd, userTextOf(session.events))) {
+        if (!noiseGate(c.text).ok) { filtered++; continue }
+        if (this.store.findDuplicate(c.text)) { duplicates++; continue }
+        candidates++
+      }
+    }
+    diag('import/preview', { sessions: pending.length, candidates, filtered, duplicates })
+    return { sessions: pending.length, candidates, filtered, duplicates }
+  }
+
+  /** T81: 批量导入（apply）——noiseGate 必过滤、去重、meta 记账、批次可撤销。 */
+  async runImport() {
+    const { pending } = await this.scanHistory()
+    const batchId = `import-${Date.now()}`
+    const ids: number[] = []
+    let filtered = 0
+    let duplicates = 0
+    let scanned = 0
+    this.store.setMeta('import_progress', { running: true, scanned: 0, total: pending.length })
+    for (const session of pending) {
+      const scope = resolveMemoryScope(session.cwd)
+      for (const c of this.collectFromSession(session.id, session.cwd, userTextOf(session.events))) {
+        if (!noiseGate(c.text).ok) { filtered++; continue }
+        if (this.store.findDuplicate(c.text)) { duplicates++; continue }
+        const id = this.store.add({
+          text: c.text,
+          kind: c.kind as never,
+          scope_type: scope.scope_type,
+          scope_key: scope.scope_key,
+          source_session: session.id,
+          value_score: c.valueScore,
+          anchor_file: c.anchorFile ?? null,
+          anchor_topic: c.anchorTopic ?? null,
+          origin: 'auto',
+        })
+        ids.push(id)
+      }
+      this.store.markSessionImported(session.id)
+      scanned++
+      this.store.setMeta('import_progress', { running: true, scanned, total: pending.length })
+    }
+    this.store.setMeta('last_import_at', Date.now())
+    this.store.setMeta('import_progress', { running: false, scanned, total: pending.length })
+    this.store.setMeta(`import_batch:${batchId}`, { ids, sessions: pending.map((x) => x.id) })
+    diag('import/applied', { batchId, sessions: pending.length, added: ids.length, filtered, duplicates })
+    return { batchId, sessions: pending.length, added: ids.length, filtered, duplicates }
+  }
+
+  /** T49: 整批撤销（软删除 + 解除 session 导入标记，允许再次导入）。 */
+  async undoImport(input: { batchId?: string } = {}) {
+    const batchId = String(input.batchId ?? '')
+    const batch = this.store.getMeta(`import_batch:${batchId}`) as { ids?: number[]; sessions?: string[] } | undefined
+    if (!batch) return { ok: false as const, removed: 0 }
+    let removed = 0
+    for (const id of batch.ids ?? []) {
+      const before = this.store.get(id)
+      if (!before || before.state !== 'active') continue
+      if (!this.store.forget(id)) continue
+      this.store.logAudit(id, 'import-undo', 'manual', before, this.store.get(id), Date.now())
+      removed++
+    }
+    this.store.unmarkSessions(batch.sessions ?? [])
+    diag('import/undone', { batchId, removed })
+    return { ok: true as const, removed }
+  }
+
+  /** T44: 「以后再说」——不再弹首次提示（工具栏入口按未导入数保留）。 */
+  dismissImport() {
+    this.store.setMeta('onboarding_import_dismissed', true)
+    return { ok: true as const }
   }
 
   /**

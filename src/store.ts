@@ -111,6 +111,12 @@ CREATE TABLE IF NOT EXISTS reviews (
   used_in_answer INTEGER DEFAULT 0,
   score_snapshot TEXT
 );
+-- R7 (DSH-19): import bookkeeping meta (imported_sessions / dismissed / last_import_at / batch / progress).
+CREATE TABLE IF NOT EXISTS meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
 -- T72（DSH-18 §2.4）: 画像描述段 LLM 结果缓存（source_digest 未变则复用）。
 CREATE TABLE IF NOT EXISTS profile_desc_cache (
   kind TEXT NOT NULL,
@@ -605,6 +611,37 @@ export class MemoryStore {
     if (cfg.hour !== undefined) put('hour', cfg.hour)
     if (cfg.weekdays !== undefined) put('weekdays', cfg.weekdays)
     if (cfg.switches !== undefined) put('switches', cfg.switches)
+  }
+
+  /** R7 (DSH-19 §5): generic key/value meta (JSON). */
+  getMeta(key: string): unknown {
+    const r = this.db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined
+    if (!r) return undefined
+    try { return JSON.parse(r.value) } catch { return undefined }
+  }
+
+  setMeta(key: string, value: unknown, now = Date.now()): void {
+    this.db.prepare('INSERT INTO meta (key, value, at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, at = excluded.at')
+      .run(key, JSON.stringify(value), now)
+  }
+
+  /** R7: session ids already imported (or captured live). */
+  importedSessions(): string[] {
+    const v = this.getMeta('imported_sessions')
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+  }
+
+  markSessionImported(sessionId: string): void {
+    if (!sessionId) return
+    const list = this.importedSessions()
+    if (list.includes(sessionId)) return
+    list.push(sessionId)
+    this.setMeta('imported_sessions', list)
+  }
+
+  unmarkSessions(sessionIds: string[]): void {
+    const drop = new Set(sessionIds)
+    this.setMeta('imported_sessions', this.importedSessions().filter((id) => !drop.has(id)))
   }
 
   /** T72（DSH-18 §2.4）: 画像描述段缓存（kind='user'|'project'，project 按 scope_key 分域）。 */

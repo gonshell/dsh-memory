@@ -4,6 +4,18 @@
 
 ---
 
+## v0.14.29 (2026-11-29) — R7 历史回填（epic #47 / T78~T82）
+
+- **T77 前置验证 PASS**：路径A `ctx.sessionPersistence.list/open`（平台解压/迁移/完整性，零新依赖）优先；路径B `node:zlib` zstd 直读兜底（真机 36 会话/203 事件抽样验证）；无需路径C。产出 `docs/tech/TECH-T77-history-session-read.md` + `scripts/probe-history-sessions.mjs`。
+- **T78**：meta 表（`imported_sessions`/`onboarding_import_dismissed`/`last_import_at`/`import_progress`/`import_batch:*`）+ `getImportStatus` RPC（未导入数/来源/进度）；capture 实时捕获同时写 `imported_sessions`。
+- **T79**：记忆库空且未导入>0 且未 dismiss 时显示首次提示条（导入 / 以后再说）。
+- **T80**：工具栏「从历史会话导入（N）」仅在未导入数>0 时显示。
+- **T81**：`src/history.ts`（平台优先、zstd 兜底、只读 fail-open）；`previewImport`（dryRun：会话/候选/过滤/重复，不写库）+ `runImport`（逐会话 extractCandidates→noiseGate→去重→写入，scope 按 session cwd、source_session 记录；batch 记账）；`undoImport`（软删除 + 解除 session 标记，可再导入）；`dismissImport`。
+- **T82**：预览（扫描N/预计新增X/噪声过滤Y）→ 确认 → 进度（轮询 `import_progress`，不锁界面）→ 结果（扫描/新增/过滤）→ 查看记忆库 / 撤销本次导入；无 emoji。
+- 端点 25→30；回归：双 tsc / build / smoke（平台路径+zstd 兜底+预览/导入/撤销/dismiss/capture 记账）/ noise-gate / profile-aggregate / render-xss 全绿。
+
+---
+
 ## v0.14.28 (2026-11-29) — 新需求#51 / T83~T85 锚点可编辑
 
 - **T83 RPC `setMemoryAnchor({id, file?, topic?, expected_updated_at?})`**：file/topic 独立编辑、可共存、各自可清除（空串=清除）；校验 file ≤200 字符、topic 2~12 字；乐观锁；审计 `op='anchor_edit'`（before/after 含 anchor_file/anchor_topic）→ 通用 rollback 可还原；保存即时生效（注入索引/按锚点检索实时读库）。
