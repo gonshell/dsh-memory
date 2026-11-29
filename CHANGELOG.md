@@ -4,6 +4,16 @@
 
 ---
 
+## v0.14.34 (2026-11-29) — 审查遗留小项
+
+- **status 口径**：`listSessionHeaders` 平台路径改为 `open+read(0,1)` 轻量验证——能 open 但 read 抛错的会话也不再计入未导入（窄化版 #127 闭环）。
+- **轮询缓存**：`getImportStatus` 的 header 集合加短缓存（running 5s / idle 1.5s），避免导入期 600ms 轮询重复 open/close 全部会话。
+- **多帧 zstd sanity**：`decompressZstdFrames` 返回 `{frames, failed}`；全部帧解压失败时抛错（不再把 header 当全部事件静默使用），部分失败记 diag；smoke 增加帧数/内容/坏帧断言。
+- **UI**：进度条文案区分「正在扫描…」/「正在写入… N 条」（接入 `progress.written`）。
+- 回归：双 tsc / build / smoke / noise-gate / profile-aggregate / render-xss 全绿。
+
+---
+
 ## v0.14.33 (2026-11-29) — 测试复验修复（#127）— **已发布：release#1 / build#22 / 2026-11-29 14:58；发布后 S4 回归 9/9 通过**
 
 - **#127（P1）** 状态与预览会话集合不一致：`getImportStatus` 用 `list()` 全量 header，而导入用 `open()+read()`（失败即跳过）→ unimported 永远清不掉、T49 不成立。修复：`listSessionHeaders` 平台路径对每个 session 仅 `open()+close()` 验证可读性（不 read 事件，保持 #124 轻量），只统计可读会话；zstd header id 回退与导入路径统一为目录名。smoke 断言 `status.unimported === previewImport().sessions`、不可读会话不计入、导入后归零。

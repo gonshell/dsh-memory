@@ -594,12 +594,14 @@ function LibraryView() {
   const [impResult, setImpResult] = useState<any | null>(null)
   const [impBusy, setImpBusy] = useState(false)
   const [impScanned, setImpScanned] = useState(0)
+  const [impWritten, setImpWritten] = useState(0)
   async function loadImportStatus() {
     const r = await rpc('getImportStatus')
     if (r.ok && r.value) {
       setImp(r.value)
       const p = (r.value as any).progress
       if (p?.scanned != null) setImpScanned(p.scanned)
+      if (p?.written != null) setImpWritten(p.written)
     }
   }
   async function startImportPreview() {
@@ -610,7 +612,7 @@ function LibraryView() {
     else setState({ actionError: '生成导入预览失败' })
   }
   async function confirmImport() {
-    setImpBusy(true); setImpPreview(null); setImpScanned(0)
+    setImpBusy(true); setImpPreview(null); setImpScanned(0); setImpWritten(0)
     const poll = window.setInterval(() => { void loadImportStatus() }, 600)
     const r = await rpc('runImport')
     window.clearInterval(poll)
@@ -705,7 +707,7 @@ function LibraryView() {
         </div>
       </div>
     </div> : null}
-    {impBusy ? <div className="dsh-memory__note">正在扫描… {impScanned}/{imp?.unimported ?? 0}
+    {impBusy ? <div className="dsh-memory__note">{impWritten > 0 ? `正在写入… ${impWritten} 条` : `正在扫描… ${impScanned}/${imp?.unimported ?? 0}`}
       <span style={{ display: 'inline-block', width: 160, height: 6, marginLeft: 8, background: '#e4e6eb', borderRadius: 3, verticalAlign: 'middle' }}>
         <span style={{ display: 'block', height: 6, borderRadius: 3, background: '#3f74d8', width: `${Math.min(100, imp?.unimported ? (impScanned / imp.unimported) * 100 : 0)}%` }} />
       </span>

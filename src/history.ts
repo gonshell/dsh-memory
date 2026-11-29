@@ -40,17 +40,21 @@ export function userTextOf(events: readonly HistoryEvent[]): string {
  * 按 magic 偏移逐帧解压后拼接，恢复完整 JSONL。
  */
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
-export function decompressZstdFrames(buf: Buffer): { text: string; frames: number } {
+export function decompressZstdFrames(buf: Buffer): { text: string; frames: number; failed: number } {
   const offsets: number[] = []
   let at = 0
   while ((at = buf.indexOf(ZSTD_MAGIC, at)) !== -1) { offsets.push(at); at += 4 }
-  if (offsets.length <= 1) return { text: zstdDecompressSync(buf).toString('utf8'), frames: Math.max(1, offsets.length) }
+  if (offsets.length <= 1) return { text: zstdDecompressSync(buf).toString('utf8'), frames: Math.max(1, offsets.length), failed: 0 }
   const parts: string[] = []
+  let failed = 0
   for (let i = 0; i < offsets.length; i++) {
     const end = i + 1 < offsets.length ? offsets[i + 1] : buf.length
-    try { parts.push(zstdDecompressSync(buf.subarray(offsets[i], end)).toString('utf8')) } catch { /* skip corrupt frame */ }
+    try { parts.push(zstdDecompressSync(buf.subarray(offsets[i], end)).toString('utf8')) } catch { failed++ }
   }
-  return { text: parts.join(''), frames: offsets.length }
+  // sanity：帧数>1 但一帧都没解出 → 视为不可读（避免把 header 当全部事件静默使用）
+  if (parts.length === 0) throw new Error(`zstd multi-frame decode failed (${offsets.length} frames)`)
+  if (failed) diag('history/zstd-frames-partial', { frames: offsets.length, failed })
+  return { text: parts.join(''), frames: offsets.length, failed }
 }
 
 /** #124：只读会话头（id/cwd），不读事件——getImportStatus 用它算未导入数。 */
@@ -68,7 +72,13 @@ export async function listSessionHeaders(
       const headers: { id: string; cwd: string | null }[] = []
       if (typeof persistence.open === 'function') {
         for (const snap of snaps) {
-          try { const h = await persistence.open(snap.header.id, 'read'); await h.close(); headers.push({ id: snap.header.id, cwd: snap.header.cwd ?? null }) } catch { /* unreadable → 不计入（与导入一致） */ }
+          try {
+            const h = await persistence.open(snap.header.id, 'read')
+            // 审查观察（窄化版 #127）：open 成功但 read 抛错也应视为不可读，与导入口径一致
+            await h.read(0, 1)
+            await h.close()
+            headers.push({ id: snap.header.id, cwd: snap.header.cwd ?? null })
+          } catch { /* unreadable → 不计入（与导入一致） */ }
         }
         return { headers, source: 'platform' }
       }

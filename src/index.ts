@@ -420,6 +420,7 @@ export { reinforceStability, REINFORCE_CAP } from './decay.ts'
 export { firstTurnQuery } from './inject.ts'
 export { MemoryRemote, probeLlm } from './rpc.ts'
 export { resolveConsolidateEnabled, llmRuntimeState } from './llm-call.ts'
+export { decompressZstdFrames } from './history.ts'
 export { createMemoryRemoteInfo } from './typert-spec.ts'
 export { registerHttpRoutes, HTTP_ENDPOINTS } from './http.ts'
 

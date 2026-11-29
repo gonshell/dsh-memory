@@ -493,6 +493,9 @@ export class MemoryRemote extends TypertRemoteService {
     }
   }
 
+  /** 审查观察：getImportStatus 的 header 短缓存（running 期间复用，避免 600ms 轮询重复 open）。 */
+  private statusCache?: { headers: { id: string; cwd: string | null }[]; source: 'platform' | 'zstd' | 'none'; at: number }
+
   /* ---------------- R7 (DSH-19) 历史回填 ---------------- */
 
   private importDeps() {
@@ -542,9 +545,16 @@ export class MemoryRemote extends TypertRemoteService {
   /** T78/#124：未导入会话数 + 首次提示状态 + 进度（只读会话头，不读事件）。 */
   async getImportStatus() {
     try {
-      const { headers, source } = await listSessionHeaders(this.ctx, { root: sessionsRoot() })
-      const imported = new Set(this.store.importedSessions())
       const progress = (this.store.getMeta('import_progress') as { running?: boolean; scanned?: number; total?: number; written?: number } | undefined) ?? {}
+      const ttl = progress.running === true ? 5000 : 1500
+      let cache = this.statusCache
+      if (!cache || Date.now() - cache.at > ttl) {
+        const scanned = await listSessionHeaders(this.ctx, { root: sessionsRoot() })
+        cache = { ...scanned, at: Date.now() }
+        this.statusCache = cache
+      }
+      const { headers, source } = cache
+      const imported = new Set(this.store.importedSessions())
       return {
         unimported: headers.filter((h) => !imported.has(h.id)).length,
         total: headers.length,

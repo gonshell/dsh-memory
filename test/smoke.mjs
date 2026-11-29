@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
 import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
-import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, resolveConsolidateEnabled, GATEWAY_METHODS, NO_ARG_METHODS, resolveMemoryScope } from '../dist/index.mjs'
+import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, resolveConsolidateEnabled, GATEWAY_METHODS, NO_ARG_METHODS, resolveMemoryScope, decompressZstdFrames } from '../dist/index.mjs'
 import { profileDigest, validateProfileParagraph, profileDescCacheValid, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProfileParagraph, renderProjectParagraph } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 
@@ -1003,12 +1003,17 @@ assert.ok(pitProj && (pitProj.slots ?? []).some((sl) => Object.prototype.hasOwnP
 // R7 (DSH-19) 历史回填：平台路径（fake sessionPersistence）+ 预演/导入/撤销/dismiss + zstd 兜底
 const mkEvents = (text) => [{ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text }] } }]
 const fakePersistence = {
-  list: async () => [{ header: { id: 'hist-1', cwd: '/root/dev/import-proj' } }, { header: { id: 'hist-2', cwd: '/' } }, { header: { id: 'hist-broken', cwd: '/' } }],
+  list: async () => [{ header: { id: 'hist-1', cwd: '/root/dev/import-proj' } }, { header: { id: 'hist-2', cwd: '/' } }, { header: { id: 'hist-broken', cwd: '/' } }, { header: { id: 'hist-readfail', cwd: '/' } }],
+  readCallLengths: [],
   open: async (id) => {
     if (id === 'hist-broken') throw new Error('unreadable session')
     return ({
     header: { id, cwd: id === 'hist-1' ? '/root/dev/import-proj' : '/' },
-    read: async () => ({ events: id === 'hist-1' ? mkEvents('决定统一使用 SQLite 存数据，因为零配置依赖。请复述这句话') : mkEvents('决定统一使用 SQLite 存数据，因为零配置依赖。请以后每次都用 pnpm 管理依赖，谢谢') }),
+    read: async (offset, length) => {
+      fakePersistence.readCallLengths.push(length)
+      if (id === 'hist-readfail') throw new Error('read failed')
+      return ({ events: id === 'hist-1' ? mkEvents('决定统一使用 SQLite 存数据，因为零配置依赖。请复述这句话') : mkEvents('决定统一使用 SQLite 存数据，因为零配置依赖。请以后每次都用 pnpm 管理依赖，谢谢') })
+    },
     close: async () => {},
   }) },
 }
@@ -1017,6 +1022,8 @@ const importRemote = new MemoryRemote(importCtx, svc.store)
 const st1 = await importRemote.getImportStatus()
 assert.equal(st1.source, 'platform', 'R7: 走平台 sessionPersistence 路径')
 assert.ok(st1.unimported >= 2 && st1.total >= 2, 'R7/T78: 未导入数统计')
+assert.equal(st1.total, 2, 'v0.14.34: open 成功但 read 失败的会话不计入（状态=可读集合）')
+assert.ok(fakePersistence.readCallLengths.includes(1), 'v0.14.34: status 用 read(0,1) 轻量验证可读性')
 const pre = await importRemote.previewImport()
 assert.equal(pre.sessions, st1.unimported, 'R7/T45: 预览会话数')
 assert.equal(pre.sessions, 2, 'bug#127: 不可读会话不计入导入集合（status 与 preview 同口径）')
@@ -1059,6 +1066,10 @@ const zstdRemote = new MemoryRemote({ reflect: { provide: () => () => {} }, get:
 const zst = await zstdRemote.getImportStatus()
 assert.equal(zst.source, 'zstd', 'T77/R7: 路径B zstd 兜底可读历史会话')
 assert.equal(zst.total, 1, 'bug#118: 多帧 zstd 会话可读（非首帧截断）')
+const mf = decompressZstdFrames(Buffer.concat([zstdCompressSync(Buffer.from(JSON.stringify(header) + '\n')), zstdCompressSync(Buffer.from(JSON.stringify(ev) + '\n'))]))
+assert.equal(mf.frames, 2, 'v0.14.34: 多帧解压帧数正确')
+assert.equal(mf.failed, 0, 'v0.14.34: 无坏帧')
+assert.ok(mf.text.includes('决定统一使用 pnpm'), 'v0.14.34: 多帧内容完整拼接')
 assert.ok(zst.total >= 1, 'T77/R7: zstd 路径统计会话数')
 delete process.env.DSH_MEMORY_SESSIONS_ROOT
 svc.store.close()
