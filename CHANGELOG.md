@@ -4,6 +4,14 @@
 
 ---
 
+## v0.14.25 (2026-11-29) — 审查 v0.14.23 修复（#115）
+
+- **#115（P3）空态模板不合规**：`renderProfileParagraph([])` / `renderProjectParagraph([], [])` 原先返回「；其余偏好尚待更多证据确认」（13 字）/「；该项目其它约定尚待更多记忆补充」（16 字），以「；」开头且低于 20 字下界，过不了 `validateProfileParagraph`；现给完整合规空态文案（≥20 字、不以「；」开头、可过校验）。
+- smoke 新增空态模板断言（长度/前缀/validate）。回归：双 tsc、build、smoke、noise-gate、profile-aggregate、render-xss 全绿。
+- 说明：tester FINAL 报告的 B4/B6/C3 三项 blocked 为测试环境触发能力限制（自动整理回调未触发 / 历史 session 不可读 / 会话 cwd 非 workspace），非产品缺陷；已在 testtask 备注复验方式。
+
+---
+
 ## v0.14.24 (2026-11-29) — 复验反馈：T75 偏好误杀 + 测试数据修复
 
 - **T75 误杀修复**：噪声层2 对 `kind='preference'` 直接跳过（偏好/约定陈述永不判为指令噪声），prompt 增加「偏好陈述即使含动词也不是指令」示例；修复「回答风格保持简洁」被标 noise=1 导致 weak 槽位消失的问题（smoke 新增断言）。

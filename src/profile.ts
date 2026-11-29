@@ -123,6 +123,8 @@ export function renderProfileParagraph(profile: ProfileSlot[]): string {
   if (byKey.get('formatter')) parts.push(`格式化用 ${byKey.get('formatter')!.value}${weak(byKey.get('formatter'))}`)
   if (byKey.get('style')) parts.push(`回答风格：${byKey.get('style')!.value}${weak(byKey.get('style'))}`)
 
+  // #115：空画像不得以「；」开头/低于 20 字——给一句完整、可过校验的空态文案
+  if (!parts.length) return '还没有足够证据形成用户画像，继续使用后会逐步补充偏好信息。'
   const text = ensureMinLen(parts.join('；').slice(0, 118), 20, '；其余偏好尚待更多证据确认')
   return [...text].slice(0, 120).join('')
 }
@@ -136,8 +138,9 @@ export function renderProjectParagraph(labels: { name: string; value: string }[]
   const conv = by.get('团队约定')
   if (conv) parts.push(conv)
   if (pits.length) parts.push(`注意：${pits[0]}`)
-  const text = ensureMinLen(parts.join('；').slice(0, 146), 20, '；该项目其它约定尚待更多记忆补充')
-  return text || '（该项目暂无足够记忆形成描述，后续会随使用自动补充）'
+  // #115：空项目画像同样给完整合规文案（≥20 字、不以「；」开头）
+  if (!parts.length) return '项目画像暂无足够记忆，后续使用中会自动补充技术栈与团队约定。'
+  return ensureMinLen(parts.join('；').slice(0, 146), 20, '；该项目其它约定尚待更多记忆补充')
 }
 
 /** profile_ignored 表（SPEC §2.5 忽略操作）的内存态 helper（表在 store 建）。 */

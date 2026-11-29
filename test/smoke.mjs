@@ -8,7 +8,7 @@ import { rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
 import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
 import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, resolveConsolidateEnabled, GATEWAY_METHODS, NO_ARG_METHODS } from '../dist/index.mjs'
-import { profileDigest, validateProfileParagraph, profileDescCacheValid, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProjectParagraph } from '../dist/index.mjs'
+import { profileDigest, validateProfileParagraph, profileDescCacheValid, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProfileParagraph, renderProjectParagraph } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
@@ -900,6 +900,13 @@ svc.store.setProfileDesc('user', '', weakDigest, '用 pnpm 管理依赖；测试
 const guarded = noLlmRemote.getProfile()
 assert.notEqual(guarded.paragraph, '用 pnpm 管理依赖；测试用 Vitest。', '#114: getProfile 不接受不合规缓存（回退模板）')
 assert.ok(guarded.paragraph.includes('待确认'), '#114: 回退后的 getProfile 段落含待确认')
+// #115：空画像/空项目模板必须 ≥20 字、不以「；」开头、能过校验
+const emptyUser = renderProfileParagraph([])
+assert.ok(emptyUser.length >= 20 && !emptyUser.startsWith('；'), '#115: 空用户模板完整（≥20 且不以；开头）')
+assert.equal(validateProfileParagraph(emptyUser, { kind: 'user', labels: [] }).ok, true, '#115: 空用户模板通过校验')
+const emptyProj = renderProjectParagraph([], [])
+assert.ok(emptyProj.length >= 20 && !emptyProj.startsWith('；'), '#115: 空项目模板完整（≥20 且不以；开头）')
+assert.equal(validateProfileParagraph(emptyProj, { kind: 'project', scopeKey: '/x', labels: [], pits: [] }).ok, true, '#115: 空项目模板通过校验')
 // 项目模板兜底同样可过校验（含已知陷阱）
 const projTpl = renderProjectParagraph([{ name: '技术栈', value: 'SQLite、FTS5' }], ['FTS5 对版本号查询报错'])
 const projChecked = validateProfileParagraph(projTpl, { kind: 'project', scopeKey: '/x', labels: [{ name: '技术栈', value: 'SQLite、FTS5', evidence: 2, confidence: 'strong' }], pits: ['FTS5 对版本号查询报错'] })
