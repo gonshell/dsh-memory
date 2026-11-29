@@ -24,3 +24,8 @@ dsh plugin --profile web list                      # 确认已装
 - [ ] HMR 生效（如适用）
 - [ ] 断网可用；记忆服务异常时 Agent 正常工作（fail-open）
 - [ ] 记忆文件权限 0600
+
+
+## 回归入口（v0.14.26+）
+- `pnpm test`：smoke + render-xss（XSS 渲染守卫）
+- `pnpm test:all`：再加 noise-gate + profile-aggregate

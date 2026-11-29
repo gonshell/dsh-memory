@@ -19,6 +19,7 @@ interface MemoryItem {
   value_score: number; state: string; reinforcement_count: number; created_at: number
   last_review_at?: number; difficulty?: number; lapse_count?: number; origin?: string; updated_at?: number
   merged_from?: string | null; merged_into?: number | null; noise?: number
+  anchor_file?: string | null; anchor_topic?: string | null
 }
 type View = 'profile' | 'library' | 'insights'
 /** BUG #85: 状态/类型/层级/审计操作中文标签。 */
@@ -96,7 +97,7 @@ const store = {
 async function loadList() {
   setState({ loading: true, error: null })
   const res = await rpc<{ items: MemoryItem[]; total: number }>('listMemories')
-  if (!res.ok || !res.value) { setState({ loading: false, error: res.error?.message ?? 'unavailable' }); return }
+  if (!res.ok || !res.value) { setState({ loading: false, error: res.error?.message ?? '记忆服务暂不可用' }); return }
   setState({ loading: false, items: res.value.items ?? [], total: res.value.total ?? 0 })
 }
 async function loadDetail(id: number) {
@@ -153,7 +154,7 @@ async function consolidateRun() {
 async function loadInsights() {
   setState({ loading: true, error: null })
   const [stats, diag, trend] = await Promise.all([rpc('getStats'), rpc('getDiagnostics'), rpc('getHitTrend')])
-  if (!stats.ok || !stats.value) { setState({ loading: false, error: stats.error?.message ?? 'unavailable' }); return }
+  if (!stats.ok || !stats.value) { setState({ loading: false, error: stats.error?.message ?? '记忆服务暂不可用' }); return }
   setState({ loading: false, stats: stats.value, diagnostics: diag.ok ? diag.value : null, trend: trend.ok ? (trend.value as any).items ?? [] : [] })
 }
 /**
@@ -171,7 +172,7 @@ async function togglePreview() {
   if (!q) { toast('请输入一句话'); return }
   setState({ previewLoading: true, previewError: null })
   const res = await rpc('previewRecall', { query: q, topK: 4 })
-  if (!res.ok || !res.value) { setState({ previewLoading: false, previewError: res.error?.message ?? 'unavailable' }); return }
+  if (!res.ok || !res.value) { setState({ previewLoading: false, previewError: res.error?.message ?? '记忆服务暂不可用' }); return }
   setState({ previewLoading: false, preview: res.value })
 }
 
@@ -193,7 +194,7 @@ async function doMutate(op: string, id?: number, text?: string, auditId?: number
   if (!res.ok || (result && result.ok === false)) {
     // BUG #25: on conflict refresh list + detail so the user can retry with
     // fresh updated_at instead of closing/reopening the panel.
-    setState({ actionError: result?.error?.message ?? res.error?.message ?? 'action failed', confirm: null })
+    setState({ actionError: result?.error?.message ?? res.error?.message ?? '操作失败', confirm: null })
     await loadList()
     if (id != null) await loadDetail(id)
     return
@@ -211,7 +212,13 @@ async function doMutate(op: string, id?: number, text?: string, auditId?: number
         if (keepId != null) await loadDetail(keepId)
       }
     : undefined
-  toast(label[op] ?? op, undoFn)
+  // #57：改变 active 记忆集的操作后自动重算画像并提示（SPEC §7 T13）
+  const affectsProfile = ['forget', 'archive', 'restore', 'noise', 'correct', 'rewrite'].includes(op)
+  toast((label[op] ?? op) + (affectsProfile ? '，画像已更新' : ''), undoFn)
+  if (affectsProfile) {
+    await loadProfile()
+    if (state.view === 'insights') await loadInsights()
+  }
 }
 
 /** T35: human-readable origin labels. */
@@ -314,8 +321,11 @@ function ConfirmDialog() {
   const { op, id, text, auditId } = s.confirm
   const item = id != null ? s.items.find((m) => m.id === id) : undefined
   const isTextChange = op === 'rewrite' || op === 'add' || op === 'correct'
+  const OP_LABEL: Record<string, string> = { forget: '删除', archive: '归档', restore: '恢复', noise: '标记噪声并删除', rewrite: '保存修改', correct: '纠正', add: '新增', pin: '固定为长期', rollback: '回滚', merge: '合并' }
+  const opLabel = OP_LABEL[op] ?? op
+  const danger = op === 'forget' || op === 'noise'
   return <div className="dsh-memory__confirm" role="alertdialog" aria-label="确认操作">
-    <p>确定要 <strong>{op}</strong>{id != null ? ` 记忆 #${id}` : ''} 吗？</p>
+    <p>确定要<strong>{opLabel}</strong>{id != null ? ` 记忆 #${id}` : ''} 吗？</p>
     {isTextChange ? <div className="dsh-memory__diff">
       {item ? <p className="dsh-memory__diff-old"><s>旧：{item.text}</s></p> : null}
       {op === 'add' ? <textarea aria-label="新记忆内容" rows={3} value={text ?? ''}
@@ -325,7 +335,8 @@ function ConfirmDialog() {
     {op === 'rollback' ? <p className="dsh-memory__diff">回滚到审计记录 #{auditId} 之前的状态，当前修改将丢失。</p> : null}
     <p className="dsh-memory__note">该操作会记入审计日志，可在详情里回滚。</p>
     <div className="dsh-memory__confirm-actions">
-      <button type="button" onClick={() => void doMutate(op, id, text, auditId)}>确认</button>
+      <button type="button" style={danger ? { borderColor: '#cf4141', color: '#cf4141' } : undefined}
+        onClick={() => void doMutate(op, id, text, auditId)}>确认{opLabel}</button>
       <button type="button" onClick={() => setState({ confirm: null })}>取消</button>
     </div>
   </div>
@@ -408,7 +419,7 @@ function DetailDrawer() {
       {noise ? <div className="dsh-memory__ban dsh-memory__ban-red"><b>噪声记忆</b><br />这是请求/指令残句，不表达偏好或事实——系统本不该记录它。噪声不参与注入、不参与画像。</div> : null}
       {mergedInto ? <div className="dsh-memory__ban">此记忆已合并到 <b>#{mergedInto}</b> <button type="button" className="dsh-memory__link" onClick={() => void loadDetail(mergedInto)}>查看</button></div> : null}
       {s.detailLoading ? <p className="dsh-memory__note">正在读取详情…</p>
-        : s.detailError ? <p className="dsh-memory__error" role="alert">读取详情失败：{s.detailError}</p>
+        : s.detailError ? <p className="dsh-memory__error" role="alert">读取详情失败：{s.detailError} <button type="button" className="dsh-memory__link" onClick={() => { if (s.selected != null) void loadDetail(s.selected) }}>重试</button></p>
         : d ? <>
       <div className="dsh-memory__sec"><h4>内容</h4>
         <textarea className="dsh-memory__edit" value={s.editText} onChange={(e) => setState({ editText: e.target.value })} />
@@ -438,6 +449,24 @@ function DetailDrawer() {
           <dt>稳定性</dt><dd>{(item?.stability ?? 0).toFixed(1)} 天</dd>
           <dt>价值分</dt><dd>{(item?.value_score ?? 0).toFixed(2)}</dd>
         </dl></div>
+      <div className="dsh-memory__sec"><h4>锚点</h4>
+        {item?.anchor_file ? <p style={{ fontSize: 12.5 }}><code>{item.anchor_file}</code>{' '}
+          <button type="button" className="dsh-memory__link" onClick={() => {
+            setState({ selected: null, detail: null, view: 'library', filterExtra: `anchor:${item.anchor_file}` })
+            void loadList()
+          }}>查看该文件全部记忆</button></p>
+          : item?.anchor_topic ? <p style={{ fontSize: 12.5 }}>主题：{item.anchor_topic}</p>
+            : <p style={{ fontSize: 12, color: '#868d98' }}>未锚定（可在整理「锚定补全」中生成）</p>}
+      </div>
+      <div className="dsh-memory__sec"><h4>按批次查看</h4>
+        {s.audit.length ? <ul className="dsh-memory__tl">
+          {s.audit.map((a: any) => <li key={a.id}>
+            <b>{new Date(a.at).toLocaleString()}</b> · {OP_CN[a.op] ?? a.op}
+            {a.op !== 'rollback' ? <> · <button type="button" className="dsh-memory__link"
+              onClick={() => setState({ confirm: { op: 'rollback', id: s.selected ?? undefined, auditId: a.id } })}>回滚此条</button></> : null}
+          </li>)}
+        </ul> : <p style={{ fontSize: 12, color: '#868d98' }}>暂无审计记录</p>}
+      </div>
       <div className="dsh-memory__sec"><h4>衰减曲线 · 记住的概率随时间下降</h4>
         <DecayCurve item={item!} history={s.hitHistory} lastReviewAt={d?.last_review_at} />
         <p className="dsh-memory__note" style={{ paddingTop: 4 }}>
@@ -536,10 +565,12 @@ function LibraryView() {
     (!f.state || m.state === f.state) && (!f.query || m.text.includes(f.query))
   )
   // T55/原型对齐: 整理筛选（仅噪声/已合并/隐藏噪声）
+  const anchors = [...new Set(s.items.map((m) => m.anchor_file || m.anchor_topic).filter(Boolean))] as string[]
   const filteredRows = rows.filter((r) => {
     if (s.filterExtra === 'noise') return (r as any).noise
     if (s.filterExtra === 'merged') return !!(r as any).merged_into || !!(r as any).merged_from
     if (s.filterExtra === 'clean') return !(r as any).noise
+    if (s.filterExtra.startsWith('anchor:')) return (r.anchor_file || r.anchor_topic) === s.filterExtra.slice(7)
     return true
   })
   const pageRows = filteredRows.slice((s.page - 1) * s.pageSize, s.page * s.pageSize)
@@ -563,16 +594,21 @@ function LibraryView() {
       <select aria-label="状态筛选" value={f.state} onChange={(e) => setState({ filter: { ...f, state: e.target.value }, page: 1 })}>
         <option value="">全部状态</option><option value="active">有效</option><option value="archived">已归档</option><option value="tombstone">已删除</option>
       </select>
-      <select aria-label="整理筛选" value={s.filterExtra} onChange={(e) => setState({ filterExtra: e.target.value })}>
+      <select aria-label="锚点筛选" value={s.filterExtra.startsWith('anchor:') ? s.filterExtra : ''}
+        onChange={(e) => { setState({ filterExtra: e.target.value, page: 1 }) }}>
+        <option value="">全部锚点</option>
+        {anchors.map((a) => <option key={a} value={`anchor:${a}`}>{a}</option>)}
+      </select>
+      <select aria-label="整理筛选" value={s.filterExtra.startsWith('anchor:') ? '' : s.filterExtra} onChange={(e) => setState({ filterExtra: e.target.value })}>
         <option value="">全部记忆</option><option value="noise">仅噪声</option><option value="merged">已合并</option><option value="clean">隐藏噪声</option>
       </select>
       <input type="text" aria-label="搜索记忆" placeholder="搜索…" value={f.query} onChange={(e) => setState({ filter: { ...f, query: e.target.value }, page: 1 })} />
     </div>
-    {s.error ? <p className="dsh-memory__error" role="alert">记忆服务暂不可用（{s.error}）</p> : null}
+    {s.error ? <p className="dsh-memory__error" role="alert">记忆服务暂不可用：{s.error} <button type="button" className="dsh-memory__link" onClick={() => void loadInsights()}>重试</button></p> : null}
     {s.mode === 'test' ? <TestBar /> : <>
       {s.loading ? <p>正在读取记忆…</p> : null}
       {!s.loading && s.items.length === 0 && !s.error ? <p className="dsh-memory__empty">还没有记忆，去会话里试试 memory_add。</p> : null}
-      {!s.loading && s.items.length > 0 && pageRows.length === 0 ? <p className="dsh-memory__empty">当前筛选下没有匹配的记忆。</p> : null}
+      {!s.loading && s.items.length > 0 && pageRows.length === 0 ? <p className="dsh-memory__empty">当前筛选下没有匹配的记忆。 <button type="button" className="dsh-memory__link" onClick={() => setState({ filter: { kind: '', tier: '', state: '', query: '' }, filterExtra: '', page: 1 })}>清除筛选</button></p> : null}
     {/* BUG #54 note: body scrolls (CSS overflow-y:auto) — 50 rows stay reachable */}
     {s.filterExtra === 'noise' ? <p className="dsh-memory__note">噪声行会显示「噪声」标记（噪声不参与注入/画像/整理）。</p> : null}
     </>}
@@ -714,6 +750,7 @@ function ProfileView() {
   const [userDesc, setUserDesc] = useState<string | null>(null)
   const [projDesc, setProjDesc] = useState<Record<string, string>>({})
   // T76（DSH-18 §2.11.2）：AI 模型设置——两个来源（手动指定 > DSH 默认），不跟随会话
+  const [projOpen, setProjOpen] = useState(false) // #77: 最近 2 个项目默认展开，>2 可展开全部
   const [llm, setLlm] = useState<any | null>(null)
   const [llmOpen, setLlmOpen] = useState(false)
   const [llmManual, setLlmManual] = useState<{ provider: string; model: string } | null>(null)
@@ -826,7 +863,7 @@ function ProfileView() {
     <div className="dsh-memory__cogv">
       <div className="dsh-memory__card-h">项目画像
         <span className="dsh-memory__meta">{(prof?.projects ?? []).length ? `共 ${(prof?.projects ?? []).length} 个项目` : prof?.currentWorkspace ? '（当前工作区 · 0 条项目记忆）' : ''}</span></div>
-      {(prof?.projects ?? []).length ? (prof?.projects ?? []).map((p: any) => <div key={p.scopeKey} className="dsh-memory__card">
+      {(prof?.projects ?? []).length ? <>{(prof?.projects ?? []).slice(0, projOpen ? undefined : 2).map((p: any) => <div key={p.scopeKey} className="dsh-memory__card">
         <div className="dsh-memory__card-h">项目画像 · {p.name}
           <span className="dsh-memory__meta">{p.scopeKey} · {p.memories} 条记忆{p.anchoredFiles ? ` · ${p.anchoredFiles} 条锚定` : ''}</span></div>
         <div className="dsh-memory__card-b">
@@ -835,8 +872,12 @@ function ProfileView() {
             <div className="dsh-memory__tx">{projDesc[p.scopeKey] ?? (p as { desc?: string }).desc ?? '（该项目暂无足够记忆形成描述）'}</div></div>
           {p.slots?.map((sl: any, idx: number) => <p key={idx} className="dsh-memory__note">{Object.entries(sl).map(([k2, v2]) => `${k2}：${v2}`).join('；')}</p>)}
         </div>
-      </div>) : <>
-        {prof?.currentWorkspace ? <div className="dsh-memory__card">
+      </div>)}
+        {(prof?.projects ?? []).length > 2 ? <p style={{ padding: '0 0 8px' }}>
+          <button type="button" className="dsh-memory__link" onClick={() => setProjOpen(!projOpen)}>
+            {projOpen ? '收起项目' : `展开全部 ${(prof?.projects ?? []).length} 个项目`}
+          </button></p> : null}
+        </> : <>         {prof?.currentWorkspace ? <div className="dsh-memory__card">
           <div className="dsh-memory__card-h">项目画像 · {prof.currentWorkspace.name}
             <span className="dsh-memory__meta">{prof.currentWorkspace.path} · 0 条记忆</span></div>
           <div className="dsh-memory__card-b">
@@ -999,7 +1040,7 @@ function ConsolidationSection() {
       <span style={{ fontSize: 12, color: '#868d98' }}>{integOpen ? '▾' : '▸'}</span>
     </div>
     {!integOpen ? null : <div className="dsh-memory__ib">
-      {!cfg ? <p className="dsh-memory__dge">配置加载中…</p> : <>
+      {!cfg ? <p className="dsh-memory__dge">正在加载配置…</p> : <>
         {/* 自动整理 */}
         <div className="dsh-memory__setting">
           <div className="dsh-memory__st-lb">自动整理<div className="dsh-memory__st-ds">会话结束后或累积 30 条新记忆时后台运行（不打断你）</div></div>
@@ -1143,7 +1184,7 @@ function InsightsView() {
       showWhenEmpty: false, batch: null },
   ].filter((g) => g.items.length > 0 || g.showWhenEmpty)
   return <div className="dsh-memory__insights">
-    {s.error ? <p className="dsh-memory__error" role="alert">记忆服务暂不可用（{s.error}）</p> : null}
+    {s.error ? <p className="dsh-memory__error" role="alert">记忆服务暂不可用：{s.error} <button type="button" className="dsh-memory__link" onClick={() => void loadList()}>重试</button></p> : null}
     {st && st.injected === 0 ? <p className="dsh-memory__empty dsh-memory__zero-hint">
       尚未发生首轮记忆注入，因此命中统计为空（数字为 0 是正确的）。命中率基于「注入 → 用于回答」闭环，将在带记忆的新会话首轮后产生。
     </p> : null}
@@ -1156,7 +1197,7 @@ function InsightsView() {
     </div>
     <div className="dsh-memory__chart">
       <h4>命中趋势（近 14 天 · 用于回答 / 总召回）</h4>
-      {s.trend.length === 0 ? <p className="dsh-memory__empty">暂无趋势数据。</p> : <TrendChart trend={s.trend} />}
+      {s.trend.length === 0 ? <p className="dsh-memory__empty">暂无趋势数据，完成一轮带记忆的会话后会生成。 <button type="button" className="dsh-memory__link" onClick={() => void loadInsights()}>刷新</button></p> : <TrendChart trend={s.trend} />}
     </div>
     <div className="dsh-memory__diag">
       {diagGroups.map((g) => (

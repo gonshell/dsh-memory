@@ -250,7 +250,7 @@ export class MemoryRemote extends TypertRemoteService {
       const pkg = r.text.match(/(pnpm|yarn|npm|cargo|pip|poetry)/i); if (pkg) pkgs.set(pkg[1], (pkgs.get(pkg[1]) ?? 0) + 1)
       const tf = r.text.match(/(vitest|jest|pytest|mocha)/i); if (tf) tests.set(tf[1], (tests.get(tf[1]) ?? 0) + 1)
       const fmt = r.text.match(/(biome|prettier|eslint|ruff|black)/i); if (fmt) fmts.set(fmt[1], (fmts.get(fmt[1]) ?? 0) + 1)
-      if (r.kind === 'lesson') pits.push(r.text.slice(0, 80))
+      if (r.kind === 'lesson') pits.push(r.text.slice(0, 120))
     }
     const sum = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0)
     const labels: ProfileLabel[] = []
@@ -380,13 +380,11 @@ export class MemoryRemote extends TypertRemoteService {
       .map(([scopeKey, list]) => {
         const name = scopeKey.split('/').filter(Boolean).pop() ?? scopeKey
         const anchored = list.filter((r) => r.anchor_file).length
-        // project slots: tech_stack/known_pit over project rows
+        // #77：项目槽位复用 projectDescSource（tech_stack 多值聚合 / known_pit 取 lesson 概括），
+        // 不再用「取第一条后 slice(0,40)」的降级实现；展示用中文槽位名。
+        const slotLabels = this.projectDescSource(scopeKey).labels
         const slots: Record<string, string> = {}
-        for (const r of list) {
-          if (r.kind === 'lesson') slots.known_pit = r.text.slice(0, 40)
-          const tech = r.text.match(/(SQLite|Node(?:\.js)?|React|Vite|TypeScript|esbuild|pnpm|Vitest)/i)
-          if (tech) slots.tech_stack = slots.tech_stack ? slots.tech_stack : tech[1]
-        }
+        for (const l of slotLabels) slots[l.name] = l.value
         // T72（DSH-18 §2.4）: 项目描述段——缓存指纹一致复用 LLM 文案，否则模板兜底。
         const descSource = this.projectDescSource(scopeKey)
         const descCache = this.store.getProfileDesc('project', scopeKey)
