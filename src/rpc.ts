@@ -55,7 +55,7 @@ export function probeLlm(ctx: unknown, llmOptions?: { enabled: boolean; provider
 
 import { runConsolidation, applyConsolidationSelection, type SessionLookup, type ConsolidateSelection } from './consolidate.ts'
 import { aggregateProfile, renderProfileParagraph, renderProjectParagraph, type Profile } from './profile.ts'
-import { generateProfileDesc, profileDigest, type ProfileLabel } from './profile-llm.ts'
+import { generateProfileDesc, profileDigest, profileDescCacheValid, type ProfileLabel } from './profile-llm.ts'
 import { readFileSync } from 'node:fs'
 
 /** T72/T76：LLM 调用选项（volatile 配置每次读取）。 */
@@ -442,8 +442,14 @@ export class MemoryRemote extends TypertRemoteService {
     }
     const cached = this.store.getProfileDesc(kind, scopeKey)
     if (cached && cached.digest === digest) {
-      diag('profile-llm/cache', { kind, scopeKey, at: cached.at })
-      return { paragraph: cached.text, source: 'cache' as const }
+      // bug#113：缓存命中也要按「当前标签」重新校验（weak 槽位必须带「待确认」）——
+      // 不合格则视为 miss，重新生成/退回模板，避免旧缓存绕过校验。
+      const input = kind === 'user' ? { kind, labels } : { kind, scopeKey, labels, pits }
+      if (profileDescCacheValid(cached.text, input)) {
+        diag('profile-llm/cache', { kind, scopeKey, at: cached.at })
+        return { paragraph: cached.text, source: 'cache' as const }
+      }
+      diag('profile-llm/cache-invalid', { kind, scopeKey, at: cached.at })
     }
     let route: { provider: string; model: string } | null = null
     try {

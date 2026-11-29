@@ -8,7 +8,7 @@ import { rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
 import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
 import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, resolveConsolidateEnabled, GATEWAY_METHODS, NO_ARG_METHODS } from '../dist/index.mjs'
-import { profileDigest, validateProfileParagraph, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProjectParagraph } from '../dist/index.mjs'
+import { profileDigest, validateProfileParagraph, profileDescCacheValid, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProjectParagraph } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
@@ -402,6 +402,10 @@ assert.equal(validateProfileParagraph('项目用 SQLite 存记忆；团队约定
 assert.equal(descLengthBounds('user')[0], 20, '用户长度下界 20')
 assert.equal(descLengthBounds('project')[1], 150, '项目长度上界 150')
 assert.equal(normalizeDesc('  “偏好中文回答；测试用 Vitest。”  '), '偏好中文回答；测试用 Vitest。', 'normalizeDesc 去引号/空白')
+// bug#113：缓存文本也要按当前标签复验（weak 必须带「待确认」）
+const weakInput = { kind: 'user', labels: [{ slot_key: 'pkg_mgr', name: '包管理器', value: 'pnpm', evidence: 2, confidence: 'weak' }] }
+assert.equal(profileDescCacheValid('偏好中文回答；包管理器用 pnpm 管理依赖。', weakInput), false, 'bug#113: 缓存缺待确认→判不合格（转重新生成/模板）')
+assert.equal(profileDescCacheValid('偏好中文回答；包管理器用 pnpm（待确认）。', weakInput), true, 'bug#113: 缓存含待确认→可复用')
 // 模板兜底：无 LLM 服务时 generateProfileParagraph 必须静默返回模板，不报错
 const noLlmRemote = new MemoryRemote({ reflect: { provide: () => () => {} }, get: () => undefined }, svc.store)
 const fallback = await noLlmRemote.generateProfileParagraph({ kind: 'user' })

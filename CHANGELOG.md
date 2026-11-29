@@ -4,6 +4,15 @@
 
 ---
 
+## v0.14.22 (2026-11-29) — testtask#6 反馈 #113 + 测试数据
+
+- **#113（P2）** 画像描述段缓存可能绕过「待确认」校验：新增 `profileDescCacheValid()`，`generateProfileParagraph` 缓存命中时按**当前标签**复验（weak 槽位必须含「待确认」）；不合格视为 miss → 重新生成/模板兜底，并写 `profile-llm/cache-invalid` diag。
+- 诊断：测试机当前聚合结果中无 weak 槽位（缓存 digest 与当前标签一致，文本本身合规）；已构造测试数据复现 weak 场景供复验。
+- 测试数据（仅测试机）：44 条 —— style weak 槽位（单会话）、24 条低价值、4 组近似重复、1 条文件锚定、1 个项目技术栈 + 1 条已知陷阱 lesson；用于解除 testtask#6 B/C 段 blocked。
+- 回归：双 tsc、build、smoke（新增缓存复验断言）、noise-gate、profile-aggregate、render-xss 全绿。
+
+---
+
 ## v0.14.21 (2026-11-29) — 审查 v0.14.20 修复（#111/#112）
 
 - **#112（P2）LLM 整理开关即时生效**：新增共享状态 `llmRuntimeState.consolidateOverride`（`src/llm-call.ts`）与 `resolveConsolidateEnabled()`；`setLlmConsolidate` 写入 override，`index.ts` 自动整理与 `MemoryRemote.currentLlm()` 读同一状态 → 面板开启后**无需重启**即对自动整理生效（不再只写 patch 等待重启）。

@@ -101,6 +101,11 @@ export function buildProjectInput(labels: ProfileLabel[], project: { name: strin
   return `【项目】${project.name}（${project.path}）\n【项目画像标签】\n${lines.join('\n')}\n\n请写成一句描述。`
 }
 
+/** bug#113：缓存文本也必须满足当前标签的校验（防止旧缓存绕过 weak「待确认」要求）。 */
+export function profileDescCacheValid(text: string, input: ProfileDescInput): boolean {
+  return validateProfileParagraph(text, input).ok
+}
+
 /** 归一化模型输出：去引号/空白/换行。 */
 export function normalizeDesc(text: string): string {
   let s = String(text ?? '').trim()
