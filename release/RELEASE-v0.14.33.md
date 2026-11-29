@@ -35,3 +35,44 @@ owner: AI-开发者
 
 ## 发布动作（用户执行）
 - v0.14.33 复审通过后：close bug #103~#127、close 任务 T77~T85、close story #48/#49/#50/#51、关闭 testtask#6、创建 release（build#22 / v0.14.33）并验收
+
+---
+
+## 用户收尾操作清单（2026-11-29，按 A 方案直接发布）
+
+### 1) 关闭 bug（当前全部 resolved，共 20 个）
+```bash
+zentao bug list --scope products --scope-id 1        # 筛 status=resolved
+zentao bug close --bug-id 127                        # 逐个 close（#103~#127 中 resolved 的部分）
+```
+
+### 2) 关闭任务（已 done）
+- 本批：T77~T85（执行 5）
+- 历史已完成：T66~T76（执行 5，含 T69~T76）
+```bash
+zentao task list 5 --format=json                     # 确认 done
+zentao task close --task-id 85
+```
+
+### 3) 关闭故事
+- 本批：story #48（R7.1）/ #49（R7.2）/ #50（R7.3）/ #51（锚点可编辑）
+- 旧故事：#20~#46 等历史迭代故事（功能早已交付，长期 active）
+```bash
+zentao story close --story-id 51
+```
+
+### 4) 关闭 testtask
+- testtask#6（v0.14.33 回归，全部通过）
+- testtask#4（v0.14.6 幽灵单，已被取代）
+```bash
+zentao testtask close --testtask-id 6
+```
+
+### 5) 创建 release（build#22 / v0.14.33）
+- 建议用禅道 GUI「发布」：产品 dsh → release → 关联 build#22（v0.14.33）
+- 或 `zentao release create --help` 确认必填字段后创建（产品 1、build 22、名称 v0.14.33、日期 2026-11-29）
+
+### 6) 发布后可选（下一批 v0.14.34，非阻塞）
+- status 口径改 `open+read(0,1)`（窄化版 #127）
+- 导入期轮询复用 header 集合/短缓存
+- 多帧 zstd smoke/帧数 sanity；UI 展示 `written` 写入进度
