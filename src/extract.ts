@@ -75,13 +75,14 @@ function filterReconstructable(candidates: Candidate[], onExplain?: (text: strin
  * Extract memory candidates from human text using rules.
  * Assistant text is used only as a weak signal (user prompts carry intent).
  */
-export function extractCandidates(turn: CapturedTurn, threshold = DEFAULT_VALUE_THRESHOLD): Candidate[] {
+export function extractCandidates(turn: CapturedTurn, threshold = DEFAULT_VALUE_THRESHOLD, counters?: { filtered?: number }): Candidate[] {
   const found: Candidate[] = []
 
   for (const rule of RULES) {
     for (const match of turn.human.matchAll(rule.re)) {
       const raw = match[0].trim()
       if (raw.length < 4) continue
+      if (!noiseGate(raw).ok) { if (counters) counters.filtered = (counters.filtered ?? 0) + 1; continue }
       const key = normalize(raw)
 
       // Drop near-duplicates: exact match, or one is a substring of the other.

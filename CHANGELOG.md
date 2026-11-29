@@ -4,6 +4,19 @@
 
 ---
 
+## v0.14.31 (2026-11-29) — 审查 v0.14.30 修复（#117~#123）
+
+- **#118（P1）** 多帧 zstd：会话文件为追加写多帧（实测 80 帧），`zstdDecompressSync` 只解首帧 → 新增 `decompressZstdFrames()` 按 magic 偏移逐帧解压拼接；smoke 用两帧文件验证。
+- **#119（P1）** 导入 O(n²)+阻塞事件循环：preview/run 共用 `collectImport()`，用 active 文本 Set 去重（不再逐条全表 `findDuplicate`），每会话/每 50 条写入 `setImmediate` 让出，进度 meta 实时更新。
+- **#117（P1）** 预览诚实：preview 与 run 同源（同去重集），`candidates === added`、`duplicates` 一致（smoke 断言）。
+- **#120（P2）** 噪声过滤数：`extractCandidates` 增加 filtered 计数器，预览 filtered 反映被噪声门拦截的候选（不再结构性为 0）。
+- **#121（P3）** `imported_sessions` 改独立表 + `INSERT OR IGNORE`（capture 不再整数组 JSON 读改写 meta）。
+- **#122（P3）** 记忆库错误态「重试」改为 `loadList()`（原来错接 loadInsights）。
+- **#123（P3）** 项目画像槽位补「已知陷阱」（lesson → slot，此前只进描述段）。
+- 回归：双 tsc / build / smoke（多帧 zstd、preview===added、filtered>0、已知陷阱槽位）/ noise-gate 5/5 / profile-aggregate / render-xss 全绿。
+
+---
+
 ## v0.14.30 (2026-11-29) — bug#116 锚点字段未暴露给面板（story#51 P1）
 
 - 根因：`typert-spec.ts` 的 `memorySchema` 未声明、`summarize()` 未输出 `anchor_file`/`anchor_topic` → strictCodec 剥离 → 抽屉锚点回显与「全部锚点」筛选真机永远为空（与 bug#59 同类）。

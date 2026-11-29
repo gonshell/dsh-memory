@@ -4,6 +4,7 @@
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { zstdDecompressSync } from 'node:zlib'
+import { diag } from './diag.ts'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import type { Context } from '@deepseek-ai/cordis'
@@ -32,6 +33,24 @@ export function userTextOf(events: readonly HistoryEvent[]): string {
     if (text) out += (out ? '\n' : '') + text
   }
   return out
+}
+
+/**
+ * #118：会话文件是**多帧** zstd（追加写，一帧一事件块）；zstdDecompressSync 只解首帧。
+ * 按 magic 偏移逐帧解压后拼接，恢复完整 JSONL。
+ */
+const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
+export function decompressZstdFrames(buf: Buffer): { text: string; frames: number } {
+  const offsets: number[] = []
+  let at = 0
+  while ((at = buf.indexOf(ZSTD_MAGIC, at)) !== -1) { offsets.push(at); at += 4 }
+  if (offsets.length <= 1) return { text: zstdDecompressSync(buf).toString('utf8'), frames: Math.max(1, offsets.length) }
+  const parts: string[] = []
+  for (let i = 0; i < offsets.length; i++) {
+    const end = i + 1 < offsets.length ? offsets[i + 1] : buf.length
+    try { parts.push(zstdDecompressSync(buf.subarray(offsets[i], end)).toString('utf8')) } catch { /* skip corrupt frame */ }
+  }
+  return { text: parts.join(''), frames: offsets.length }
 }
 
 /** 读取全部历史会话：优先平台服务（T77 路径A），否则 zstd 直读（路径B）。 */
@@ -70,7 +89,8 @@ export async function listHistorySessions(
   const sessions: HistorySession[] = []
   for (const file of files) {
     try {
-      const buf = file.endsWith('.zstd') ? zstdDecompressSync(readFileSync(file)) : readFileSync(file)
+      const raw = readFileSync(file)
+      const buf = file.endsWith('.zstd') ? Buffer.from(decompressZstdFrames(raw).text, 'utf8') : raw
       const events = buf.toString('utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l) as HistoryEvent & { id?: string; cwd?: string; createdAt?: number; version?: number } } catch { return null } }).filter(Boolean) as (HistoryEvent & { id?: string; cwd?: string; createdAt?: number })[]
       const header = events[0] ?? {}
       const id = String(header.id ?? file.split('/').slice(-2, -1)[0] ?? file)

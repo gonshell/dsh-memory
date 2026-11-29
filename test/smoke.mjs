@@ -995,13 +995,18 @@ assert.equal(validateProfileParagraph(emptyProj, { kind: 'project', scopeKey: '/
 const projTpl = renderProjectParagraph([{ name: '技术栈', value: 'SQLite、FTS5' }], ['FTS5 对版本号查询报错'])
 const projChecked = validateProfileParagraph(projTpl, { kind: 'project', scopeKey: '/x', labels: [{ name: '技术栈', value: 'SQLite、FTS5', evidence: 2, confidence: 'strong' }], pits: ['FTS5 对版本号查询报错'] })
 assert.equal(projChecked.ok, true, '#114: 项目模板兜底能过校验且保留已知陷阱')
+// bug#123：项目画像槽位必须包含「已知陷阱」（lesson → slot，而不只进描述段）
+svc.store.add({ text: '项目 FTS5 对版本号查询报错需转义，因此统一预处理', kind: 'lesson', scope_type: 'project', scope_key: '/root/dev/pit-proj' })
+const pitProf = noLlmRemote.getProfile()
+const pitProj = (pitProf.projects ?? []).find((p) => p.scopeKey === '/root/dev/pit-proj')
+assert.ok(pitProj && (pitProj.slots ?? []).some((sl) => Object.prototype.hasOwnProperty.call(sl, '已知陷阱')), 'bug#123: 项目槽位含已知陷阱')
 // R7 (DSH-19) 历史回填：平台路径（fake sessionPersistence）+ 预演/导入/撤销/dismiss + zstd 兜底
 const mkEvents = (text) => [{ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text }] } }]
 const fakePersistence = {
   list: async () => [{ header: { id: 'hist-1', cwd: '/root/dev/import-proj' } }, { header: { id: 'hist-2', cwd: '/' } }],
   open: async (id) => ({
     header: { id, cwd: id === 'hist-1' ? '/root/dev/import-proj' : '/' },
-    read: async () => ({ events: id === 'hist-1' ? mkEvents('决定统一使用 SQLite 存数据，因为零配置依赖。请复述这句话') : mkEvents('请以后每次都用 pnpm 管理依赖，谢谢') }),
+    read: async () => ({ events: id === 'hist-1' ? mkEvents('决定统一使用 SQLite 存数据，因为零配置依赖。请复述这句话') : mkEvents('决定统一使用 SQLite 存数据，因为零配置依赖。请以后每次都用 pnpm 管理依赖，谢谢') }),
     close: async () => {},
   }),
 }
@@ -1013,10 +1018,12 @@ assert.ok(st1.unimported >= 2 && st1.total >= 2, 'R7/T78: 未导入数统计')
 const pre = await importRemote.previewImport()
 assert.equal(pre.sessions, st1.unimported, 'R7/T45: 预览会话数')
 assert.ok(pre.candidates >= 1, 'R7/T45: 预览候选数')
+assert.ok(pre.filtered >= 1, 'bug#120: 预览噪声过滤数不再结构性为 0')
 assert.ok(pre.candidates >= 1, 'R7/T46: 候选来自陈述句')
 assert.ok(!svc.store.activeMemories().some((m) => m.text.includes('请复述')), 'R7/T46: 指令残句不入库（抽取前置 noiseGate）')
 const run = await importRemote.runImport()
-assert.ok(run.added >= 1 && run.batchId.startsWith('import-'), 'R7/T49: 导入写入并产生 batchId')
+assert.equal(run.added, pre.candidates, 'bug#117: preview.candidates === runImport.added（同一去重集）')
+assert.equal(run.duplicates, pre.duplicates, 'bug#117: duplicates 也一致')
 assert.ok(!svc.store.activeMemories().some((m) => m.text.includes('请复述')), 'R7/T46: 导入结果不含噪声指令句')
 assert.ok(svc.store.importedSessions().includes('hist-1'), 'R7/T78: imported_sessions 记账')
 assert.equal((await importRemote.getImportStatus()).unimported, 0, 'R7: 导入后未导入数归零')
@@ -1038,11 +1045,16 @@ const sessDir = histRoot + '/--proj--/session-hist-zstd'
 mkdirSync(sessDir, { recursive: true })
 const header = { type: 'session', version: 4, id: 'hist-zstd', cwd: '/root/dev/zstd-proj', createdAt: Date.now() }
 const ev = { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '决定统一使用 pnpm 管理依赖，因为团队一致' }] } }
-writeFileSync(sessDir + '/session.v4.jsonl.zstd', zstdCompressSync(Buffer.from(JSON.stringify(header) + '\n' + JSON.stringify(ev) + '\n')))
+// #118：真实会话为多帧 zstd（追加写）——两帧拼接，必须完整解压
+writeFileSync(sessDir + '/session.v4.jsonl.zstd', Buffer.concat([
+  zstdCompressSync(Buffer.from(JSON.stringify(header) + '\n')),
+  zstdCompressSync(Buffer.from(JSON.stringify(ev) + '\n')),
+]))
 process.env.DSH_MEMORY_SESSIONS_ROOT = histRoot
 const zstdRemote = new MemoryRemote({ reflect: { provide: () => () => {} }, get: () => undefined }, svc.store)
 const zst = await zstdRemote.getImportStatus()
 assert.equal(zst.source, 'zstd', 'T77/R7: 路径B zstd 兜底可读历史会话')
+assert.equal(zst.total, 1, 'bug#118: 多帧 zstd 会话可读（非首帧截断）')
 assert.ok(zst.total >= 1, 'T77/R7: zstd 路径统计会话数')
 delete process.env.DSH_MEMORY_SESSIONS_ROOT
 svc.store.close()

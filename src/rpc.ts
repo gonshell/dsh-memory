@@ -265,6 +265,8 @@ export class MemoryRemote extends TypertRemoteService {
     if (tests.size) conv.push(`测试用 ${[...tests.keys()].join('、')}`)
     if (fmts.size) conv.push(`格式化用 ${[...fmts.keys()].join('、')}`)
     if (conv.length) labels.push({ name: '团队约定', value: conv.join('、'), evidence: sum(pkgs) + sum(tests) + sum(fmts), confidence: 'strong' })
+    // #123：known_pit 作为独立槽位展示（此前只进描述段，项目卡片看不到「已知陷阱」）
+    if (pits.length) labels.push({ name: '已知陷阱', value: pits[0], evidence: pits.length, confidence: 'strong' })
     const template = renderProjectParagraph(labels, pits)
     const digest = profileDigest({ kind: 'project', scopeKey, labels, pits })
     return { name, path: scopeKey, labels, pits, template, digest }
@@ -503,10 +505,38 @@ export class MemoryRemote extends TypertRemoteService {
     return { sessions, source, imported, pending: sessions.filter((x) => !imported.has(x.id)) }
   }
 
-  private collectFromSession(sessionId: string, cwd: string | null, events: ReturnType<typeof userTextOf>) {
+  private collectFromSession(sessionId: string, cwd: string | null, events: ReturnType<typeof userTextOf>, counters?: { filtered?: number }) {
     const raw = sanitizeText(events)
     if (!raw) return [] as { text: string; kind: string; valueScore: number; anchorFile?: string | null; anchorTopic?: string | null }[]
-    return extractCandidates({ sessionId, turn: 0, cwd: cwd ?? undefined, human: raw, assistant: '', capturedAt: Date.now() }, this.service?.options.valueThreshold ?? 0.3)
+    return extractCandidates({ sessionId, turn: 0, cwd: cwd ?? undefined, human: raw, assistant: '', capturedAt: Date.now() }, this.service?.options.valueThreshold ?? 0.3, counters)
+  }
+
+  /**
+   * #117/#119：preview 与 run 共用**同一份**批次内累积去重集（库内 active 文本 + 本批已选），
+   * 且用 Set 替代逐条全表扫描；每处理若干候选/会话让出事件循环（T47 进度可观测）。
+   */
+  private async collectImport(onProgress?: (scanned: number, total: number) => void) {
+    const { pending, source } = await this.scanHistory()
+    const norm = (t: string) => t.trim().toLowerCase().replace(/\s+/g, ' ')
+    const seen = new Set(this.store.activeMemories().map((m) => norm(m.text)))
+    const items: { session: { id: string; cwd: string | null }; c: { text: string; kind: string; valueScore: number; anchorFile?: string | null; anchorTopic?: string | null } }[] = []
+    let filtered = 0
+    let duplicates = 0
+    let scanned = 0
+    for (const session of pending) {
+      const counters: { filtered?: number } = {}
+      for (const c of this.collectFromSession(session.id, session.cwd, userTextOf(session.events), counters)) {
+        const key = norm(c.text)
+        if (seen.has(key)) { duplicates++; continue }
+        seen.add(key)
+        items.push({ session, c })
+      }
+      filtered += counters.filtered ?? 0
+      scanned++
+      onProgress?.(scanned, pending.length)
+      await new Promise((r) => setImmediate(r))
+    }
+    return { pending, source, items, filtered, duplicates }
   }
 
   /** T78：未导入会话数 + 首次提示状态 + 进度（供轮询）。 */
@@ -527,59 +557,40 @@ export class MemoryRemote extends TypertRemoteService {
     }
   }
 
-  /** T81: 预演（dryRun）——只统计候选/噪声/重复，不写库（约束2）。 */
+  /** T81/T45：预演（dryRun）——与 run 共用去重集，candidates===added；不写库（约束2）。 */
   async previewImport() {
-    const { pending } = await this.scanHistory()
-    let candidates = 0
-    let filtered = 0
-    let duplicates = 0
-    for (const session of pending) {
-      for (const c of this.collectFromSession(session.id, session.cwd, userTextOf(session.events))) {
-        if (!noiseGate(c.text).ok) { filtered++; continue }
-        if (this.store.findDuplicate(c.text)) { duplicates++; continue }
-        candidates++
-      }
-    }
-    diag('import/preview', { sessions: pending.length, candidates, filtered, duplicates })
-    return { sessions: pending.length, candidates, filtered, duplicates }
+    const r = await this.collectImport()
+    diag('import/preview', { sessions: r.pending.length, candidates: r.items.length, filtered: r.filtered, duplicates: r.duplicates })
+    return { sessions: r.pending.length, candidates: r.items.length, filtered: r.filtered, duplicates: r.duplicates }
   }
 
-  /** T81: 批量导入（apply）——noiseGate 必过滤、去重、meta 记账、批次可撤销。 */
+  /** T81/T47：批量导入（apply）——与 preview 同一去重集；分批写库并让出事件循环。 */
   async runImport() {
-    const { pending } = await this.scanHistory()
     const batchId = `import-${Date.now()}`
+    const total = (await this.scanHistory()).pending.length
+    this.store.setMeta('import_progress', { running: true, scanned: 0, total })
+    const r = await this.collectImport((scanned, total2) => {
+      this.store.setMeta('import_progress', { running: true, scanned, total: total2 })
+    })
     const ids: number[] = []
-    let filtered = 0
-    let duplicates = 0
-    let scanned = 0
-    this.store.setMeta('import_progress', { running: true, scanned: 0, total: pending.length })
-    for (const session of pending) {
+    for (let i = 0; i < r.items.length; i++) {
+      const { session, c } = r.items[i]
       const scope = resolveMemoryScope(session.cwd)
-      for (const c of this.collectFromSession(session.id, session.cwd, userTextOf(session.events))) {
-        if (!noiseGate(c.text).ok) { filtered++; continue }
-        if (this.store.findDuplicate(c.text)) { duplicates++; continue }
-        const id = this.store.add({
-          text: c.text,
-          kind: c.kind as never,
-          scope_type: scope.scope_type,
-          scope_key: scope.scope_key,
-          source_session: session.id,
-          value_score: c.valueScore,
-          anchor_file: c.anchorFile ?? null,
-          anchor_topic: c.anchorTopic ?? null,
-          origin: 'auto',
-        })
-        ids.push(id)
-      }
-      this.store.markSessionImported(session.id)
-      scanned++
-      this.store.setMeta('import_progress', { running: true, scanned, total: pending.length })
+      const id = this.store.add({
+        text: c.text, kind: c.kind as never,
+        scope_type: scope.scope_type, scope_key: scope.scope_key,
+        source_session: session.id, value_score: c.valueScore,
+        anchor_file: c.anchorFile ?? null, anchor_topic: c.anchorTopic ?? null, origin: 'auto',
+      })
+      ids.push(id)
+      if (i % 50 === 0) await new Promise((res) => setImmediate(res))
     }
+    for (const session of r.pending) this.store.markSessionImported(session.id)
     this.store.setMeta('last_import_at', Date.now())
-    this.store.setMeta('import_progress', { running: false, scanned, total: pending.length })
-    this.store.setMeta(`import_batch:${batchId}`, { ids, sessions: pending.map((x) => x.id) })
-    diag('import/applied', { batchId, sessions: pending.length, added: ids.length, filtered, duplicates })
-    return { batchId, sessions: pending.length, added: ids.length, filtered, duplicates }
+    this.store.setMeta('import_progress', { running: false, scanned: r.pending.length, total })
+    this.store.setMeta(`import_batch:${batchId}`, { ids, sessions: r.pending.map((x) => x.id) })
+    diag('import/applied', { batchId, sessions: r.pending.length, added: ids.length, filtered: r.filtered, duplicates: r.duplicates })
+    return { batchId, sessions: r.pending.length, added: ids.length, filtered: r.filtered, duplicates: r.duplicates }
   }
 
   /** T49: 整批撤销（软删除 + 解除 session 导入标记，允许再次导入）。 */

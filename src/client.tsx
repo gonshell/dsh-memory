@@ -719,7 +719,7 @@ function LibraryView() {
         </div>
       </div>
     </div> : null}
-    {s.error ? <p className="dsh-memory__error" role="alert">记忆服务暂不可用：{s.error} <button type="button" className="dsh-memory__link" onClick={() => void loadInsights()}>重试</button></p> : null}
+    {s.error ? <p className="dsh-memory__error" role="alert">记忆服务暂不可用：{s.error} <button type="button" className="dsh-memory__link" onClick={() => void loadList()}>重试</button></p> : null}
     {s.mode === 'test' ? <TestBar /> : <>
       {s.loading ? <p>正在读取记忆…</p> : null}
       {!s.loading && s.items.length === 0 && !s.error ? <p className="dsh-memory__empty">还没有记忆，去会话里试试 memory_add。</p> : null}

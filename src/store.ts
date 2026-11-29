@@ -111,6 +111,11 @@ CREATE TABLE IF NOT EXISTS reviews (
   used_in_answer INTEGER DEFAULT 0,
   score_snapshot TEXT
 );
+-- #121: imported sessions as a table (capture must not rewrite a JSON array every turn).
+CREATE TABLE IF NOT EXISTS imported_sessions (
+  session_id TEXT PRIMARY KEY,
+  at INTEGER NOT NULL
+);
 -- R7 (DSH-19): import bookkeeping meta (imported_sessions / dismissed / last_import_at / batch / progress).
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
@@ -627,21 +632,18 @@ export class MemoryStore {
 
   /** R7: session ids already imported (or captured live). */
   importedSessions(): string[] {
-    const v = this.getMeta('imported_sessions')
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+    return (this.db.prepare('SELECT session_id FROM imported_sessions ORDER BY at').all() as { session_id: string }[]).map((r) => r.session_id)
   }
 
   markSessionImported(sessionId: string): void {
     if (!sessionId) return
-    const list = this.importedSessions()
-    if (list.includes(sessionId)) return
-    list.push(sessionId)
-    this.setMeta('imported_sessions', list)
+    this.db.prepare('INSERT OR IGNORE INTO imported_sessions (session_id, at) VALUES (?, ?)').run(sessionId, Date.now())
   }
 
   unmarkSessions(sessionIds: string[]): void {
-    const drop = new Set(sessionIds)
-    this.setMeta('imported_sessions', this.importedSessions().filter((id) => !drop.has(id)))
+    if (!sessionIds.length) return
+    const stmt = this.db.prepare('DELETE FROM imported_sessions WHERE session_id = ?')
+    for (const id of sessionIds) stmt.run(id)
   }
 
   /** T72（DSH-18 §2.4）: 画像描述段缓存（kind='user'|'project'，project 按 scope_key 分域）。 */
