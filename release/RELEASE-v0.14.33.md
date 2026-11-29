@@ -12,6 +12,7 @@ owner: AI-开发者
 ## 发布记录
 - ZenTao **release#1 · v0.14.33**：build#22，releasedDate `2026-11-29 14:58:03`，status normal
 - 发布前 S3 回归：testtask#7「v0.14.33 发布前回归（S3 自提测）」通过
+- **发布后 S4 回归：testtask#8「v0.14.33 发布后回归」9/9 全通过**（CRUD/注入召回/画像/整理/R7 导入/锚点/安全数据/UIUE/smoke；G1 三个“看似异常”经核对均为设计正确）
 
 ## 依据
 - 审查：REVIEW-2026-11-29-v0.14.33 **approved**（#127 修复 + runImport finally + id 回退口径，均独立复验通过；无 P1/P2 残留；门禁放行 release 候选）
