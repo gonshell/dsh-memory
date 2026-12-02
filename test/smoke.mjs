@@ -1269,6 +1269,11 @@ for (const h of ['团队约定：这样改对不对？', '团队约定：这个�
   const cs = extractCandidates({ sessionId: 'q', turn: 0, human: h, assistant: '收到', capturedAt: Date.now() }, 0.3)
   assert.ok(cs.length === 0 || cs.every((c) => !noiseGate(c.text).ok), `#151: 约定疑问句候选不得入库 ${h}`)
 }
+// #153：合法约定陈述不得被内部疑问词误拦（URL ?debug、哪个/多少）
+for (const h of ['团队约定：接口地址后缀支持 ?debug=1 参数', '团队约定：定位慢查询时先看哪个环节耗时最长', '团队约定：连接池大小设为多少由压测决定']) {
+  const cs = extractCandidates({ sessionId: 'ok', turn: 0, human: h, assistant: '收到', capturedAt: Date.now() }, 0.3)
+  assert.ok(cs.some((c) => noiseGate(c.text).ok), `#153: 合法约定陈述应可入库 ${h}`)
+}
 
 // #148：rewriteText 后重置 noise_checked_at，下一轮重新判定
 svc.store.setConsolidationConfig({ switches: { verify: false, merge: false, anchor: false, noise: true } })
