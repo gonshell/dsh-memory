@@ -29,3 +29,12 @@ dsh plugin --profile web list                      # 确认已装
 ## 回归入口（v0.14.26+）
 - `pnpm test`：smoke + render-xss（XSS 渲染守卫）
 - `pnpm test:all`：再加 noise-gate + profile-aggregate
+
+
+## 发布前检查（#150/#152）
+```bash
+pnpm build
+npm pack --pack-destination artifacts
+pnpm preflight artifacts/dsh-memory-<version>.tgz   # 期望输出 preflight: PASS
+```
+检查项：tgz 不含 .db/seed/wal、dist 完整、tgz 版本=仓库版本、src/scripts 无测试路径、全新临时库为空、当前库测试残留告警。

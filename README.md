@@ -59,6 +59,7 @@ npx tsc -p tsconfig.json && npx tsc -p tsconfig.client.json
 pnpm build
 pnpm test            # smoke + render-xss
 pnpm test:all        # + noise-gate + profile-aggregate
+pnpm preflight        # 发布前检查（tgz/空库/测试残留）
 ```
 
 ## Layout
