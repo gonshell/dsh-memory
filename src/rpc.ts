@@ -15,7 +15,7 @@ import { extractCandidates } from './extract.ts'
 import { noiseGate } from './noise.ts'
 import { sanitizeText } from './capture.ts'
 import { resolveMemoryScope } from './scope.ts'
-import { createLlmCaller, llmRuntimeState, resolveConsolidateEnabled, type LlmCaller } from './llm-call.ts'
+import { createLlmCaller, llmRuntimeState, resolveConsolidateEnabled, resolveExtractMode, type LlmCaller } from './llm-call.ts'
 /** T72/#102：Cordis reflect.get 读取服务（豁免 inject 要求；strict 默认 true，仅返回 active 提供者）。 */
 type LlmLike = {
   stream?: (options: unknown) => AsyncIterable<unknown>
@@ -149,7 +149,7 @@ export class MemoryRemote extends TypertRemoteService {
       custom,
       providers: providers.map((p) => ({ id: p.id, models: p.models.length })),
     })
-    return { current, source, defaultRoute, providers, custom, consolidate: this.currentLlm().consolidate === true, extractMode: this.service?.options.extractMode ?? 'llm' }
+    return { current, source, defaultRoute, providers, custom, consolidate: this.currentLlm().consolidate === true, extractMode: resolveExtractMode(this.service?.options.extractMode) }
   }
 
   /**

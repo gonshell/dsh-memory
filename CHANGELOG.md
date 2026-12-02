@@ -4,6 +4,15 @@
 
 ---
 
+## v0.14.38 (2026-12-02) — 复审 v0.14.37 修复（#134）
+
+- **#134（P2）** `getLlmOptions().extractMode` 改用 `resolveExtractMode()`（运行时 override）——`setExtractMode` 后面板开关即时更新、可再次切回 LLM，不再显示启动值。
+- smoke 增加断言：`setExtractMode('regex')` 后 `getLlmOptions().extractMode === 'regex'`。
+- #135（P3，story#52 verify 编号）留待产品更新 verify 文案（AC52.1~6 见 `docs/tech/TECH-T86-T88-llm-extract.md` §1）。
+- 回归：双 tsc / build / smoke / noise-gate / profile-aggregate / render-xss 全绿。
+
+---
+
 ## v0.14.37 (2026-12-02) — R1.4 评审修复（#129~#133）
 
 - **#129（P2）** 纯工具轮跳过：`shouldExtractWithLlm` 增加 `assistant` 空文本判定（无可见助手回复的纯工具轮不调 LLM）。
