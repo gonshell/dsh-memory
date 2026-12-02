@@ -356,6 +356,10 @@ assert.equal(looksLikeInstruction('回答风格保持简洁，不要长篇大论
 for (const t of ['性能瓶颈在 SQLite 单写', '可以零配置运行，适合本地工具', '功能开关放在面板右侧', '可能需要在 CI 加缓存', '看一下日志就知道原因', '排查问题先复现再定位', '核对字段名与类型定义', '试试把缓存关掉看看', '测试用 Vitest', '调用前必须 flush，否则可能丢数据', '保存前要校验长度']) {
   assert.equal(looksLikeInstruction(t), false, `#137: 价值记忆不误判 ${t}`)
 }
+// #138：更广价值语料反例（审查 8 条 + 陈述性短语）
+for (const t of ['可以实现零依赖部署，适合内网工具', '可以改进查询性能，减少全表扫描', '能改造现有实现以支持增量同步', '可以修改配置切换模型路由', '能复用现有缓存层，不必重新实现', '可以确认这个方案在低配机器上可行', '你看这里有个坑，FTS5 需要先转义', '你看日志时应关注 seq 连续性', '请注意并发安全', '请勿删除该文件', '请确保先备份', '麻烦的是配置项太多', '帮我函数签名整理一下']) {
+  assert.equal(looksLikeInstruction(t), false, `#138: 价值记忆不误判 ${t}`)
+}
 assert.equal(looksLikeInstruction('决定统一使用 pnpm 管理依赖'), false, '#136: 决策陈述不误判')
 
 // T75 修正：偏好陈述即使含动词也不得被 LLM 判为噪声
@@ -387,6 +391,16 @@ const valueRes = await runConsolidation(svc.store, verifySess, Date.now(), true,
 }))
 assert.ok(!valueRes.noiseMarked.includes(valueMem), '#137: 价值记忆不被规则兜底误标')
 assert.equal(svc.store.get(valueMem).noise, 0, '#137: 价值记忆 noise=0')
+const v138a = svc.store.add({ text: '可以实现零依赖部署，适合内网工具', kind: 'semantic', value_score: 0.8 })
+const v138b = svc.store.add({ text: '你看这里有个坑，FTS5 需要先转义', kind: 'lesson', value_score: 0.8 })
+const v138Res = await runConsolidation(svc.store, verifySess, Date.now(), true, fakeConsolidateCaller((req) => {
+  if (req.purpose === 'memory-noise') return { isInstruction: false, reason: '价值陈述' }
+  if (req.purpose === 'memory-anchor') return { topic: '' }
+  if (req.purpose === 'memory-merge') return { isSame: false, merged: '' }
+  return { problem: '无', suggested: '', reason: '一致' }
+}))
+assert.ok(!v138Res.noiseMarked.includes(v138a) && !v138Res.noiseMarked.includes(v138b), '#138: 价值记忆不被规则兜底误标')
+assert.equal(svc.store.get(v138a).noise + svc.store.get(v138b).noise, 0, '#138: 价值记忆 noise=0')
 // T62：主题抽取走 LLM（2~12 字），file 锚定仍由正则
 llmPurposes.length = 0
 const anchorMem = svc.store.add({ text: '数据库迁移方案需要分批执行', kind: 'semantic' })
