@@ -4,6 +4,14 @@
 
 ---
 
+## v0.14.39 (2026-12-02) — T75 委婉指令漏判修复（#136）
+
+- **#136（P1）** 层2 噪声判定新增**规则兜底** `looksLikeInstruction()`：命中委婉/口语化请求（能/可以/麻烦/帮我/看下/检查/确认下/对不对/怎么回事 等）即标噪声，不依赖 LLM 判定；偏好/决策句（INTENT_RE）豁免。`NOISE_SYSTEM` 同步增补「疑问式/委婉请求也是指令」示例与「任何要求助手执行动作的句子→true」规则。
+- smoke 新增：4 条委婉指令识别为真、偏好/决策不误判、**LLM 误判 false 时规则兜底仍标噪声**（对应 case_149）。
+- 回归：双 tsc / build / smoke / noise-gate / profile-aggregate / render-xss 全绿。
+
+---
+
 ## v0.14.38 (2026-12-02) — 复审 v0.14.37 修复（#134）
 
 - **#134（P2）** `getLlmOptions().extractMode` 改用 `resolveExtractMode()`（运行时 override）——`setExtractMode` 后面板开关即时更新、可再次切回 LLM，不再显示启动值。

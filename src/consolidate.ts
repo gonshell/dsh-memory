@@ -15,6 +15,7 @@ import type { MemoryStore, MemoryRow } from './store.ts'
 import { extractFileAnchors } from './capture.ts'
 import type { LlmCaller } from './llm-call.ts'
 import { charLen, fabricatedTool } from './llm-guard.ts'
+import { looksLikeInstruction } from './noise.ts'
 import {
   VERIFY_SYSTEM, MERGE_SYSTEM, ANCHOR_SYSTEM, NOISE_SYSTEM,
   buildVerifyInput, buildMergeInput, buildAnchorInput, buildNoiseInput,
@@ -197,6 +198,16 @@ export async function runConsolidation(
       if (calls >= NOISE_LLM_CAP) break
       // T75 修正：偏好/约定类记忆永不判为噪声（避免「回答风格保持简洁」被误杀）
       if (m.kind === 'preference') continue
+      // #136：委婉/口语化指令的规则兜底——LLM 漏判时仍按指令处理（如「能检查一下这个配置吗」）
+      if (looksLikeInstruction(m.text)) {
+        const before = store.get(m.id)
+        const ok = writing ? store.markNoise(m.id, now) : true
+        if (ok) {
+          audit(m.id, 'noise', '规则兜底：委婉/口语化指令句式（层2）', before, store.get(m.id))
+          result.noiseMarked.push(m.id)
+        }
+        continue
+      }
       const judged = await caller.json({
         purpose: 'memory-noise', system: NOISE_SYSTEM,
         input: buildNoiseInput(m.text), maxTokens: 60, temperature: 0.2,

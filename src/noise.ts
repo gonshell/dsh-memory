@@ -16,6 +16,9 @@ const NOISE_QUESTION_RE = /[?？]\s*$|(?:吗|呢)[?？]?\s*$|如何|怎么|什�
 const INTENT_RE = /(决定|以后|总是|统一|从现在起|偏好|不要再用)/
 // SPEC §4.1 rule 4 (BUG #73: 原实现过宽——限制到 SPEC 举出的残句特征).
 const NOISE_DANGLE_RE = /"[^"]*$|之类"/
+/** T75/#136：委婉/口语化请求（疑问式请求、软性祈使）——层2 规则兜底，防 LLM 漏判。 */
+const NOISE_POLITE_RE = /(能|可以|能否|可否|麻烦|帮忙|帮我|你看|您看|看一下|看看|查一下|检查|确认下|确认一下|核对|排查|试一下|复述|说出|有没有问题|对不对|怎么回事)/
+
 /** SPEC §4.1 rule 2 的动词表（逐字）。 */
 const NOISE_REQUEST_RE = /(复述|说出|明确(?:说|复述)|检查|测试|调用|保存|原样|能否|可否)/
 
@@ -25,6 +28,15 @@ export interface NoiseGateResult {
   /** Human-readable reason (AC3 判据可解释). */
   reason?: string
   rule?: 'imperative' | 'request-verb' | 'question' | 'dangling-quote'
+}
+
+/**
+ * T75/#136：层2 规则兜底——判断文本是否像「向助手发起的指令/请求」（含委婉句式）。
+ * 偏好/约定句（INTENT_RE）豁免；用于 LLM 漏判时强制标记噪声。
+ */
+export function looksLikeInstruction(text: string): boolean {
+  if (INTENT_RE.test(text)) return false
+  return NOISE_IMPERATIVE_RE.test(text) || NOISE_REQUEST_RE.test(text) || NOISE_QUESTION_RE.test(text) || NOISE_POLITE_RE.test(text)
 }
 
 /** T46: gate one candidate text. Pure function, no IO. */

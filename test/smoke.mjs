@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
 import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
-import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, resolveConsolidateEnabled, GATEWAY_METHODS, NO_ARG_METHODS, resolveMemoryScope, decompressZstdFrames, resolveExtractMode } from '../dist/index.mjs'
+import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, resolveConsolidateEnabled, GATEWAY_METHODS, NO_ARG_METHODS, resolveMemoryScope, decompressZstdFrames, resolveExtractMode, looksLikeInstruction } from '../dist/index.mjs'
 import { profileDigest, validateProfileParagraph, profileDescCacheValid, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProfileParagraph, renderProjectParagraph } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 import { EXTRACT_SYSTEM, validateExtraction, shouldExtractWithLlm, buildExtractInput, extractTurnMemories } from '../dist/index.mjs'
@@ -347,6 +347,13 @@ const noiseRes = await runConsolidation(svc.store, verifySess, Date.now(), true,
 assert.ok(llmPurposes.includes('memory-noise'), 'T75: 噪声层2 调用 LLM（purpose=memory-noise）')
 assert.ok(noiseRes.noiseMarked.includes(noiseMem), 'T75: 指令句被标记为噪声')
 assert.equal(svc.store.get(noiseMem).noise, 1, 'T75: noise=1 落库')
+// #136：委婉/口语化指令识别（规则兜底；LLM 漏判时仍标噪声）
+for (const t of ['能检查一下这个配置吗', '可以帮我看看这段代码有没有问题吗', '麻烦确认下这个接口返回值对不对', '你看下这个报错是怎么回事', '请复述上面这句话']) {
+  assert.equal(looksLikeInstruction(t), true, `#136: 委婉指令识别 ${t}`)
+}
+assert.equal(looksLikeInstruction('回答风格保持简洁，不要长篇大论'), false, '#136: 偏好陈述不误判')
+assert.equal(looksLikeInstruction('决定统一使用 pnpm 管理依赖'), false, '#136: 决策陈述不误判')
+
 // T75 修正：偏好陈述即使含动词也不得被 LLM 判为噪声
 const prefSafe = svc.store.add({ text: '回答风格保持简洁，不要长篇大论', kind: 'preference' })
 const prefRes = await runConsolidation(svc.store, verifySess, Date.now(), true, fakeConsolidateCaller((req) => {
@@ -357,6 +364,16 @@ const prefRes = await runConsolidation(svc.store, verifySess, Date.now(), true, 
 }))
 assert.ok(!prefRes.noiseMarked.includes(prefSafe), 'T75 修正: preference 不会被噪声层2标记')
 assert.equal(svc.store.get(prefSafe).noise, 0, 'T75 修正: preference noise 保持 0')
+// #136：LLM 把委婉指令误判为 false 时，规则兜底仍应标噪声（case_149）
+const politeMem = svc.store.add({ text: '能检查一下这个配置吗', kind: 'semantic' })
+const politeRes = await runConsolidation(svc.store, verifySess, Date.now(), true, fakeConsolidateCaller((req) => {
+  if (req.purpose === 'memory-noise') return { isInstruction: false, reason: 'LLM 误判为 false' }
+  if (req.purpose === 'memory-anchor') return { topic: '' }
+  if (req.purpose === 'memory-merge') return { isSame: false, merged: '' }
+  return { problem: '无', suggested: '', reason: '一致' }
+}))
+assert.ok(politeRes.noiseMarked.includes(politeMem), '#136: LLM 漏判委婉指令时规则兜底标记噪声')
+assert.equal(svc.store.get(politeMem).noise, 1, '#136: 委婉指令 noise=1 落库（case_149）')
 // T62：主题抽取走 LLM（2~12 字），file 锚定仍由正则
 llmPurposes.length = 0
 const anchorMem = svc.store.add({ text: '数据库迁移方案需要分批执行', kind: 'semantic' })
