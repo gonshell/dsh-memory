@@ -277,6 +277,14 @@ export function createMemoryRemoteInfo() {
           z.object({ ok: z.literal(false), error: z.object({ message: z.string() }) }),
         ]) },
       },
+      'dsh-memory/setExtractMode': {
+        service: 'memoryRemote', description: 'T88: switch extraction mode (llm|regex) — runtime immediate + patch persistence.',
+        implementation: 'setExtractMode', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ mode: z.enum(['llm', 'regex']).optional() }), 'dsh-memory/types#SetExtractModeInput'),
+          strictCodec: codec(() => z.object({ mode: z.enum(['llm', 'regex']).optional() }).strict(), 'dsh-memory/types#SetExtractModeInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#SetExtractModeResult', create: () => z.object({ ok: z.boolean(), persisted: z.boolean() }) },
+      },
       'dsh-memory/setLlmConsolidate': {
         service: 'memoryRemote', description: '#109: enable/disable LLM-based consolidation capabilities (persisted to profile patch).',
         implementation: 'setLlmConsolidate', invocation: { kind: 'direct' },

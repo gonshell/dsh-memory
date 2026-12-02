@@ -10,11 +10,11 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { resolveConfig, readVolatileString, readVolatileBoolean, Config, type MemoryConfig } from './config.ts'
 import { defaultDbPath, openStore, type MemoryKind, type ScopeType } from './store.ts'
 import { MemoryService , escapeUnsafeText } from './service.ts'
-import { registerCapture } from './capture.ts'
+import { registerCapture, type CapturedTurn } from './capture.ts'
 import { extractCandidates } from './extract.ts'
 import { registerFirstTurnInjection } from './inject.ts'
 import { registerMemoryRemote, MemoryRemote, probeLlm } from './rpc.ts'
-import { createLlmCaller, resolveConsolidateEnabled } from './llm-call.ts'
+import { createLlmCaller, resolveConsolidateEnabled, resolveExtractMode } from './llm-call.ts'
 import { registerHttpRoutes } from './http.ts'
 import { runConsolidation } from './consolidate.ts'
 import { extractTurnMemories, createExtractCaller } from './llm-extract.ts'
@@ -285,44 +285,58 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
   let captureDispose: (() => boolean) | undefined
   const AUTO_THRESHOLD = 30 // 原型「累积 30 条新记忆时后台运行」
   if (options.capture) {
+    // T86/T87/T88: 抽取 worker（#132 串行、fail-open）
+    const extractQueue: CapturedTurn[] = []
+    let extractBusy = false
+    async function runExtract(turn: CapturedTurn) {
+      // T86（DSH-18 §2.13）：LLM 抽取（替换规则，失败降级 extractCandidates）
+      const extractCaller = options.llmProfile
+        ? createExtractCaller(ctx, {
+            enabled: true,
+            provider: readVolatileString((config as MemoryConfig).llmProvider) ?? options.llmProvider,
+            model: readVolatileString((config as MemoryConfig).llmModel) ?? options.llmModel,
+          })
+        : null
+      const extracted = await extractTurnMemories(turn, { mode: resolveExtractMode(options.extractMode), caller: extractCaller, threshold: options.valueThreshold })
+      diag('extract/turn', { source: extracted.source, count: extracted.candidates.length })
+      for (const c of extracted.candidates) {
+        if (!noiseGate(c.text).ok) continue
+        // BUG #12: semantic-equivalent merge instead of duplicate insert.
+        const dup = mem.store.findDuplicate(c.text)
+        if (dup) { mem.store.mergeDuplicate(dup.id); continue }
+        // T63 (SPEC §3.1): project = DSH workspace。判定抽到 resolveMemoryScope
+        const scope = resolveMemoryScope(turn.cwd)
+        mem.store.add({
+          text: c.text,
+          kind: c.kind,
+          scope_type: scope.scope_type,
+          scope_key: scope.scope_key,
+          value_score: c.valueScore,
+          source_session: turn.sessionId,
+          source_event_seq: turn.turn,
+          anchor_file: c.anchorFile,
+          anchor_topic: c.anchorTopic,
+        })
+      }
+      // R7 (DSH-19 §5)：实时捕获到的会话也要记入 imported_sessions
+      try { mem.store.markSessionImported(turn.sessionId) } catch { /* fail-open */ }
+    }
+    async function pumpExtract() {
+      if (extractBusy) return
+      extractBusy = true
+      try {
+        while (extractQueue.length) {
+          const t = extractQueue.shift()!
+          try { await runExtract(t) } catch { /* fail-open：抽取失败不影响 Agent */ }
+        }
+      } finally { extractBusy = false }
+    }
     captureDispose = registerCapture(
       ctx,
-      async (turn) => {
-        // T86（DSH-18 §2.13）：LLM 抽取（替换规则，失败降级 extractCandidates）
-        const extractCaller = options.llmProfile
-          ? createExtractCaller(ctx, {
-              enabled: true,
-              provider: readVolatileString((config as MemoryConfig).llmProvider) ?? options.llmProvider,
-              model: readVolatileString((config as MemoryConfig).llmModel) ?? options.llmModel,
-            })
-          : null
-        const extracted = await extractTurnMemories(turn, { mode: options.extractMode, caller: extractCaller, threshold: options.valueThreshold })
-        diag('extract/turn', { source: extracted.source, count: extracted.candidates.length })
-        for (const c of extracted.candidates) {
-          if (!noiseGate(c.text).ok) continue
-          // BUG #12: semantic-equivalent merge instead of duplicate insert.
-          const dup = mem.store.findDuplicate(c.text)
-          if (dup) { mem.store.mergeDuplicate(dup.id); continue }
-          // T63 (SPEC §3.1): project = DSH workspace。判定抽到 resolveMemoryScope
-          // （纯函数，smoke 可断言，见 bug #58）：cwd 落在项目目录 → scope_type='project'、
-          // scope_key=该目录；无 cwd / 根目录 → user scope。
-          const scope = resolveMemoryScope(turn.cwd)
-          mem.store.add({
-            text: c.text,
-            kind: c.kind,
-            scope_type: scope.scope_type,
-            scope_key: scope.scope_key,
-            value_score: c.valueScore,
-            source_session: turn.sessionId,
-            // BUG #38: record the turn number as the source event ordinal.
-            source_event_seq: turn.turn,
-            // T41 (story #40): navigation anchors captured at extraction.
-            anchor_file: c.anchorFile,
-            anchor_topic: c.anchorTopic,
-          })
-        }
-        // R7 (DSH-19 §5)：实时捕获到的会话也要记入 imported_sessions，避免被算成「未导入」
-        try { mem.store.markSessionImported(turn.sessionId) } catch { /* fail-open */ }
+      (turn) => {
+        // #132：抽取调用串行化（单 worker 队列），避免快速连续对话叠加多个 8s LLM 调用
+        extractQueue.push(turn)
+        void pumpExtract()
       },
       () => { /* fail-open: never let capture errors reach the Agent */ },
       // BUG #10: turn-end usage confirmation -> reinforce only memories that
@@ -432,7 +446,7 @@ export { resolveMemoryScope } from './scope.ts'
 export { reinforceStability, REINFORCE_CAP } from './decay.ts'
 export { firstTurnQuery } from './inject.ts'
 export { MemoryRemote, probeLlm } from './rpc.ts'
-export { resolveConsolidateEnabled, llmRuntimeState } from './llm-call.ts'
+export { resolveConsolidateEnabled, resolveExtractMode, llmRuntimeState } from './llm-call.ts'
 export { decompressZstdFrames } from './history.ts'
 export { EXTRACT_SYSTEM, validateExtraction, shouldExtractWithLlm, buildExtractInput, extractTurnMemories, toCandidates } from './llm-extract.ts'
 export { createMemoryRemoteInfo } from './typert-spec.ts'

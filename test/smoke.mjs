@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
 import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
-import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, resolveConsolidateEnabled, GATEWAY_METHODS, NO_ARG_METHODS, resolveMemoryScope, decompressZstdFrames } from '../dist/index.mjs'
+import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, resolveConsolidateEnabled, GATEWAY_METHODS, NO_ARG_METHODS, resolveMemoryScope, decompressZstdFrames, resolveExtractMode } from '../dist/index.mjs'
 import { profileDigest, validateProfileParagraph, profileDescCacheValid, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProfileParagraph, renderProjectParagraph } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 import { EXTRACT_SYSTEM, validateExtraction, shouldExtractWithLlm, buildExtractInput, extractTurnMemories } from '../dist/index.mjs'
@@ -694,7 +694,7 @@ const info = { descriptors: TYPERT.invocations }
 assert.equal(TYPERT.package, 'dsh-memory')
 assert.equal(TYPERT.face, 'host')
 assert.ok(reflectProvides.memoryRemote, 'memoryRemote service provided via reflect.provide')
-assert.equal(info.descriptors.length, 31) // +5 T78/T81 import endpoints +consolidate +applyConsolidate +generateProfileParagraph +getLlmOptions +setLlmRoute +setLlmConsolidate +setMemoryAnchor +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
+assert.equal(info.descriptors.length, 32) // +5 T78/T81 import endpoints +consolidate +applyConsolidate +generateProfileParagraph +getLlmOptions +setLlmRoute +setLlmConsolidate +setMemoryAnchor +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
 // endpoint coverage asserted via allDescriptors above
 const remote = new MemoryRemote(svc.ctx ?? { reflect: { provide: () => () => {} } }, svc.store)
 const listed = remote.listMemories({ page: 1, pageSize: 10 })
@@ -768,8 +768,8 @@ assert.deepEqual(allDescriptors, [
     'dsh-memory/getVersion', 'dsh-memory/listMemories', 'dsh-memory/mutateMemory',
     'dsh-memory/previewImport', 'dsh-memory/previewRecall', 'dsh-memory/profileConfirmSlot', 'dsh-memory/profileEdit',
     'dsh-memory/profileIgnoreSlot', 'dsh-memory/rollback', 'dsh-memory/runImport', 'dsh-memory/setConsolidationConfig',
-    'dsh-memory/setLlmConsolidate', 'dsh-memory/setLlmRoute', 'dsh-memory/setMemoryAnchor', 'dsh-memory/undoImport',
-], 'all 31 endpoints claimed by Typert descriptors (gateway dispatch)')
+    'dsh-memory/setExtractMode', 'dsh-memory/setLlmConsolidate', 'dsh-memory/setLlmRoute', 'dsh-memory/setMemoryAnchor', 'dsh-memory/undoImport',
+], 'all 32 endpoints claimed by Typert descriptors (gateway dispatch)')
 // BUG #76: single source of truth — client routing sets must equal descriptors.
 assert.deepEqual([...GATEWAY_METHODS].sort(), TYPERT.invocations.map(d => d.method).sort(), 'GATEWAY_METHODS === typert descriptors')
 assert.deepEqual([...NO_ARG_METHODS].sort(), TYPERT.invocations.filter(d => d.parameters.length === 0).map(d => d.method).sort(), 'NO_ARG_METHODS === zero-param descriptors')
@@ -1094,7 +1094,8 @@ assert.equal(validateExtraction({ memories: [{ text: '这是一条足够长的�
 const okExtract = validateExtraction({ memories: [{ text: '项目决定使用 SQLite 存储记忆，因为零依赖', kind: 'semantic', value: 0.8, reason: '明确决策且长期有效' }] })
 assert.ok(okExtract && okExtract.length === 1 && okExtract[0].value === 0.8, 'T86: 合法输出通过')
 assert.equal(shouldExtractWithLlm({ human: '继续' }), false, 'T63: <10 字跳过 LLM')
-assert.equal(shouldExtractWithLlm({ human: '这里开始操作禅道产品，考虑建项目逐步迭代' }), true, 'T63: >=10 字调用 LLM')
+assert.equal(shouldExtractWithLlm({ human: '这里开始操作禅道产品，考虑建项目逐步迭代', assistant: '好的，按项目逐步推进。' }), true, 'T63: >=10 字调用 LLM')
+assert.equal(shouldExtractWithLlm({ human: '这里开始操作禅道产品，考虑建项目逐步迭代', assistant: '' }), false, 'bug#129: 纯工具轮（assistant 空）跳过 LLM')
 const longTurn = { sessionId: 's86', turn: 1, human: '这里开始操作禅道产品，考虑建项目逐步迭代', assistant: '好的，按项目逐步推进。', capturedAt: Date.now() }
 const fakeCaller = { route: { provider: 'fake', model: 'fake' }, json: async () => okExtract }
 const llmOut = await extractTurnMemories(longTurn, { mode: 'llm', caller: fakeCaller, threshold: 0.3 })
@@ -1117,5 +1118,23 @@ const cleanRes = noLlmRemote.cleanupLegacyMemories({ maxValue: 0.2 })
 assert.ok(cleanRes.archived >= 1, 'T88: 批量归档低价值记忆')
 assert.equal(svc.store.get(junk1).state, 'archived', 'T88: 目标记忆已归档')
 assert.ok(svc.store.auditOf(junk1).some((a) => a.op === 'cleanup-archive'), 'T88: 审计 cleanup-archive 可回滚')
+// bug#131：pin（tier=ltm）与 preference 不得被清理误伤
+const pinnedJunk = svc.store.add({ text: '被 pin 的低价值记忆不应被清理归档', kind: 'semantic', value_score: 0.1 })
+svc.store.pin(pinnedJunk)
+const prefJunk = svc.store.add({ text: '低价值的偏好陈述也不应被清理', kind: 'preference', value_score: 0.1 })
+noLlmRemote.cleanupLegacyMemories({ maxValue: 0.2 })
+assert.equal(svc.store.get(pinnedJunk).state, 'active', 'bug#131: pinned(ltm) 记忆不被清理')
+assert.equal(svc.store.get(prefJunk).state, 'active', 'bug#131: preference 不被清理')
+// bug#130：setExtractMode 写 patch + 运行时生效
+const { writeFileSync: wf, readFileSync: rf } = await import('node:fs')
+const emPatch = '/tmp/dsh-memory-extractmode.yml'
+wf(emPatch, '- id: dsh-memory\n  name: dsh-memory\n  config:\n    enabled: true\n')
+const emCtx = { reflect: { provide: () => () => {} }, get: (n) => n === 'configEditor' ? { documentPath: emPatch } : undefined }
+const emRemote = new MemoryRemote(emCtx, svc.store)
+const emRes = await emRemote.setExtractMode({ mode: 'regex' })
+assert.equal(emRes.ok, true, 'bug#130: 切换抽取方式成功')
+assert.equal(emRes.persisted, true, 'bug#130: patch 持久化')
+assert.ok(rf(emPatch, 'utf8').includes('extractMode: regex'), 'bug#130: patch 写入 extractMode: regex')
+assert.equal(resolveExtractMode('llm'), 'regex', 'bug#130: 运行时 override 立即生效')
 svc.store.close()
 console.log('smoke OK: tools, add/search/explain/pin/correct/forget/restore, anti-bias, 0600, capture/sanitize/extract/score')

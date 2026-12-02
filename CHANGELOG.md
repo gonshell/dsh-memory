@@ -4,6 +4,17 @@
 
 ---
 
+## v0.14.37 (2026-12-02) — R1.4 评审修复（#129~#133）
+
+- **#129（P2）** 纯工具轮跳过：`shouldExtractWithLlm` 增加 `assistant` 空文本判定（无可见助手回复的纯工具轮不调 LLM）。
+- **#130（P2）** 抽取开关可操作：新增 `setExtractMode` RPC（运行时立即生效 + 写回 profile patch + `persisted` 如实）；面板「LLM 抽取」开关替代只读灰字。
+- **#131（P2）** 清理不再误伤：`cleanupLegacyMemories` 排除 `tier='ltm'`（pin）与 `kind='preference'`。
+- **#132（P2）** 抽取串行化：capture 抽取改为单 worker 队列（上限 1），避免连续对话叠加 8s LLM 调用。
+- **#133（P1，流程）** AC 编号统一：新增 `docs/tech/TECH-T86-T88-llm-extract.md`，本需求验收改为 **AC52.1~AC52.6**（旧 T59~T64 与既有任务重名作废）。
+- 回归：双 tsc / build / smoke（#129 纯工具轮、#130 patch 写入+运行时 override、#131 pin/偏好不被清理）/ noise-gate / profile-aggregate / render-xss 全绿。
+
+---
+
 ## v0.14.36 (2026-12-02) — 记忆抽取改用 LLM（T86/T87/T88，DSH-18 §2.13）
 
 - **T86**：新增 `src/llm-extract.ts` —— `purpose: 'memory-extract'`（§2.11 第 7 个调用点）；prompt 逐字采用 §2.13.2；输出校验（JSON/≤3 条/text 8~200 字/kind 枚举/value 0~1/reason 非空）；写入前 `noiseGate` 兜底 + `findDuplicate` 去重；LLM 超时/校验失败/无 route → 退回 5 条正则（规则保留不删）；成本控制（用户消息 <10 字、无用户文本跳过）；8s 超时/maxTokens 300/输入各截断 1000 字。

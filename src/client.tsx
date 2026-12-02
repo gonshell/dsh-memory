@@ -1093,6 +1093,16 @@ function ConsolidationSection() {
       } : undefined)
     } else setState({ actionError: '清理旧记忆失败' })
   }
+  // T88/#130：抽取方式开关（llm | regex，写回 patch，运行中立即生效）
+  async function toggleExtractMode() {
+    const next = llmCfg?.extractMode === 'regex' ? 'llm' : 'regex'
+    const r = await rpc('setExtractMode', { mode: next })
+    if (r.ok && (r.value as { ok?: boolean })?.ok) {
+      await loadLlmCfg()
+      const v = r.value as { persisted?: boolean }
+      toast(v.persisted === false ? '已在本机生效（未能写入配置，重启后会回退）' : `抽取方式已切换为${next === 'llm' ? 'LLM' : '规则'}`)
+    } else setState({ actionError: '切换抽取方式失败' })
+  }
   useEffect(() => { void loadProfile(); void loadLlmCfg() }, [])
   const cfg = s.consolidCfg
   const capOn = (key: string) => ((cfg?.switches ?? {}) as Record<string, boolean>)[key] !== false
@@ -1187,12 +1197,16 @@ function ConsolidationSection() {
           <div className="dsh-memory__st-lb">LLM 整理（实验）<div className="dsh-memory__st-ds">原文校验/语义合并/锚定主题/噪声语义改由模型判断；关闭时仅规则（清单预演不调用模型）</div></div>
           <div className="dsh-memory__sw" data-on={llmCfg?.consolidate === true} onClick={() => void toggleLlmConsolidate()} />
         </div>
-        {/* T86/T88: 抽取方式（灰字展示）+ 旧低价值记忆清理入口 */}
+        {/* T86/T88/#130: 抽取方式开关（llm|regex）+ 旧低价值记忆清理入口 */}
         <div className="dsh-memory__setting">
-          <div className="dsh-memory__st-lb">抽取方式
+          <div className="dsh-memory__st-lb">LLM 抽取
             <div className="dsh-memory__st-ds">{llmCfg?.extractMode === 'regex' ? '规则（正则）' : 'LLM（失败时自动降级规则）'}</div>
           </div>
-          <button type="button" className="dsh-memory__link" onClick={() => void cleanupLegacy()}>清理旧版低价值记忆</button>
+          <div className="dsh-memory__sw" data-on={llmCfg?.extractMode !== 'regex'} onClick={() => void toggleExtractMode()} />
+        </div>
+        <div className="dsh-memory__setting">
+          <div className="dsh-memory__st-lb">旧记忆清理<div className="dsh-memory__st-ds">归档低价值/碎片记忆（不含 pin/偏好，可回滚）</div></div>
+          <button type="button" className="dsh-memory__link" onClick={() => void cleanupLegacy()}>清理</button>
         </div>
                 {/* 定时整理 */}
         <div className="dsh-memory__setting">

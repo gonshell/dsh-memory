@@ -85,11 +85,16 @@ export async function collectStreamText(stream: AsyncIterable<StreamChunk>): Pro
  * #112：整理 LLM 开关的**进程内共享状态**（设置页写入后，自动整理也立即生效，
  * 不必重启；index.ts 与 MemoryRemote 读同一状态）。
  */
-export const llmRuntimeState: { consolidateOverride?: boolean } = {}
+export const llmRuntimeState: { consolidateOverride?: boolean; extractModeOverride?: 'llm' | 'regex' } = {}
 
 /** 解析整理 LLM 是否启用：进程内 override > 配置值。 */
 export function resolveConsolidateEnabled(configured: boolean | undefined): boolean {
   return llmRuntimeState.consolidateOverride ?? configured === true
+}
+
+/** T88/#130：抽取方式运行时 override（面板开关立即生效，patch 持久化）。 */
+export function resolveExtractMode(configured: 'llm' | 'regex' | undefined): 'llm' | 'regex' {
+  return llmRuntimeState.extractModeOverride ?? configured ?? 'llm'
 }
 
 export interface LlmCaller {

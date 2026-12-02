@@ -505,7 +505,7 @@ export class MemoryRemote extends TypertRemoteService {
     const before = Number.isFinite(input.before) ? Number(input.before) : Date.now()
     const limit = Math.min(Math.max(1, Number(input.limit) || 500), 5000)
     const rows = this.store.activeMemories()
-      .filter((m) => !m.noise && m.value_score <= maxValue && m.created_at <= before)
+      .filter((m) => !m.noise && m.kind !== 'preference' && m.tier !== 'ltm' && m.value_score <= maxValue && m.created_at <= before)
       .slice(0, limit)
     if (input.dryRun === true) return { candidates: rows.length, archived: 0, dryRun: true, ids: [] as number[] }
     const ids: number[] = []
@@ -737,6 +737,53 @@ export class MemoryRemote extends TypertRemoteService {
     }
     llmRuntimeState.consolidateOverride = enabled
     diag('llm/consolidate-memory-only', { enabled })
+    return { ok: true, persisted: false }
+  }
+
+  /**
+   * T88/#130：切换抽取方式（llm | regex）——运行时立即生效 + 写回 profile patch；
+   * persisted=false 时 UI 如实提示（重启后回退）。
+   */
+  async setExtractMode(input: { mode?: string } = {}) {
+    const mode = input.mode === 'regex' ? 'regex' : input.mode === 'llm' ? 'llm' : null
+    if (!mode) return { ok: false, persisted: false }
+    const ctxAny = this.ctx as unknown as { get?: (n: string) => unknown }
+    try {
+      const editor = ctxAny.get?.('configEditor') as { documentPath?: string } | undefined
+      const path = editor?.documentPath
+      if (path) {
+        const fs = await import('node:fs/promises')
+        const { hasDshMemoryEntry, updateExtractModeInPatchText } = await import('./patch-edit.ts')
+        const before = await fs.readFile(path, 'utf8')
+        if (!hasDshMemoryEntry(before)) {
+          diag('extract/mode-unsupported', { reason: 'dsh-memory entry not found in patch' })
+          return { ok: false, persisted: false }
+        }
+        const after = updateExtractModeInPatchText(before, mode)
+        if (after !== before) {
+          try { await fs.copyFile(path, `${path}.bak-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`) } catch { /* best-effort */ }
+          const tmp = `${path}.tmp`
+          await fs.writeFile(tmp, after, { mode: 0o600 })
+          await fs.rename(tmp, path)
+        }
+        llmRuntimeState.extractModeOverride = mode
+        diag('extract/mode-saved', { via: 'patch-file', mode })
+        return { ok: true, persisted: true }
+      }
+    } catch (err) {
+      diag('extract/mode-error', { message: err instanceof Error ? err.message : String(err) })
+    }
+    try {
+      const settings = ctxAny.get?.('settings') as { update?: (ns: string, p: object) => Promise<void> } | undefined
+      if (typeof settings?.update === 'function') {
+        await settings.update('dsh-memory', { extractMode: mode })
+        llmRuntimeState.extractModeOverride = mode
+        diag('extract/mode-saved', { via: 'settings', mode })
+        return { ok: true, persisted: true }
+      }
+    } catch { /* fall through */ }
+    llmRuntimeState.extractModeOverride = mode
+    diag('extract/mode-memory-only', { mode })
     return { ok: true, persisted: false }
   }
 

@@ -34,6 +34,7 @@ export const ENDPOINTS: EndpointDef[] = [
   { method: 'getLlmOptions', noArgs: true }, // T76: AI 模型设置（路由/来源/providers）
   { method: 'setLlmRoute', noArgs: false }, // T76: 手动指定/清除（patch 写入）
   { method: 'setMemoryAnchor', noArgs: false }, // T83: 锚点行内编辑
+  { method: 'setExtractMode', noArgs: false }, // T88: 抽取方式开关（持久化）
   { method: 'setLlmConsolidate', noArgs: false }, // #109: 整理 LLM 开关
   { method: 'getImportStatus', noArgs: true }, // R7: 未导入会话数/首次提示/进度
   { method: 'previewImport', noArgs: true }, // R7: 导入预演 dryRun

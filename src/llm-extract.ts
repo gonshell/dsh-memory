@@ -40,8 +40,12 @@ export const EXTRACT_SYSTEM = `你负责判断一轮对话里有没有值得长�
 
 const KINDS: ReadonlySet<string> = new Set(['preference', 'semantic', 'lesson'])
 
-/** 成本控制：用户消息 <10 字（"继续"/"好"）或该轮无用户文本 → 不调用 LLM。 */
-export function shouldExtractWithLlm(turn: Pick<CapturedTurn, 'human'>): boolean {
+/**
+ * 成本控制：用户消息 <10 字（"继续"/"好"）、该轮无用户文本、或纯工具轮（助手无可见文本）
+ * → 不调用 LLM（#129 审查：assistant='' 的纯工具轮不得触发抽取）。
+ */
+export function shouldExtractWithLlm(turn: Pick<CapturedTurn, 'human' | 'assistant'>): boolean {
+  if (!(turn.assistant ?? '').trim()) return false
   return [...(turn.human ?? '').trim()].length >= 10
 }
 

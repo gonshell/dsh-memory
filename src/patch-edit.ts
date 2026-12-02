@@ -89,3 +89,32 @@ export function updateLlmConsolidateInPatchText(text: string, enabled: boolean):
   }
   return [...lines.slice(0, start), ...block, ...lines.slice(end)].join('\n')
 }
+
+/** T88/#130：把抽取方式写回 profile patch（dsh-memory block 的 config.extractMode）。 */
+export function updateExtractModeInPatchText(text: string, mode: 'llm' | 'regex'): string {
+  const lines = text.split('\n')
+  const start = lines.findIndex((ln) => /^\s*-\s*id:\s*dsh-memory\s*$/.test(ln))
+  if (start === -1) return text
+  const entryIndent = indentOf(lines[start])
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i++) {
+    const ln = lines[i]
+    if (!ln.trim()) continue
+    if (indentOf(ln) <= entryIndent) { end = i; break }
+  }
+  const block: string[] = []
+  for (let i = start; i < end; i++) {
+    if (/^\s*extractMode\s*:/.test(lines[i])) continue
+    block.push(lines[i])
+  }
+  const cfg = block.findIndex((ln) => /^\s*config\s*:\s*$/.test(ln))
+  const keyIndent = cfg !== -1 ? ' '.repeat(indentOf(block[cfg]) + 2) : ' '.repeat(entryIndent + 4)
+  const line = `${keyIndent}extractMode: ${mode}`
+  if (cfg !== -1) block.splice(cfg + 1, 0, line)
+  else {
+    const nameIdx = block.findIndex((ln) => /^\s*name\s*:/.test(ln))
+    const at = nameIdx === -1 ? block.length : nameIdx + 1
+    block.splice(at, 0, `${' '.repeat(entryIndent + 2)}config:`, line)
+  }
+  return [...lines.slice(0, start), ...block, ...lines.slice(end)].join('\n')
+}
