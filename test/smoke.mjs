@@ -1144,6 +1144,10 @@ delete process.env.DSH_MEMORY_SESSIONS_ROOT
 // T86（DSH-18 §2.13）：LLM 抽取校验/成本控制/降级链
 assert.ok(EXTRACT_SYSTEM.includes('半年后开新会话') && EXTRACT_SYSTEM.includes('最多 3 条'), 'T86: prompt 含价值判据与条数上限')
 assert.ok(EXTRACT_SYSTEM.includes('团队约定'), 'AC52/#140: prompt 含「团队约定/规范」示例（防回退）')
+// #141：团队约定/规范降级抽取（LLM 漏抽时正则兜底）
+const convCands = extractCandidates({ sessionId: 'conv', turn: 0, human: '团队约定：所有接口必须写单元测试，覆盖率不低于 80%。', assistant: '', capturedAt: Date.now() }, 0.3)
+assert.ok(convCands.some((c) => c.text.includes('团队约定')), '#141: 规则兜底能抽团队约定')
+assert.ok(EXTRACT_SYSTEM.includes('团队约定') && EXTRACT_SYSTEM.includes('高优先'), '#141: prompt 增补团队约定高优先')
 assert.deepEqual(validateExtraction({ memories: [] }), [], 'T86: 空数组合法（不写记忆）')
 assert.equal(validateExtraction({ memories: Array.from({ length: 4 }, (_, i) => ({ text: `这是一条足够长的记忆${i}`, kind: 'semantic', value: 0.5, reason: 'r' })) }), null, 'T86: >3 条拒绝')
 assert.equal(validateExtraction({ memories: [{ text: '太短', kind: 'semantic', value: 0.5, reason: 'r' }] }), null, 'T86: text<8 拒绝')

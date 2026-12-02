@@ -34,6 +34,9 @@ export const EXTRACT_SYSTEM = `你负责判断一轮对话里有没有值得长�
 
 【判断标准】半年后开新会话，这条信息还有用吗？
 
+【高优先】团队约定/项目规范/硬性要求（含「必须/禁止/一律/不低于」）即使写成陈述句也必须抽取，不要因为「没有决策词」而漏掉。
+例：用户说「团队约定：所有接口必须写单元测试，覆盖率不低于 80%」→ 应抽取 kind=semantic。
+
 【输出】只输出 JSON，不要 markdown 代码块：
 {"memories":[{"text":"去个人化的事实陈述","kind":"preference|semantic|lesson","value":0.0-1.0,"reason":"为什么值得记"}]}
 没有则输出 {"memories":[]}
