@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
 import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
-import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, resolveConsolidateEnabled, GATEWAY_METHODS, NO_ARG_METHODS, resolveMemoryScope, decompressZstdFrames, resolveExtractMode, looksLikeInstruction } from '../dist/index.mjs'
+import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, resolveConsolidateEnabled, GATEWAY_METHODS, NO_ARG_METHODS, resolveMemoryScope, decompressZstdFrames, resolveExtractMode, looksLikeInstruction, looksLikeStatement } from '../dist/index.mjs'
 import { profileDigest, validateProfileParagraph, profileDescCacheValid, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProfileParagraph, renderProjectParagraph } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 import { EXTRACT_SYSTEM, validateExtraction, shouldExtractWithLlm, buildExtractInput, extractTurnMemories } from '../dist/index.mjs'
@@ -361,6 +361,11 @@ for (const t of ['可以实现零依赖部署，适合内网工具', '可以改�
   assert.equal(looksLikeInstruction(t), false, `#138: 价值记忆不误判 ${t}`)
 }
 assert.equal(looksLikeInstruction('决定统一使用 pnpm 管理依赖'), false, '#136: 决策陈述不误判')
+// #139/#140：能力陈述 / 约束禁忌豁免（不是指令）
+for (const t of ['能改造现有实现以支持增量同步', '请注意并发安全', '请勿删除该文件', '可以处理十万级数据量的导入', '能处理并发写入的幂等', '可以修复数据不一致问题']) {
+  assert.equal(looksLikeInstruction(t), false, `#139/#140: 不是指令 ${t}`)
+  assert.equal(looksLikeStatement(t), true, `#139/#140: 识别为能力/约束陈述 ${t}`)
+}
 
 // T75 修正：偏好陈述即使含动词也不得被 LLM 判为噪声
 const prefSafe = svc.store.add({ text: '回答风格保持简洁，不要长篇大论', kind: 'preference' })
@@ -401,6 +406,15 @@ const v138Res = await runConsolidation(svc.store, verifySess, Date.now(), true, 
 }))
 assert.ok(!v138Res.noiseMarked.includes(v138a) && !v138Res.noiseMarked.includes(v138b), '#138: 价值记忆不被规则兜底误标')
 assert.equal(svc.store.get(v138a).noise + svc.store.get(v138b).noise, 0, '#138: 价值记忆 noise=0')
+const v140 = svc.store.add({ text: '能改造现有实现以支持增量同步', kind: 'semantic', value_score: 0.8 })
+const v140res = await runConsolidation(svc.store, verifySess, Date.now(), true, fakeConsolidateCaller((req) => {
+  if (req.purpose === 'memory-noise') return { isInstruction: true, reason: 'LLM 误判' }
+  if (req.purpose === 'memory-anchor') return { topic: '' }
+  if (req.purpose === 'memory-merge') return { isSame: false, merged: '' }
+  return { problem: '无', suggested: '', reason: '一致' }
+}))
+assert.ok(!v140res.noiseMarked.includes(v140), '#140: 能力陈述不被 LLM 误标（规则豁免）')
+assert.equal(svc.store.get(v140).noise, 0, '#140: 能力陈述 noise=0')
 // T62：主题抽取走 LLM（2~12 字），file 锚定仍由正则
 llmPurposes.length = 0
 const anchorMem = svc.store.add({ text: '数据库迁移方案需要分批执行', kind: 'semantic' })

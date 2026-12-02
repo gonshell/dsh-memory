@@ -23,9 +23,9 @@ const NOISE_DANGLE_RE = /"[^"]*$|之类"/
  * - 「你看|您看」限定为「你看下/你看一下」；
  * - 层2 不使用 NOISE_IMPERATIVE_RE 的宽前缀（请/麻烦），改为「祈使词 + 请求动词」组合。
  */
-const NOISE_POLITE_OPENER_RE = /^(?:请(?:你|您)?|帮我|帮忙|麻烦(?:你|您)?)(?:[^\n]{0,60}?)(?:复述|说出|检查|看一下|看看|确认下|确认一下|核对|排查|试一下|处理|修复)/
+const NOISE_POLITE_OPENER_RE = /^(?:请(?!求)(?:你|您)?|帮我|帮忙|麻烦(?:你|您)?)(?:[^\n]{0,60}?)(?:复述|说出|检查|看一下|看看|确认下|确认一下|核对|排查|试一下|处理|修复)/
 const NOISE_LOOK_AT_RE = /^(?:你看下|你看一下|您看下|您看一下)/
-const NOISE_QUESTION_REQUEST_RE = /^(?:能|可以|能否|可否|能不能|可不可以)(?=[^\n]{0,80}$)(?:[^\n]{0,80}(?:帮我|帮忙|检查|看一下|看看|确认下|确认一下|核对|排查|试一下|复述|说出|处理|修复)[^\n]{0,80}|[^\n]{0,60}(?:吗|呢|吧|[?？]))\s*$/
+const NOISE_QUESTION_REQUEST_RE = /^(?:能|可以|能否|可否|能不能|可不可以)(?=[^\n]{0,80}$)(?:[^\n]{0,80}(?:帮我|帮忙|检查|看一下|看看|确认下|确认一下|核对|排查|试一下|复述|说出)[^\n]{0,80}|[^\n]{0,60}(?:吗|呢|吧|[?？]))\s*$/
 
 /** SPEC §4.1 rule 2 的动词表（逐字）。 */
 const NOISE_REQUEST_RE = /(复述|说出|明确(?:说|复述)|检查|测试|调用|保存|原样|能否|可否)/
@@ -49,6 +49,21 @@ export function looksLikeInstruction(text: string): boolean {
   if (NOISE_POLITE_OPENER_RE.test(t)) return true
   if (NOISE_LOOK_AT_RE.test(t)) return true
   return NOISE_QUESTION_REQUEST_RE.test(t)
+}
+
+/**
+ * #139/#140：能力陈述 / 约束禁忌豁免——不是「向助手发起的指令」。
+ * 例：能改造现有实现以支持增量同步 / 请注意并发安全 / 请勿删除该文件 / 可以处理十万级数据。
+ */
+const CAPABILITY_STATEMENT_RE = /^(?:能|可以|能够|可)(?:改造|改进|处理|修复|复用|确认|实现|修改|提升|支持|承载|满足)/
+const CONSTRAINT_STATEMENT_RE = /^(?:请注意|请勿|请确保|请记得|请不要|请务必|麻烦的是)/
+export function looksLikeStatement(text: string): boolean {
+  const t = (text ?? '').trim()
+  if (!t) return false
+  if (!CAPABILITY_STATEMENT_RE.test(t) && !CONSTRAINT_STATEMENT_RE.test(t)) return false
+  // 带请求语气（吗/呢/吧/？，或「帮我」）则仍可能是指令，不豁免
+  if (/[?？]\s*$|(?:吗|呢|吧)\s*$/.test(t)) return false
+  return true
 }
 
 /** T46: gate one candidate text. Pure function, no IO. */
