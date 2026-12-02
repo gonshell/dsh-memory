@@ -34,3 +34,8 @@ owner: AI-开发者
 - AC52.4：`llmProfile=false` 或断 route → source=regex-fallback、无报错。
 - AC52.5：短消息 / assistant 空（纯工具轮）→ source=skipped、无 LLM 调用。
 - AC52.6：`toCandidates` + index 双层 noiseGate + findDuplicate，smoke 覆盖。
+
+## 4. T75 层2 规则口径（#136~#140 终态，建议回写 DSH-18 §4.2）
+- `looksLikeInstruction()` 仅做**高置信**句首/疑问式请求短路；其余交 LLM 主判。
+- `looksLikeStatement()` 豁免：能力陈述（能/可以/能够/可 + 改造/改进/处理/修复/复用/确认/实现/修改/提升/支持/承载/满足）与约束禁忌（请注意/请勿/请确保/请记得/请不要/请务必/麻烦的是）**不是指令**；带 吗/呢/吧/？ 或「帮我」的请求语气不豁免。
+- 已知取舍：豁免会跳过 LLM（省钱）；手工/直插记忆中的「能实现一下这个功能」类无问句指令可能漏标（capture 路径层1已拦截，风险低）——需在 §4.2 注明口径。

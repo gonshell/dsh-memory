@@ -1143,6 +1143,7 @@ assert.ok(zst.total >= 1, 'T77/R7: zstd 路径统计会话数')
 delete process.env.DSH_MEMORY_SESSIONS_ROOT
 // T86（DSH-18 §2.13）：LLM 抽取校验/成本控制/降级链
 assert.ok(EXTRACT_SYSTEM.includes('半年后开新会话') && EXTRACT_SYSTEM.includes('最多 3 条'), 'T86: prompt 含价值判据与条数上限')
+assert.ok(EXTRACT_SYSTEM.includes('团队约定'), 'AC52/#140: prompt 含「团队约定/规范」示例（防回退）')
 assert.deepEqual(validateExtraction({ memories: [] }), [], 'T86: 空数组合法（不写记忆）')
 assert.equal(validateExtraction({ memories: Array.from({ length: 4 }, (_, i) => ({ text: `这是一条足够长的记忆${i}`, kind: 'semantic', value: 0.5, reason: 'r' })) }), null, 'T86: >3 条拒绝')
 assert.equal(validateExtraction({ memories: [{ text: '太短', kind: 'semantic', value: 0.5, reason: 'r' }] }), null, 'T86: text<8 拒绝')
