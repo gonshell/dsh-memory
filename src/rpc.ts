@@ -370,7 +370,7 @@ export class MemoryRemote extends TypertRemoteService {
   }
 
   /** T48 (SPEC §2.2~2.5): aggregate user+project profile from active memories. */
-  getProfile(): Profile & { paragraph: string; noiseSamples: { id: number; text: string; at: number }[]; currentWorkspace: { path: string; name: string } | null } {
+  getProfile(): Profile & { paragraph: string; noiseSamples: { id: number; text: string; at: number }[]; currentWorkspace: { path: string; name: string } | null; other: { id: number; text: string; kind: string; value_score: number; updated_at: number }[] } {
     const rows = this.store.activeMemories().filter((m) => !m.noise) // 约束②
     const profile = aggregateProfile(rows, (slotKey) => this.store.ignoredSlots().includes(slotKey))
     // BUG #66 (SPEC §3.3): project profile from scope_type='project' memories,
@@ -429,7 +429,15 @@ export class MemoryRemote extends TypertRemoteService {
     const paragraph = userCache && userCache.digest === digest && profileDescCacheValid(userCache.text, { kind: 'user', labels }, userTpl)
       ? userCache.text
       : userTpl
-    return { ...profile, projects, paragraph, noiseSamples, currentWorkspace }
+    // #142B：其他重要认知——未被 6 固定槽位覆盖的高价值记忆（用户感知「画像有更新」）
+    const covered = profile.user.flatMap((p) => [p.value]).filter((v) => v && [...v].length >= 2)
+    const other = this.store.activeMemories()
+      .filter((m) => !m.noise && (m.kind === 'preference' || m.kind === 'lesson' || m.kind === 'semantic') && m.value_score >= 0.6)
+      .filter((m) => !covered.some((v) => m.text.includes(v)))
+      .sort((a, b) => b.updated_at - a.updated_at)
+      .slice(0, 5)
+      .map((m) => ({ id: m.id, text: m.text, kind: m.kind, value_score: m.value_score, updated_at: m.updated_at }))
+    return { ...profile, projects, paragraph, noiseSamples, currentWorkspace, other }
   }
 
   /**

@@ -64,3 +64,32 @@ owner: AI-开发者（清单）/ AI-测试员（执行、S3 自提测）
 
 ## 6. 通过后用户动作
 1. close bug #103~#127（resolved）→ 2. close 任务 T66~T85 → 3. close story #48/#49/#50/#51 → 4. 关闭 testtask#6/#4 → 5. 创建 release（build#22 / v0.14.33）
+
+---
+
+## 附录：发布前数据隔离检查（由 bug #146 补充，2026-12-02）
+
+> 目的：确保测试/演示假数据绝不进入生产。插件包本身干净，风险在"拷贝 ~/.dsh 目录"这类部署方式。
+
+```bash
+# ① 插件包不得含 db/seed/测试数据
+TGZ=$(ls -t artifacts/*.tgz | head -1)
+tar tzf "$TGZ" | grep -E "\.db$|seed|测试样例" && echo "❌ 包内含测试数据" || echo "✅ 包内干净"
+
+# ② 配置不得写死数据路径
+grep -E "dbPath|DSH_MEMORY_DB" cordis.patch.yml && echo "❌ 写死路径" || echo "✅ 无写死路径"
+
+# ③ 全新安装必须空库
+rm -rf /tmp/fresh-check
+DSH_MEMORY_DB=/tmp/fresh-check/memory.db node -e "…apply… 查 memories=0/profile_desc_cache=0/meta=0" || echo "❌ 新装非空"
+
+# ④ 测试库不得残留假数据（active 状态）
+#    SELECT COUNT(*) FROM memories WHERE state='active' AND (
+#      scope_key LIKE '%seed%' OR text LIKE '%测试样例%' OR text LIKE '%自动整理触发样本%');
+#    期望 = 0
+
+# ⑤ 部署方式确认
+#    ✅ 安装插件包（npm/tgz）；❌ 拷贝整个 ~/.dsh 目录
+```
+
+**2026-12-02 实测结果**：①②③ 全部通过；④ 清理前 35 条 → 清理后 0 条。

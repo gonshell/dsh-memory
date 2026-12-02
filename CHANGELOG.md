@@ -4,6 +4,15 @@
 
 ---
 
+## v0.14.46 (2026-12-02) — #141 约定补提 + #142B 其他重要认知
+
+- **#141（产品已确认）**：`extractTurnMemories` 在 **LLM 成功返回空数组** 时，用**高精度句首约定规则**（团队约定/项目规范…[:：]）补提候选（source=`llm+rule-supplement`，diag `extract/supplement`）；LLM 非空结果保持「替换非叠加」，不额外叠加。
+- **#142B（产品确认先做 B2）**：`getProfile` 新增 `other` —— 未被 6 固定槽位覆盖的高价值记忆（active、非噪声、kind∈preference/lesson/semantic、value_score≥0.6，排除低价值，按 updated_at 取最近 5 条）；认知页新增「其他重要认知」区块（可点「详情」打开抽屉）。
+- smoke：LLM 空结果补提约定、无约定不叠加；getProfile.other 含高价值记忆、不含低价值、契约通过。
+- 回归：双 tsc / build / smoke / noise-gate / profile-aggregate / render-xss 全绿。
+
+---
+
 ## v0.14.45 (2026-12-02) — 层1 漏放修复（#143）
 
 - **#143（P1）** v0.14.43 的约定规则 + INTENT 豁免过宽：「检查代码规范是否一致」「要检查代码规范覆盖率吗」「团队约定是什么」「能不能检查一下代码规范覆盖率」被抽成候选且通过层1，违反 SPEC §4.1 约束①。修复：

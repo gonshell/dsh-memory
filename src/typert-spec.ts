@@ -193,6 +193,7 @@ export function createMemoryRemoteInfo() {
             slots: z.array(z.record(z.string(), z.any())), memories: z.number(), anchoredFiles: z.number(),
             desc: z.string().optional() })),
           paragraph: z.string(),
+          other: z.array(z.object({ id: z.number(), text: z.string(), kind: z.string(), value_score: z.number(), updated_at: z.number() })),
         }) },
       },
       'dsh-memory/generateProfileParagraph': {

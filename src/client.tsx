@@ -977,6 +977,18 @@ function ProfileView() {
         </div>
       </div>
     </div>
+    {/* #142B：其他重要认知——未被 6 槽位覆盖的高价值记忆，让用户感知画像随记忆更新 */}
+    {((prof as any)?.other ?? []).length ? <div className="dsh-memory__card">
+      <div className="dsh-memory__card-h">其他重要认知
+        <span className="dsh-memory__meta">未被画像槽位覆盖的高价值记忆（最近 {((prof as any)?.other ?? []).length} 条）</span></div>
+      <div className="dsh-memory__card-b">
+        {((prof as any)?.other ?? []).map((o: any) => <div key={o.id} className="dsh-memory__slotrow">
+          <span className="dsh-memory__sv" style={{ flex: 1 }}>{o.text}</span>
+          <span className="dsh-memory__cst">{o.kind}</span>
+          <button type="button" className="dsh-memory__link" onClick={() => { setState({ selected: o.id }); void loadDetail(o.id) }}>详情</button>
+        </div>)}
+      </div>
+    </div> : null}
     <div className="dsh-memory__cogv">
       <div className="dsh-memory__card-h">项目画像
         <span className="dsh-memory__meta">{(prof?.projects ?? []).length ? `共 ${(prof?.projects ?? []).length} 个项目` : prof?.currentWorkspace ? '（当前工作区 · 0 条项目记忆）' : ''}</span></div>

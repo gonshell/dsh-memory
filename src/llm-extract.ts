@@ -11,6 +11,7 @@ import { createLlmCaller, type LlmCaller } from './llm-call.ts'
 import { extractCandidates, type Candidate } from './extract.ts'
 import { extractFileAnchors, deriveTopicAnchor, type CapturedTurn } from './capture.ts'
 import { noiseGate } from './noise.ts'
+import { diag } from './diag.ts'
 
 export type ExtractMode = 'llm' | 'regex'
 export type ExtractedKind = 'preference' | 'semantic' | 'lesson'
@@ -105,7 +106,7 @@ export function toCandidates(memories: ExtractedMemory[]): Candidate[] {
 export async function extractTurnMemories(
   turn: CapturedTurn,
   opts: { mode: ExtractMode; caller?: LlmCaller | null; threshold: number },
-): Promise<{ source: 'llm' | 'regex' | 'regex-fallback' | 'skipped'; candidates: Candidate[] }> {
+): Promise<{ source: 'llm' | 'llm+rule-supplement' | 'regex' | 'regex-fallback' | 'skipped'; candidates: Candidate[] }> {
   if (opts.mode !== 'llm' || !opts.caller) {
     return { source: 'regex', candidates: extractCandidates(turn, opts.threshold) }
   }
@@ -117,6 +118,15 @@ export async function extractTurnMemories(
   if (memories == null) {
     // LLM 超时/校验失败/无 route → 退回 5 条正则（不删除规则）
     return { source: 'regex-fallback', candidates: extractCandidates(turn, opts.threshold) }
+  }
+  // #141（产品已确认）：LLM 成功返回空数组时，用**高精度句首约定规则**补提（仅此一种合并，避免「替换变叠加」）
+  if (memories.length === 0) {
+    const supplements = extractCandidates(turn, opts.threshold)
+      .filter((c) => /^(?:团队约定|项目规范|项目约定|编码规范|代码规范|开发规范|规范要求|硬性要求|强制要求)[:：]/.test(c.text.trim()))
+    if (supplements.length) {
+      diag('extract/supplement', { count: supplements.length })
+      return { source: 'llm+rule-supplement', candidates: supplements }
+    }
   }
   return { source: 'llm', candidates: toCandidates(memories) }
 }

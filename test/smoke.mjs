@@ -416,6 +416,7 @@ const v140res = await runConsolidation(svc.store, verifySess, Date.now(), true, 
 }))
 assert.ok(!v140res.noiseMarked.includes(v140), '#140: 能力陈述不被 LLM 误标（规则豁免）')
 assert.equal(svc.store.get(v140).noise, 0, '#140: 能力陈述 noise=0')
+
 // T62：主题抽取走 LLM（2~12 字），file 锚定仍由正则
 llmPurposes.length = 0
 const anchorMem = svc.store.add({ text: '数据库迁移方案需要分批执行', kind: 'semantic' })
@@ -516,6 +517,14 @@ assert.equal(profileDescCacheValid('偏好中文回答；包管理器用 pnpm �
 assert.equal(profileDescCacheValid('偏好中文回答；包管理器用 pnpm（待确认）。', weakInput), true, 'bug#113: 缓存含待确认→可复用')
 // 模板兜底：无 LLM 服务时 generateProfileParagraph 必须静默返回模板，不报错
 const noLlmRemote = new MemoryRemote({ reflect: { provide: () => () => {} }, get: () => undefined }, svc.store)
+// #142B：其他重要认知（未被槽位覆盖的高价值记忆）
+const otherMem = svc.store.add({ text: '生产数据库决定采用 PostgreSQL 作为主数据库', kind: 'semantic', value_score: 0.85 })
+const otherProf = noLlmRemote.getProfile()
+assert.ok((otherProf.other ?? []).some((o) => o.id === otherMem), '#142B: getProfile.other 含高价值未覆盖记忆')
+const otherDesc = TYPERT.invocations.find((d) => d.method === 'getProfile')
+assert.ok(otherDesc?.result?.create().parse(otherProf) != null, '#142B: getProfile 契约含 other 字段')
+const otherLow = svc.store.add({ text: '低价值无关注释片段用于排除', kind: 'semantic', value_score: 0.1 })
+assert.ok(!(noLlmRemote.getProfile().other ?? []).some((o) => o.id === otherLow), '#142B: 低价值记忆不进 other')
 const fallback = await noLlmRemote.generateProfileParagraph({ kind: 'user' })
 assert.equal(fallback.source, 'template', 'LLM 不可用 → source=template (T34 不报错)')
 assert.ok(fallback.paragraph.length > 0, '兜底仍返回描述段文字')
@@ -1187,6 +1196,14 @@ const regexOut = await extractTurnMemories({ ...longTurn, human: '决定统一�
 assert.equal(regexOut.source, 'regex', 'T88: extractMode=regex 时不调用 LLM')
 const shortOut = await extractTurnMemories({ ...longTurn, human: '继续' }, { mode: 'llm', caller: fakeCaller, threshold: 0.3 })
 assert.equal(shortOut.source, 'skipped', 'T63: 短消息跳过')
+// #141（产品确认）：LLM 成功返回空数组时，高精度句首约定规则补提
+const emptyCaller = { route: { provider: 'fake', model: 'fake' }, json: async () => [] }
+const convTurn = { sessionId: 's141', turn: 1, human: '团队约定：所有接口必须写单元测试，覆盖率不低于 80%', assistant: '收到', capturedAt: Date.now() }
+const supOut = await extractTurnMemories(convTurn, { mode: 'llm', caller: emptyCaller, threshold: 0.3 })
+assert.equal(supOut.source, 'llm+rule-supplement', '#141: LLM 空结果走约定补提')
+assert.ok(supOut.candidates.some((c) => c.text.includes('团队约定')), '#141: 补提出约定记忆')
+const nonConvOut = await extractTurnMemories({ ...convTurn, human: '这个项目使用 SQLite 存储数据' }, { mode: 'llm', caller: emptyCaller, threshold: 0.3 })
+assert.equal(nonConvOut.source, 'llm', '#141: 无约定规则命中时不叠加')
 
 // T88：旧低价值记忆清理（软归档 + 审计 + 可回滚）
 const junk1 = svc.store.add({ text: '旧版碎片记忆一条用于清理测试', kind: 'summary', value_score: 0.1 })
