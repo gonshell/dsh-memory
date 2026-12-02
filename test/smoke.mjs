@@ -1264,6 +1264,11 @@ assert.ok(consDesc?.result?.create().parse({ batchId: 'x', checked: 0, flagged: 
 assert.equal(noiseGate('团队约定：这样改对不对？').ok, false, '#149: 约定疑问句仍噪声')
 assert.equal(noiseGate('团队约定：这个怎么配置？').ok, false, '#149: 约定疑问句（怎么）仍噪声')
 assert.equal(noiseGate('团队约定：所有接口必须写单元测试').ok, true, '#149: 陈述性约定仍可入库')
+// #151：端到端——抽取候选（可能剥掉句末？）也不得入库
+for (const h of ['团队约定：这样改对不对？', '团队约定：这个怎么配置？']) {
+  const cs = extractCandidates({ sessionId: 'q', turn: 0, human: h, assistant: '收到', capturedAt: Date.now() }, 0.3)
+  assert.ok(cs.length === 0 || cs.every((c) => !noiseGate(c.text).ok), `#151: 约定疑问句候选不得入库 ${h}`)
+}
 
 // #148：rewriteText 后重置 noise_checked_at，下一轮重新判定
 svc.store.setConsolidationConfig({ switches: { verify: false, merge: false, anchor: false, noise: true } })

@@ -4,6 +4,16 @@
 
 ---
 
+## v0.14.49 (2026-12-02) — #151 约定疑问句端到端修复
+
+- **#151（P3，#149 端到端残留）**：抽取规则会剥掉句末「？」，导致 `isConventionStatement` 只查结尾时误豁免。修复：
+  - 新增 `INNER_QUESTION_RE`（？/吗/呢/吧/如何/怎么/什么/为什么/对不对/是不是/行不行/可不可以/能不能/多少/哪里/哪个）；
+  - noiseGate 在非 INTENT 分支检查**候选内部**疑问特征 → 判噪声；约定豁免同时按内部疑问排除。
+  - smoke：`extractCandidates('团队约定：这样改对不对？')` / `…这个怎么配置？` 的候选全部 gate 拒绝；陈述性约定仍可入库。
+- 回归：双 tsc / build / smoke / noise-gate / profile-aggregate / render-xss 全绿。
+
+---
+
 ## v0.14.48 (2026-12-02) — 复审 v0.14.47 修复（#147~#150）
 
 - **#147（P2）** `consolidate` result schemas 补 `noiseChecked/noisePending`（strict codec 不再剥离；面板/网关可见 #144 覆盖指标）。

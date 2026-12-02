@@ -16,8 +16,10 @@ const NOISE_QUESTION_RE = /[?？]\s*$|(?:吗|呢)[?？]?\s*$|如何|怎么|什�
  * 不对任意位置命中的「代码规范/团队约定」放行（否则「检查代码规范是否一致」会入库）。 */
 const CONVENTION_STATEMENT_RE = /^(?:团队约定|项目规范|项目约定|编码规范|代码规范|开发规范|规范要求|硬性要求|强制要求)[:：]/
 /** #149：约定陈述豁免不得放行疑问句（团队约定：这样改对不对？→ 仍是问句噪声）。 */
+/** #151：候选文本可能已剥掉句末 ？——需检查候选**内部**的疑问特征，不能只看结尾。 */
+const INNER_QUESTION_RE = /[?？]|(?:吗|呢|吧)\s*$|如何|怎么|什么|为什么|对不对|是不是|行不行|可不可以|能不能|多少|哪里|哪个/
 function isConventionStatement(text: string): boolean {
-  return CONVENTION_STATEMENT_RE.test(text) && !/[?？]\s*$|(?:吗|呢)[?？]?\s*$/.test(text)
+  return CONVENTION_STATEMENT_RE.test(text) && !INNER_QUESTION_RE.test(text)
 }
 
 /** Decision/preference intent words override the question/request rules. */
@@ -80,7 +82,8 @@ export function noiseGate(text: string): NoiseGateResult {
   // 意图豁免：决策/偏好句里的同名词（"测试框架"）不触发请求动词/疑问句规则。
   if (!INTENT_RE.test(text) && !isConventionStatement(text)) {
     if (NOISE_REQUEST_RE.test(text)) return { ok: false, reason: '含请求动词（复述/检查/调用等）', rule: 'request-verb' }
-    if (NOISE_QUESTION_RE.test(text)) return { ok: false, reason: '疑问句（不含决定/偏好意图）', rule: 'question' }
+    // #151：候选可能被抽取规则剥掉句末 ？，需检查候选内部疑问特征（对不对/怎么/…）
+    if (INNER_QUESTION_RE.test(text) || NOISE_QUESTION_RE.test(text)) return { ok: false, reason: '疑问句（不含决定/偏好意图）', rule: 'question' }
   }
   if (NOISE_DANGLE_RE.test(text)) return { ok: false, reason: '残句（未闭合引号特征）', rule: 'dangling-quote' }
   return { ok: true }
