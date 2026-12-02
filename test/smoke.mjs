@@ -352,6 +352,10 @@ for (const t of ['能检查一下这个配置吗', '可以帮我看看这段代�
   assert.equal(looksLikeInstruction(t), true, `#136: 委婉指令识别 ${t}`)
 }
 assert.equal(looksLikeInstruction('回答风格保持简洁，不要长篇大论'), false, '#136: 偏好陈述不误判')
+// #137：审查反例——价值记忆不得被误判为指令
+for (const t of ['性能瓶颈在 SQLite 单写', '可以零配置运行，适合本地工具', '功能开关放在面板右侧', '可能需要在 CI 加缓存', '看一下日志就知道原因', '排查问题先复现再定位', '核对字段名与类型定义', '试试把缓存关掉看看', '测试用 Vitest', '调用前必须 flush，否则可能丢数据', '保存前要校验长度']) {
+  assert.equal(looksLikeInstruction(t), false, `#137: 价值记忆不误判 ${t}`)
+}
 assert.equal(looksLikeInstruction('决定统一使用 pnpm 管理依赖'), false, '#136: 决策陈述不误判')
 
 // T75 修正：偏好陈述即使含动词也不得被 LLM 判为噪声
@@ -374,6 +378,15 @@ const politeRes = await runConsolidation(svc.store, verifySess, Date.now(), true
 }))
 assert.ok(politeRes.noiseMarked.includes(politeMem), '#136: LLM 漏判委婉指令时规则兜底标记噪声')
 assert.equal(svc.store.get(politeMem).noise, 1, '#136: 委婉指令 noise=1 落库（case_149）')
+const valueMem = svc.store.add({ text: '性能瓶颈在 SQLite 单写', kind: 'semantic', value_score: 0.8 })
+const valueRes = await runConsolidation(svc.store, verifySess, Date.now(), true, fakeConsolidateCaller((req) => {
+  if (req.purpose === 'memory-noise') return { isInstruction: false, reason: '价值陈述' }
+  if (req.purpose === 'memory-anchor') return { topic: '' }
+  if (req.purpose === 'memory-merge') return { isSame: false, merged: '' }
+  return { problem: '无', suggested: '', reason: '一致' }
+}))
+assert.ok(!valueRes.noiseMarked.includes(valueMem), '#137: 价值记忆不被规则兜底误标')
+assert.equal(svc.store.get(valueMem).noise, 0, '#137: 价值记忆 noise=0')
 // T62：主题抽取走 LLM（2~12 字），file 锚定仍由正则
 llmPurposes.length = 0
 const anchorMem = svc.store.add({ text: '数据库迁移方案需要分批执行', kind: 'semantic' })
