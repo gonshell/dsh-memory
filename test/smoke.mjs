@@ -1269,6 +1269,14 @@ for (const h of ['团队约定：这样改对不对？', '团队约定：这个�
   const cs = extractCandidates({ sessionId: 'q', turn: 0, human: h, assistant: '收到', capturedAt: Date.now() }, 0.3)
   assert.ok(cs.length === 0 || cs.every((c) => !noiseGate(c.text).ok), `#151: 约定疑问句候选不得入库 ${h}`)
 }
+// #157：trusted gate 仍需拦截无前缀祈使短语（LLM 误判时）
+assert.equal(noiseGate('检查一下这个配置', { skipRequestVerb: true }).ok, false, '#157: trusted gate 拦截祈使短语')
+assert.equal(toCandidates([{ text: '检查一下这个配置', kind: 'semantic', value: 0.8, reason: 'r' }]).length, 0, '#157: toCandidates 不放入祈使短语')
+// #158：句中 怎么/什么/为什么/如何 但有陈述证据 → 合法约定可入库
+for (const h of ['团队约定：错误日志必须写明为什么失败', '团队约定：文档说明怎么部署本地环境', '团队约定：注释解释这个参数是什么']) {
+  const cs = extractCandidates({ sessionId: 'ok158', turn: 0, human: h, assistant: '收到', capturedAt: Date.now() }, 0.3)
+  assert.ok(cs.some((c) => noiseGate(c.text).ok), `#158: 陈述证据约定应入库 ${h}`)
+}
 // #155：无证据词的合法约定必须可入库（按位置判疑问，不再要求证据词）
 for (const h of ['团队约定：测试用 Vitest', '团队约定：所有接口都要写单元测试', '项目规范：提交前跑测试', '团队约定：接口是否需要鉴权由网关配置', '团队约定：日志何时轮转由 logrotate 负责']) {
   const cs = extractCandidates({ sessionId: 'ok155', turn: 0, human: h, assistant: '收到', capturedAt: Date.now() }, 0.3)

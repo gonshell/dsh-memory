@@ -30,13 +30,19 @@ const INNER_QUESTION_RE = /(?:吗|呢|吧)\s*$|如何|怎么|什么|为什么|�
  */
 const CONVENTION_PREFIX_RE = /^(?:团队约定|项目规范|项目约定|编码规范|代码规范|开发规范|规范要求|硬性要求|强制要求)[:：]\s*([\s\S]*)$/
 const CONVENTION_QUESTION_START_RE = /^(?:是否|要不要|有没有|该不该|怎样|何时)/
-const STRONG_QUESTION_RE = /[?？]\s*$|(?:吗|呢|吧)\s*$|如何|怎么|什么|为什么|对不对|是不是|行不行|可不可以|能不能/
+const STRONG_QUESTION_RE = /[?？]\s*$|(?:吗|呢|吧)\s*$|对不对|是不是|行不行|可不可以|能不能/
+const MID_WH_QUESTION_RE = /(?:如何|怎么|什么|为什么)/
+/** #158：句中含 怎么/什么/为什么/如何 时，只有 body 同时具备**陈述证据**才视为陈述。
+ * 例：「错误日志必须写明为什么失败」「文档说明怎么部署」(陈述) vs 「这个怎么配置」(疑问)。 */
+const STATEMENT_EVIDENCE_RE = /(必须|一律|禁止|不得|不低于|不允许|要求|统一|采用|使用|设为|设置为|遵守|遵循|标准|覆盖|至少|上限|下限|需要|说明|解释|记录|定义|描述|日志|文档|参数|负责|由.*决定)/
 function isConventionStatement(text: string): boolean {
   const m = CONVENTION_PREFIX_RE.exec(text.trim())
   if (!m) return false
   const body = m[1] ?? ''
   if (CONVENTION_QUESTION_START_RE.test(body)) return false
-  return !STRONG_QUESTION_RE.test(body)
+  if (STRONG_QUESTION_RE.test(body)) return false
+  if (MID_WH_QUESTION_RE.test(body) && !STATEMENT_EVIDENCE_RE.test(body)) return false
+  return true
 }
 
 /** Decision/preference intent words override the question/request rules. */
@@ -98,8 +104,10 @@ export function looksLikeStatement(text: string): boolean {
  * opts.skipRequestVerb：**仅用于 LLM 已判定价值的内容**（source=llm）——跳过请求动词表，
  * 但仍保留 imperative/疑问/残句/凭据检查（正则兜底路径必须严格）。
  */
+const NOISE_TRUSTED_IMPERATIVE_RE = /^(?:请|帮我|帮忙|麻烦|务必|记得|检查一下|确认下|确认一下|看一下|看看|复述|说出|核对|排查|试一下|处理一下|修复一下|改一下)/
 export function noiseGate(text: string, opts?: { skipRequestVerb?: boolean }): NoiseGateResult {
-  if (NOISE_IMPERATIVE_RE.test(text)) return { ok: false, reason: '祈使开头（请求/指令句式）', rule: 'imperative' }
+  const imperative = NOISE_IMPERATIVE_RE.test(text) || (opts?.skipRequestVerb === true && NOISE_TRUSTED_IMPERATIVE_RE.test(text))
+  if (imperative) return { ok: false, reason: '祈使开头（请求/指令句式）', rule: 'imperative' }
   // 意图豁免：决策/偏好句里的同名词（"测试框架"）不触发请求动词/疑问句规则。
   if (!INTENT_RE.test(text) && !isConventionStatement(text)) {
     if (!opts?.skipRequestVerb && NOISE_REQUEST_RE.test(text)) return { ok: false, reason: '含请求动词（复述/检查/调用等）', rule: 'request-verb' }
