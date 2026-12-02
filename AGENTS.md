@@ -9,6 +9,8 @@
 - 实施方案：Obsidian vault `dsh/DSH-06-记忆可视化实施方案-产品UIUE技术.md`
 - 传输层铁律：Obsidian vault `dsh/DSH-07-原生RPC传输层真机事实.md`
 - 版本/事故/根因：仓库 `CHANGELOG.md`
+- 交付节奏/批次冻结：`docs/ops/DELIVERY-RHYTHM.md`
+- 语义判定决策表（噪声/约定/抽取）：`docs/tech/TECH-memory-linguistic-decision-table.md`
 - 禅道：产品 dsh 需求 #6~#17、任务 #1~#29、bug #1~#33
 
 ## 开发规则
@@ -20,11 +22,14 @@
 6. 强化只发生在"记忆实际用于回答"后；仅注入未使用不强化（防偏差）。
 7. 所有删除是软删除（tombstone / valid_to），物理删除是独立运维操作。
 8. 默认零出网、文件 0600、fail-open；`<private>` 与凭据模式内容不入记忆。
-9. 版本从 0.0.1 起，每次改动递增；每完成一个禅道任务打一次包到当前机验证（小步快跑）。
+9. **版本按批次递增，不按单个 bug**：一批 = 一次审查 = 一个 build = 一张测试单；批次内可多 commit，**结束才 tag/打包**；禁止为单 bug 碎发版本（细则见 `docs/ops/DELIVERY-RHYTHM.md`）。
 10. **插件永远不要注册 /api 的 rpc.interceptor**（gateway 独占，重复注册 effect body 抛错使插件 fiber FAILED，宿主 web 崩溃——bug #32 事故）。
 11. **插件只能通过 `./typert` host-face artifact（typert-host.ts）让 typert-loader 在宿主 realm 注册 descriptor**——插件 fiber 内的 `ctx.typert.local.register` 被 realm 隔离，gateway 看不到。
 12. **带参端点的 client payload 必须为 `{args:{input:{...}}}`**（gateway remoteRequest 强校验）；无参端点必须为 `{args:{}}`。参数字段名 = descriptor parameters[0].wire。
 13. **`dsh plugin remove → add` 循环会丢失 bundle patch 注入**——add 后必须手动检查 cordis.patch.yml 是否仍包含插件行，丢失则手动追加并重启。
+14. **提审前自检（未过不提审）**：双端 tsc → build → `pnpm test`/`test:all` → `pnpm preflight` → 契约 strict codec → 迁移/降级/缓存/并发检查；规则类另过对抗矩阵。
+15. **判定类改动先改决策表**（`docs/tech/TECH-memory-linguistic-decision-table.md`）再改代码；同一规则被同类问题打回 **2 次**即停止补丁，做结构 redesign。
+16. **审查后冻结**：审查 approved → build → 测试；**提审后/测试期不改代码**。审查仅剩 P3（无 P1/P2）→ 冻结进 build/测试，P3 转下一迭代；安全/数据正确性/不可逆除外。测试发现缺陷走新批次，不在原版打补丁。
 
 ## 命名与提交
 - 包名 dsh-memory；任务用禅道 ID 引用（如 T15=task #15）。
@@ -52,6 +57,14 @@
 5. **bug 修复必须挂 commit**（commit 消息带 bug ID）。
 6. **测试单必须有 build；测试员自提测必须标注场景(S1~S6)+触发原因+依据，且不得新建 build、不得绕过审查门禁**。
 
+### 测试六条（AI-测试员方法规范）
+1. **用例来源 = story verify**：逐条对照 verify 建用例（正例+反例+边界），不得以 developer 的 testtask 修复清单代替验收标准。
+2. **验证闭环，不止输入**：确认产出被下游真正使用（例：LLM 的 value_score 是否影响 tier/衰减，而非只写进库）。
+3. **先验覆盖范围**：确认样本进入被测逻辑窗口（cap/分批/过滤），否则误判为功能缺陷。
+4. **LLM 异步等 ≥10s** 再判 fail；抽取/整理/描述段均异步。
+5. **测试数据隔离**：构造数据只写独立库或打 `[TEST]` 标记；不得污染主库与画像槽位。
+6. **通过 ≠ 用户可用**：以用户感知复核（画像是否随记忆更新、难度是否为有意义值），不接受"接口返回 200"式通过。
+
 ### 测试单发起双轨机制
 
 | 轨道 | 发起者 | 场景 | 约束 |
@@ -70,12 +83,12 @@
 ③ 方案   [AI-开发者] task start → TECH md → 你确认技术方案
 ④ 开发   [AI-开发者] 编码 → tsc/build → commit → task finish(附证据)
 ⑤ 审查   [AI-审查] 逐条对照 AC + 铁律 + .d.ts + 真机契约 → 出结论
-         ├─ 不通过: 提 bug(P0/P1) → [AI-开发者] 修 → 回 ⑤
-         └─ 通过/有条件通过(仅P2/P3): 门禁放行
-⑥ 提测   [AI-开发者] build create（版本号=build名）→ 主提测 → 生成测试单
-    └─ 辅提测: [AI-测试员] 基于已有 build + S1~S6 场景自提测试单（标注场景+依据；不改 build）
-⑦ 测试   [AI-测试员] 关联用例 → 执行 → 记录结果
-         ├─ 失败: 提 bug → [AI-开发者] 修 → [AI-测试员] 验证 → 你 close
+         ├─ 不通过: 提 bug(P0/P1) → [AI-开发者] 修 → 回 ⑤（批内修完）
+         └─ 通过/仅剩P3: 门禁放行 → 冻结版本
+⑥ 提测   [AI-开发者] build create（批次版本=build名）→ 主提测 → 生成测试单（只指该 build）
+    └─ 辅提测: [AI-测试员] 基于已有 build + S1~S6 自提测试单（标注场景+依据；不改 build）
+⑦ 测试   [AI-测试员] 关联用例 → 执行 → 记录结果（代码冻结，不改指 build）
+         ├─ 失败: 提 bug → [AI-开发者] 新批次修 → [AI-测试员] 验证 → 你 close
          └─ 全通过
 ⑧ 报告   [AI-测试员] 出 REPORT md（通过率/遗留bug）→ 你生成禅道正式测试报告
 ⑨ 验收   [AI-测试员] 无 → 你 close task/story + 建 release + 验收产品
