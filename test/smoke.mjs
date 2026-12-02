@@ -10,6 +10,7 @@ import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
 import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, resolveConsolidateEnabled, GATEWAY_METHODS, NO_ARG_METHODS, resolveMemoryScope, decompressZstdFrames, resolveExtractMode, looksLikeInstruction, looksLikeStatement } from '../dist/index.mjs'
 import { profileDigest, validateProfileParagraph, profileDescCacheValid, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProfileParagraph, renderProjectParagraph, PROFILE_DESC_PROMPT_VERSION, templateSimilarity, isTemplateLikeProfileText } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
+import { noiseGate } from '../dist/index.mjs'
 import { EXTRACT_SYSTEM, validateExtraction, shouldExtractWithLlm, buildExtractInput, extractTurnMemories } from '../dist/index.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
@@ -1155,6 +1156,12 @@ assert.ok(EXTRACT_SYSTEM.includes('团队约定'), 'AC52/#140: prompt 含「团�
 // #141：团队约定/规范降级抽取（LLM 漏抽时正则兜底）
 const convCands = extractCandidates({ sessionId: 'conv', turn: 0, human: '团队约定：所有接口必须写单元测试，覆盖率不低于 80%。', assistant: '', capturedAt: Date.now() }, 0.3)
 assert.ok(convCands.some((c) => c.text.includes('团队约定')), '#141: 规则兜底能抽团队约定')
+// #143：约定词 + 疑问/指令的对抗矩阵——不得产出可入库候选
+for (const h of ['检查代码规范是否一致', '要检查代码规范覆盖率吗', '团队约定是什么', '能不能检查一下代码规范覆盖率']) {
+  const cs = extractCandidates({ sessionId: 'adv', turn: 0, human: h, assistant: '收到', capturedAt: Date.now() }, 0.3)
+  assert.ok(cs.length === 0 || cs.every((c) => !noiseGate(c.text).ok), `#143: 疑问/指令不得入库 ${h}`)
+}
+assert.equal(noiseGate('团队约定：所有接口必须写单元测试，覆盖率不低于 80%').ok, true, '#143: 句首约定陈述仍可入库')
 assert.ok(EXTRACT_SYSTEM.includes('团队约定') && EXTRACT_SYSTEM.includes('高优先'), '#141: prompt 增补团队约定高优先')
 assert.deepEqual(validateExtraction({ memories: [] }), [], 'T86: 空数组合法（不写记忆）')
 assert.equal(validateExtraction({ memories: Array.from({ length: 4 }, (_, i) => ({ text: `这是一条足够长的记忆${i}`, kind: 'semantic', value: 0.5, reason: 'r' })) }), null, 'T86: >3 条拒绝')

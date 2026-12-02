@@ -20,7 +20,7 @@ export interface Candidate {
 /** Decision / preference / lesson / correction patterns (DSH-04 §F2.1). */
 const RULES: { kind: MemoryKind; re: RegExp; weight: number }[] = [
   // T87/#141：团队约定/项目规范/硬性要求（即使不含「决定/以后」，也是高价值认知）
-  { kind: 'semantic', re: /(?:团队约定|项目规范|项目约定|编码规范|代码规范|开发规范|规范要求|硬性要求|强制要求)[^\n。！？]{2,100}/g, weight: 0.85 },
+  { kind: 'semantic', re: /^(?:团队约定|项目规范|项目约定|编码规范|代码规范|开发规范|规范要求|硬性要求|强制要求)[:：][^\n。！？]{2,100}/gm, weight: 0.85 },
   { kind: 'preference', re: /(?:以后|总是|请|不要再|每次都|从现在起|记住)[^\n。！？]{2,80}/g, weight: 0.7 },
   { kind: 'lesson', re: /(?:上次|之前|以前)[^\n。！？]{0,60}(?:所以|因此|导致|这次)[^\n。！？]{2,80}/g, weight: 0.75 },
   { kind: 'lesson', re: /(?:不要|别再|避免)[^\n。！？]{2,80}(?:因为|由于)[^\n。！？]{2,80}/g, weight: 0.7 },
