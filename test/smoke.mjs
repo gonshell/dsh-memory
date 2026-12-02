@@ -1269,6 +1269,16 @@ for (const h of ['团队约定：这样改对不对？', '团队约定：这个�
   const cs = extractCandidates({ sessionId: 'q', turn: 0, human: h, assistant: '收到', capturedAt: Date.now() }, 0.3)
   assert.ok(cs.length === 0 || cs.every((c) => !noiseGate(c.text).ok), `#151: 约定疑问句候选不得入库 ${h}`)
 }
+// #154：约定疑问残余形态（是否/要不要/有没有/该不该/怎样）——结构判据应拦截
+for (const h of ['团队约定：是否启用 Redis 缓存？', '团队约定：要不要给这个表加索引？', '团队约定：有没有更快的实现方式？', '团队约定：该不该拆成两个服务？', '团队约定：怎样保证幂等？']) {
+  const cs = extractCandidates({ sessionId: 'q154', turn: 0, human: h, assistant: '收到', capturedAt: Date.now() }, 0.3)
+  assert.ok(cs.length === 0 || cs.every((c) => !noiseGate(c.text).ok), `#154: 疑问约定不得入库 ${h}`)
+}
+// #154：有陈述证据的约定仍可入库
+for (const h of ['团队约定：缓存必须设置过期时间', '团队约定：接口返回码必须统一为整数']) {
+  const cs = extractCandidates({ sessionId: 'ok154', turn: 0, human: h, assistant: '收到', capturedAt: Date.now() }, 0.3)
+  assert.ok(cs.some((c) => noiseGate(c.text).ok), `#154: 陈述约定应入库 ${h}`)
+}
 // #153：合法约定陈述不得被内部疑问词误拦（URL ?debug、哪个/多少）
 for (const h of ['团队约定：接口地址后缀支持 ?debug=1 参数', '团队约定：定位慢查询时先看哪个环节耗时最长', '团队约定：连接池大小设为多少由压测决定']) {
   const cs = extractCandidates({ sessionId: 'ok', turn: 0, human: h, assistant: '收到', capturedAt: Date.now() }, 0.3)

@@ -21,9 +21,19 @@ const CONVENTION_STATEMENT_RE = /^(?:团队约定|项目规范|项目约定|编�
  * - 不把裸 `?` 当疑问（URL 查询串 `?debug=1`；句末 ？ 已由 NOISE_QUESTION_RE 处理）；
  * - 不把「多少/哪里/哪个」当疑问（合法约定常见：哪个环节耗时、设为多少）。
  */
-const INNER_QUESTION_RE = /(?:吗|呢|吧)\s*$|如何|怎么|什么|为什么|对不对|是不是|行不行|可不可以|能不能/
+const INNER_QUESTION_RE = /(?:吗|呢|吧)\s*$|如何|怎么|什么|为什么|对不对|是不是|行不行|可不可以|能不能|是否|要不要|有没有|该不该|怎样|何时/
+/**
+ * #154：约定豁免改为**结构性判据**——只有「锚定前缀 + 冒号后的内容含陈述证据」
+ * 才豁免（必须/一律/禁止/不得/不低于/要求/统一/采用/使用/设为/遵守/遵循/标准/覆盖/至少…），
+ * 不再维护疑问词名单；内容无陈述证据时交给通用疑问/请求规则。
+ */
+const CONVENTION_EVIDENCE_RE = /(必须|一律|禁止|不得|不低于|不允许|要求|统一|采用|使用|设为|设置为|遵守|遵循|标准|覆盖|至少|上限|下限|需要)/
 function isConventionStatement(text: string): boolean {
-  return CONVENTION_STATEMENT_RE.test(text) && !INNER_QUESTION_RE.test(text)
+  const m = /^(?:团队约定|项目规范|项目约定|编码规范|代码规范|开发规范|规范要求|硬性要求|强制要求)[:：]\s*([\s\S]*)$/.exec(text.trim())
+  if (!m) return false
+  const body = m[1] ?? ''
+  if (!CONVENTION_EVIDENCE_RE.test(body)) return false
+  return !INNER_QUESTION_RE.test(body)
 }
 
 /** Decision/preference intent words override the question/request rules. */
