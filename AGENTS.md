@@ -28,6 +28,12 @@
 12. **带参端点的 client payload 必须为 `{args:{input:{...}}}`**（gateway remoteRequest 强校验）；无参端点必须为 `{args:{}}`。参数字段名 = descriptor parameters[0].wire。
 13. **`dsh plugin remove → add` 循环会丢失 bundle patch 注入**——add 后必须手动检查 cordis.patch.yml 是否仍包含插件行，丢失则手动追加并重启。
 
+### 开发前（先读、再设计、后编码）
+- **先读**：story verify/spec + task desc + 相关 `DSH-0X` 设计 + 既有 `TECH-*`/`REVIEW-*`/`CHANGELOG`；列出待满足 AC、未知项与依赖。
+- **再设计**：写 `docs/tech/TECH-<task>.md`（AC 映射、不变式/决策表、失败态与降级、测试矩阵、回滚、批次范围）；**非小改须用户确认方案后再编码**。
+- **深度思考三问**：属于哪类边界？同类变体有哪些？哪条不变式最容易被破坏？答不清不改代码。
+- 小改可缩短设计，但**不得跳过阅读与自检**；设计未过不提审。
+
 ### 批次交付（硬规则）
 - **一批 = 一次审查 = 一个 build = 一张测试单**；批次内可多 commit，结束才 tag/打包。
 - **提审前自检**：双端 tsc → build → test → preflight → 契约/对抗矩阵；未过不提审。
