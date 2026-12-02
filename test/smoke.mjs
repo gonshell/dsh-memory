@@ -1256,5 +1256,25 @@ assert.ok((r2.noiseChecked ?? 0) > 0, '#144: 第二轮继续判定未覆盖条�
 assert.ok((r2.noisePending ?? 0) < (r1.noisePending ?? 0), '#144: 待判定条数逐轮下降')
 assert.ok(checked1 >= 20, '#144: 首轮覆盖满 CAP')
 svc.store.setConsolidationConfig({ switches: { verify: true, merge: true, anchor: true, noise: true } })
+// #147：consolidate 契约包含 noiseChecked/noisePending（strict codec 不剥离）
+const consDesc = TYPERT.invocations.find((d) => d.method === 'consolidate')
+assert.ok(consDesc?.result?.create().parse({ batchId: 'x', checked: 0, flagged: [], merged: [], archived: [], anchored: [], noiseMarked: [], noiseChecked: 1, noisePending: 2, skipped: [] }) != null, '#147: consolidate 契约含 noiseChecked/noisePending')
+
+// #149：句首约定但为疑问句 → 仍属噪声，不得豁免
+assert.equal(noiseGate('团队约定：这样改对不对？').ok, false, '#149: 约定疑问句仍噪声')
+assert.equal(noiseGate('团队约定：这个怎么配置？').ok, false, '#149: 约定疑问句（怎么）仍噪声')
+assert.equal(noiseGate('团队约定：所有接口必须写单元测试').ok, true, '#149: 陈述性约定仍可入库')
+
+// #148：rewriteText 后重置 noise_checked_at，下一轮重新判定
+svc.store.setConsolidationConfig({ switches: { verify: false, merge: false, anchor: false, noise: true } })
+const rewriteMem = svc.store.add({ text: '#148 初始陈述内容用于重置判定游标', kind: 'semantic' })
+const rw1 = await runConsolidation(svc.store, verifySess, Date.now(), true, { route: { provider: 'fake', model: 'fake' }, json: async (req) => req.purpose === 'memory-noise' ? { isInstruction: false, reason: '陈述' } : null })
+assert.ok((rw1.noiseChecked ?? 0) >= 1, '#148: 首轮已判定')
+assert.ok(svc.store.get(rewriteMem).noise_checked_at != null, '#148: 判定时间已落库')
+svc.store.rewriteText(rewriteMem, '能检查一下这个配置吗')
+assert.equal(svc.store.get(rewriteMem).noise_checked_at, null, '#148: rewrite 重置判定游标')
+const rw2 = await runConsolidation(svc.store, verifySess, Date.now(), true, { route: { provider: 'fake', model: 'fake' }, json: async (req) => req.purpose === 'memory-noise' ? { isInstruction: true, reason: '改写后为指令' } : null })
+assert.ok(rw2.noiseMarked.includes(rewriteMem), '#148: 改写后重新判定并标噪声')
+svc.store.setConsolidationConfig({ switches: { verify: true, merge: true, anchor: true, noise: true } })
 svc.store.close()
 console.log('smoke OK: tools, add/search/explain/pin/correct/forget/restore, anti-bias, 0600, capture/sanitize/extract/score')

@@ -339,6 +339,8 @@ export function createMemoryRemoteInfo() {
           archived: z.array(z.number()),
           anchored: z.array(z.object({ id: z.number(), file: z.string().nullable(), topic: z.string().nullable() })),
           noiseMarked: z.array(z.number()),
+          noiseChecked: z.number().optional(),
+          noisePending: z.number().optional(),
           skipped: z.array(z.object({ id: z.number(), reason: z.string() })),
         }) },
       },

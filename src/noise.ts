@@ -15,6 +15,10 @@ const NOISE_QUESTION_RE = /[?？]\s*$|(?:吗|呢)[?？]?\s*$|如何|怎么|什�
 /** #143：约定陈述必须**句首锚定**（团队约定：…/项目规范：…）才豁免请求/疑问规则，
  * 不对任意位置命中的「代码规范/团队约定」放行（否则「检查代码规范是否一致」会入库）。 */
 const CONVENTION_STATEMENT_RE = /^(?:团队约定|项目规范|项目约定|编码规范|代码规范|开发规范|规范要求|硬性要求|强制要求)[:：]/
+/** #149：约定陈述豁免不得放行疑问句（团队约定：这样改对不对？→ 仍是问句噪声）。 */
+function isConventionStatement(text: string): boolean {
+  return CONVENTION_STATEMENT_RE.test(text) && !/[?？]\s*$|(?:吗|呢)[?？]?\s*$/.test(text)
+}
 
 /** Decision/preference intent words override the question/request rules. */
 const INTENT_RE = /(决定|以后|总是|统一|从现在起|偏好|不要再用)/
@@ -49,7 +53,7 @@ export interface NoiseGateResult {
 export function looksLikeInstruction(text: string): boolean {
   const t = text.trim()
   if (!t || [...t].length > 120) return false
-  if (INTENT_RE.test(t) || CONVENTION_STATEMENT_RE.test(t)) return false
+  if (INTENT_RE.test(t) || isConventionStatement(t)) return false
   if (NOISE_POLITE_OPENER_RE.test(t)) return true
   if (NOISE_LOOK_AT_RE.test(t)) return true
   return NOISE_QUESTION_REQUEST_RE.test(t)
@@ -74,7 +78,7 @@ export function looksLikeStatement(text: string): boolean {
 export function noiseGate(text: string): NoiseGateResult {
   if (NOISE_IMPERATIVE_RE.test(text)) return { ok: false, reason: '祈使开头（请求/指令句式）', rule: 'imperative' }
   // 意图豁免：决策/偏好句里的同名词（"测试框架"）不触发请求动词/疑问句规则。
-  if (!INTENT_RE.test(text) && !CONVENTION_STATEMENT_RE.test(text)) {
+  if (!INTENT_RE.test(text) && !isConventionStatement(text)) {
     if (NOISE_REQUEST_RE.test(text)) return { ok: false, reason: '含请求动词（复述/检查/调用等）', rule: 'request-verb' }
     if (NOISE_QUESTION_RE.test(text)) return { ok: false, reason: '疑问句（不含决定/偏好意图）', rule: 'question' }
   }

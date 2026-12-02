@@ -588,7 +588,7 @@ export class MemoryStore {
   /** Replace the text of a memory and mark it human-edited (origin isolation). */
   rewriteText(id: number, text: string, now = Date.now()): boolean {
     const info = this.db.prepare(
-      "UPDATE memories SET text = ?, origin = 'human_edited', updated_at = ? WHERE id = ? AND state = 'active'"
+      "UPDATE memories SET text = ?, origin = 'human_edited', noise_checked_at = NULL, updated_at = ? WHERE id = ? AND state = 'active'"
     ).run(text, now, id)
     if (info.changes > 0) this.db.prepare('UPDATE memories_fts SET text = ? WHERE rowid = ?').run(ftsIndexText(text), id)
     return info.changes > 0
@@ -750,7 +750,7 @@ export class MemoryStore {
 
   /** T74: 合并后的最佳表述写回（保留 origin/kind/tier，仅更新 text + FTS 索引）。 */
   setMergedText(id: number, text: string, now = Date.now()): boolean {
-    const info = this.db.prepare("UPDATE memories SET text = ?, updated_at = ? WHERE id = ? AND state = 'active'").run(text, now, id)
+    const info = this.db.prepare("UPDATE memories SET text = ?, noise_checked_at = NULL, updated_at = ? WHERE id = ? AND state = 'active'").run(text, now, id)
     if (info.changes > 0) this.db.prepare('UPDATE memories_fts SET text = ? WHERE rowid = ?').run(ftsIndexText(text), id)
     return info.changes > 0
   }

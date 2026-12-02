@@ -4,6 +4,17 @@
 
 ---
 
+## v0.14.48 (2026-12-02) — 复审 v0.14.47 修复（#147~#150）
+
+- **#147（P2）** `consolidate` result schemas 补 `noiseChecked/noisePending`（strict codec 不再剥离；面板/网关可见 #144 覆盖指标）。
+- **#148（P3）** `rewriteText`/`setMergedText` 更新文本时重置 `noise_checked_at` → 改写后的记忆下一轮会重新做层2 判定。
+- **#149（P3）** 句首约定但以 吗/呢/？ 结尾的**疑问句**不再豁免噪声（「团队约定：这样改对不对？」仍拦截）；陈述性约定保持豁免。
+- **#150（P3）** 新增 `package.json` script `preflight`；preflight 增加 tgz 版本一致性校验、`.zstd` 后缀识别；SMOKE/README 引用。
+- **#142A 观察**：项目描述缓存命中校验也传 `descSource.template`，与 user 路径对齐。
+- 回归：双 tsc / build / smoke（#147 契约、#148 重置、#149 疑问约定）/ noise-gate / profile-aggregate / render-xss / preflight 全绿。
+
+---
+
 ## v0.14.47 (2026-12-02) — 噪声覆盖/来源追溯/发布前检查（#144/#145/#146）
 
 - **#144（P1）** 噪声判定覆盖：新增 `memories.noise_checked_at` 游标；层2 只判定「未判定」条目（偏好/陈述豁免也标记），多轮覆盖全库；结果新增 `noiseChecked/noisePending`（报告可显示覆盖 X/Y，不再假装全库完成）；LLM 失败不记已判定（下轮重试）。

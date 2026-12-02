@@ -398,7 +398,7 @@ export class MemoryRemote extends TypertRemoteService {
         const descSource = this.projectDescSource(scopeKey)
         const descCache = this.store.getProfileDesc('project', scopeKey)
         const descInput = { kind: 'project' as const, scopeKey, labels: descSource.labels, pits: descSource.pits }
-        const desc = descCache && descCache.digest === descSource.digest && profileDescCacheValid(descCache.text, descInput)
+        const desc = descCache && descCache.digest === descSource.digest && profileDescCacheValid(descCache.text, descInput, descSource.template)
           ? descCache.text
           : descSource.template
         return { scopeKey, name, slots: [slots], memories: list.length, anchoredFiles: anchored, desc }

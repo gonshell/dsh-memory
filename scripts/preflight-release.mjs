@@ -19,11 +19,19 @@ const tgz = process.argv[2] ?? join(root, 'artifacts', `dsh-memory-${JSON.parse(
 if (!existsSync(tgz)) fails.push(`tgz 不存在：${tgz}`)
 else {
   const list = execSync(`tar tzf ${JSON.stringify(tgz)}`, { encoding: 'utf8' }).split('\n').filter(Boolean)
-  const bad = list.filter((f) => /\.db$|\.db-wal$|\.db-shm$|seed|测试样例|\.zst$/.test(f))
+  const bad = list.filter((f) => /\.db$|\.db-wal$|\.db-shm$|seed|测试样例|\.zst$|\.zstd$/.test(f))
   if (bad.length) fails.push(`包内含数据/seed 文件：${bad.join(', ')}`)
   if (!list.some((f) => f.includes('package/dist/index.mjs'))) fails.push('包内缺 dist/index.mjs')
   if (!list.some((f) => f.includes('package/dist/client.js'))) fails.push('包内缺 dist/client.js')
 }
+// 1b) tgz 内 package.json 版本与仓库一致
+try {
+  const pkgJson = execSync(`tar xOf ${JSON.stringify(tgz)} package/package.json`, { encoding: 'utf8' })
+  const v = JSON.parse(pkgJson).version
+  const repoV = JSON.parse(readFileSync('package.json', 'utf8')).version
+  if (v !== repoV) fails.push(`tgz 版本 ${v} != 仓库 ${repoV}`)
+} catch { warns.push('tgz 版本一致性检查跳过（无 package.json）') }
+
 // 2) 硬编码测试路径/主机
 const offenders = []
 const scan = (dir) => {
