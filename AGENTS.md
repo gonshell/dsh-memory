@@ -22,14 +22,18 @@
 6. 强化只发生在"记忆实际用于回答"后；仅注入未使用不强化（防偏差）。
 7. 所有删除是软删除（tombstone / valid_to），物理删除是独立运维操作。
 8. 默认零出网、文件 0600、fail-open；`<private>` 与凭据模式内容不入记忆。
-9. **版本按批次递增，不按单个 bug**：一批 = 一次审查 = 一个 build = 一张测试单；批次内可多 commit，**结束才 tag/打包**；禁止为单 bug 碎发版本（细则见 `docs/ops/DELIVERY-RHYTHM.md`）。
+9. **版本按批次递增，不按单个 bug**：批次结束才 tag/打包；禁止为单 bug 碎发版本（见「批次交付」）。
 10. **插件永远不要注册 /api 的 rpc.interceptor**（gateway 独占，重复注册 effect body 抛错使插件 fiber FAILED，宿主 web 崩溃——bug #32 事故）。
 11. **插件只能通过 `./typert` host-face artifact（typert-host.ts）让 typert-loader 在宿主 realm 注册 descriptor**——插件 fiber 内的 `ctx.typert.local.register` 被 realm 隔离，gateway 看不到。
 12. **带参端点的 client payload 必须为 `{args:{input:{...}}}`**（gateway remoteRequest 强校验）；无参端点必须为 `{args:{}}`。参数字段名 = descriptor parameters[0].wire。
 13. **`dsh plugin remove → add` 循环会丢失 bundle patch 注入**——add 后必须手动检查 cordis.patch.yml 是否仍包含插件行，丢失则手动追加并重启。
-14. **提审前自检（未过不提审）**：双端 tsc → build → `pnpm test`/`test:all` → `pnpm preflight` → 契约 strict codec → 迁移/降级/缓存/并发检查；规则类另过对抗矩阵。
-15. **判定类改动先改决策表**（`docs/tech/TECH-memory-linguistic-decision-table.md`）再改代码；同一规则被同类问题打回 **2 次**即停止补丁，做结构 redesign。
-16. **审查后冻结**：审查 approved → build → 测试；**提审后/测试期不改代码**。审查仅剩 P3（无 P1/P2）→ 冻结进 build/测试，P3 转下一迭代；安全/数据正确性/不可逆除外。测试发现缺陷走新批次，不在原版打补丁。
+
+### 批次交付（硬规则）
+- **一批 = 一次审查 = 一个 build = 一张测试单**；批次内可多 commit，结束才 tag/打包。
+- **提审前自检**：双端 tsc → build → test → preflight → 契约/对抗矩阵；未过不提审。
+- **判定类改动先改决策表**；同一规则被同类问题打回 2 次 → 停止补丁，做结构 redesign。
+- **审查后冻结**：approved → build → 测试；提审后/测试期不改代码；仅剩 P3 即进测试，P3 转下一迭代。
+- 细则：`docs/ops/DELIVERY-RHYTHM.md`；判定表：`docs/tech/TECH-memory-linguistic-decision-table.md`。
 
 ## 命名与提交
 - 包名 dsh-memory；任务用禅道 ID 引用（如 T15=task #15）。
