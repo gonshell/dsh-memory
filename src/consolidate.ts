@@ -43,6 +43,9 @@ export interface ConsolidateResult {
   anchored: { id: number; file: string | null; topic: string | null }[]
   /** T75（§4.2 层2）: memories the LLM judged to be instruction/request noise. */
   noiseMarked: number[]
+  /** #144：本轮实际完成层2 判定的条数 / 仍待判定条数（游标覆盖）。 */
+  noiseChecked?: number
+  noisePending?: number
   skipped: { id: number; reason: string }[]
 }
 
@@ -191,15 +194,20 @@ export async function runConsolidation(
     }
   }
 
-  // ---- T75 (§4.2 层2): 噪声语义判定——LLM 判断指令/请求，失败不标记 ----
+  // ---- T75 (§4.2 层2): 噪声语义判定——#144 只判定「未判定过」的条目（多轮覆盖全库） ----
   if (capOn('noise') && caller) {
     let calls = 0
-    for (const m of active) {
+    let checked = 0
+    // 偏好/约定陈述豁免；noise_checked_at 非空表示已判定过（不重复消耗 LLM）
+    const candidates = active.filter((m) => m.kind !== 'preference' && m.noise_checked_at == null)
+    for (const m of candidates) {
       if (calls >= NOISE_LLM_CAP) break
-      // T75 修正：偏好/约定类记忆永不判为噪声（避免「回答风格保持简洁」被误杀）
-      if (m.kind === 'preference') continue
-      // #139/#140：能力陈述/约束禁忌（能改造…/请注意…/请勿…/可以处理…）不是指令，直接跳过层2
-      if (looksLikeStatement(m.text)) continue
+      // #139/#140：能力陈述/约束禁忌（能改造…/请注意…/请勿…/可以处理…）不是指令，跳过并记已判定
+      if (looksLikeStatement(m.text)) {
+        if (writing) store.markNoiseChecked(m.id, now)
+        checked++
+        continue
+      }
       // #136：委婉/口语化指令的规则兜底——LLM 漏判时仍按指令处理（如「能检查一下这个配置吗」）
       if (looksLikeInstruction(m.text)) {
         const before = store.get(m.id)
@@ -207,6 +215,8 @@ export async function runConsolidation(
         if (ok) {
           audit(m.id, 'noise', '规则兜底：委婉/口语化指令句式（层2）', before, store.get(m.id))
           result.noiseMarked.push(m.id)
+          if (writing) store.markNoiseChecked(m.id, now)
+          checked++
         }
         continue
       }
@@ -215,13 +225,18 @@ export async function runConsolidation(
         input: buildNoiseInput(m.text), maxTokens: 60, temperature: 0.2,
       }, validateNoise(m.text))
       calls++
-      if (!judged?.isInstruction) continue
+      if (!judged) continue // LLM 失败：不记已判定，下轮重试
+      if (writing) store.markNoiseChecked(m.id, now)
+      checked++
+      if (!judged.isInstruction) continue
       const before = store.get(m.id)
       const ok = writing ? store.markNoise(m.id, now) : true
       if (!ok) continue
       audit(m.id, 'noise', `语义判定为指令/请求（层2）：${judged.reason}`, before, store.get(m.id))
       result.noiseMarked.push(m.id)
     }
+    result.noiseChecked = checked
+    result.noisePending = Math.max(0, candidates.length - checked)
   }
 
   // 层2 判定为噪声的条目不参与后续合并/锚定/淘汰（§4.4 噪声三不）

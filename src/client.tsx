@@ -446,7 +446,7 @@ function DetailDrawer() {
         </dl></div>
       <div className="dsh-memory__sec"><h4>来源</h4>
         <dl>
-          <dt>来源会话</dt><dd>{item?.source_session ? <code>{item.source_session.slice(0, 20)}…</code> : <span style={{ color: '#868d98' }}>未记录</span>}</dd>
+          <dt>来源会话</dt><dd>{item?.source_session === 'manual' ? <span style={{ color: '#868d98' }}>手动操作（无会话）</span> : item?.source_session ? <code>{item.source_session.slice(0, 20)}…</code> : <span style={{ color: '#868d98' }}>来源未知（历史自动记忆，无法追溯）</span>}</dd>
           <dt>原文</dt><dd><span style={{ color: '#868d98' }}>{d?.source_snippet ? <>{d.source_snippet.slice(0, 80)}{d.source_snippet.length > 80 ? '…' : ''}</> : '当前数据未保留原文'}</span></dd>
         </dl></div>
       <div className="dsh-memory__sec"><h4>使用情况</h4>

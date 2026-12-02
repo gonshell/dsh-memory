@@ -37,6 +37,8 @@ export interface MemoryRow {
   anchor_file: string | null
   anchor_topic: string | null
   noise: number
+  /** #144：层2 噪声判定时间（NULL=未判定）。 */
+  noise_checked_at?: number | null
   merged_from: string | null
   merged_into: number | null
   source_snippet: string | null
@@ -85,6 +87,7 @@ CREATE TABLE IF NOT EXISTS memories (
   anchor_file TEXT,
   anchor_topic TEXT,
   noise INTEGER NOT NULL DEFAULT 0,
+  noise_checked_at INTEGER, -- #144：层2 噪声判定覆盖游标（NULL=未判定）
   merged_from TEXT,
   merged_into INTEGER,
   source_snippet TEXT,
@@ -193,6 +196,11 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
     db.exec("ALTER TABLE memories ADD COLUMN anchor_file TEXT")
     db.exec("ALTER TABLE memories ADD COLUMN anchor_topic TEXT")
   }
+  if (!cols.some((c) => c.name === 'noise_checked_at')) {
+    db.exec('ALTER TABLE memories ADD COLUMN noise_checked_at INTEGER')
+  }
+  // #145：历史 manual 写入的 NULL 来源补标记（auto 且 NULL 的保持「来源未知」不伪造 session）
+  try { db.exec("UPDATE memories SET source_session = 'manual' WHERE source_session IS NULL AND origin IN ('manual', 'human_edited')") } catch { /* best-effort */ }
   if (!cols.some((c) => c.name === 'noise')) {
     db.exec("ALTER TABLE memories ADD COLUMN noise INTEGER NOT NULL DEFAULT 0")
   }
@@ -333,6 +341,11 @@ export class MemoryStore {
       "UPDATE memories SET state = 'active', valid_to = NULL, updated_at = ? WHERE id = ? AND state IN ('tombstone', 'archived')"
     ).run(now, id)
     return info.changes > 0
+  }
+
+  /** #144：标记一条记忆已做层2 噪声判定（NULL=未判定，多轮覆盖全库）。 */
+  markNoiseChecked(id: number, now = Date.now()): void {
+    this.db.prepare('UPDATE memories SET noise_checked_at = ? WHERE id = ?').run(now, id)
   }
 
   /** Record that a memory was hit in a session; returns the updated row. */

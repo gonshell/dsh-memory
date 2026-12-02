@@ -338,6 +338,7 @@ export class MemoryRemote extends TypertRemoteService {
         text: `画像修正：${input.slotKey} 统一使用 ${input.value}`,
         kind: 'preference',
         origin: 'human_edited',
+        source_session: 'manual',
         value_score: 0.9,
       })
       return { ok: true, newEvidenceId: id }
@@ -351,6 +352,7 @@ export class MemoryRemote extends TypertRemoteService {
       text: `画像修正：${slotKey} 使用 ${value}`,
       kind: 'preference',
       origin: 'human_edited',
+      source_session: 'manual',
       value_score: 0.9,
     })
     return { newEvidenceId: id }
@@ -945,7 +947,7 @@ export class MemoryRemote extends TypertRemoteService {
         if (!input.text || !String(input.text).trim()) return fail('add requires non-empty text')
         const id = this.store.add({
           text: String(input.text), kind: (input.kind as import('./store.ts').MemoryKind) ?? 'semantic',
-          value_score: input.value_score, origin,
+          value_score: input.value_score, origin, source_session: 'manual',
         }, now)
         this.store.logAudit(id, 'add', origin, null, { id, text: input.text }, now)
         return { ok: true as const, id, op }

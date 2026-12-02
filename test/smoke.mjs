@@ -336,10 +336,10 @@ const keptText = svc.store.get(mergeGroup.keptId).text
 assert.equal(keptText, '统一用 pnpm 安装并管理依赖', 'T74: kept 记忆文本=LLM 合并表述（互补信息不丢失）')
 // T75：层2 语义判定为指令 → noise=1（不参与注入/画像）
 llmPurposes.length = 0
-const noiseMem = svc.store.add({ text: '能检查一下这个吗', kind: 'semantic' })
+const noiseMem = svc.store.add({ text: '确认接口返回类型与错误码定义一致', kind: 'semantic' })
 const noiseRes = await runConsolidation(svc.store, verifySess, Date.now(), true, fakeConsolidateCaller((req) => {
   if (req.purpose === 'memory-noise') {
-    return req.input.includes('能检查一下这个吗') ? { isInstruction: true, reason: '向助手请求检查' } : { isInstruction: false, reason: '陈述句' }
+    return req.input.includes('确认接口返回类型与错误码定义一致') ? { isInstruction: true, reason: '向助手请求检查' } : { isInstruction: false, reason: '陈述句' }
   }
   if (req.purpose === 'memory-anchor') return { topic: '' }
   if (req.purpose === 'memory-merge') return { isSame: false, merged: '' }
@@ -1232,5 +1232,29 @@ assert.equal(emRes.persisted, true, 'bug#130: patch 持久化')
 assert.ok(rf(emPatch, 'utf8').includes('extractMode: regex'), 'bug#130: patch 写入 extractMode: regex')
 assert.equal(resolveExtractMode('llm'), 'regex', 'bug#130: 运行时 override 立即生效')
 assert.equal((await emRemote.getLlmOptions()).extractMode, 'regex', 'bug#134: getLlmOptions 读取运行时 override（面板开关不滞后）')
+// #145：手动写入（mutate add / profileEdit）必须带来源标记，不再 NULL
+const manualAdd = noLlmRemote.mutateMemory({ op: 'add', text: '手动添加来源追溯测试记忆' })
+const manualRow = svc.store.get(manualAdd.id)
+assert.equal(manualRow.source_session, 'manual', '#145: 手动 add source_session=manual')
+const pe = noLlmRemote.profileEdit('pkg_mgr', 'npm')
+assert.equal(svc.store.get(pe.newEvidenceId).source_session, 'manual', '#145: profileEdit 来源标记')
+
+// #144：层2 噪声判定游标覆盖（库 > CAP 时多轮覆盖，不永远只判前 20）
+svc.store.setConsolidationConfig({ switches: { verify: false, merge: false, anchor: false, noise: true } })
+const noiseIds = []
+for (let i = 0; i < 25; i++) noiseIds.push(svc.store.add({ text: `#144 覆盖测试记忆条目编号 ${i} 的陈述内容`, kind: 'semantic' }))
+let noiseCalls = 0
+const noiseCaller = { route: { provider: 'fake', model: 'fake' }, json: async (req) => { if (req.purpose === 'memory-noise') noiseCalls++; return null } }
+// caller.json 返回 null 会重试不记已判；用返回 false 的 caller 模拟成功判定
+const okNoiseCaller = { route: { provider: 'fake', model: 'fake' }, json: async (req) => { if (req.purpose === 'memory-noise') { noiseCalls++; return { isInstruction: false, reason: '陈述' } } return null } }
+const r1 = await runConsolidation(svc.store, verifySess, Date.now(), true, okNoiseCaller)
+assert.ok((r1.noiseChecked ?? 0) <= 20, '#144: 单轮判定不超过 CAP')
+assert.ok((r1.noisePending ?? 0) > 0, '#144: 报告仍有待判定条数（不假装全库完成）')
+const checked1 = (r1.noiseChecked ?? 0)
+const r2 = await runConsolidation(svc.store, verifySess, Date.now(), true, okNoiseCaller)
+assert.ok((r2.noiseChecked ?? 0) > 0, '#144: 第二轮继续判定未覆盖条目')
+assert.ok((r2.noisePending ?? 0) < (r1.noisePending ?? 0), '#144: 待判定条数逐轮下降')
+assert.ok(checked1 >= 20, '#144: 首轮覆盖满 CAP')
+svc.store.setConsolidationConfig({ switches: { verify: true, merge: true, anchor: true, noise: true } })
 svc.store.close()
 console.log('smoke OK: tools, add/search/explain/pin/correct/forget/restore, anti-bias, 0600, capture/sanitize/extract/score')

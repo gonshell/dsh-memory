@@ -4,6 +4,15 @@
 
 ---
 
+## v0.14.47 (2026-12-02) — 噪声覆盖/来源追溯/发布前检查（#144/#145/#146）
+
+- **#144（P1）** 噪声判定覆盖：新增 `memories.noise_checked_at` 游标；层2 只判定「未判定」条目（偏好/陈述豁免也标记），多轮覆盖全库；结果新增 `noiseChecked/noisePending`（报告可显示覆盖 X/Y，不再假装全库完成）；LLM 失败不记已判定（下轮重试）。
+- **#145（P2）** 来源追溯：手动写入路径（`mutateMemory add`、`memory_add` 工具、profileConfirmSlot/profileEdit）统一 `source_session='manual'`；启动迁移历史 manual/human_edited NULL 行；详情抽屉「来源会话」显示「手动操作（无会话）」/「来源未知（历史自动记忆）」。
+- **#146（P3）** `scripts/preflight-release.mjs`：检查 tgz 不含 .db/seed/wal、dist 完整、src/scripts 无测试路径/主机引用、全新临时库为空、当前库测试残留告警；纳入 SMOKE 发布检查。
+- 回归：双 tsc / build / smoke（#144 两轮游标覆盖、#145 来源标记）/ noise-gate / profile-aggregate / render-xss / preflight 全绿。
+
+---
+
 ## v0.14.46 (2026-12-02) — #141 约定补提 + #142B 其他重要认知
 
 - **#141（产品已确认）**：`extractTurnMemories` 在 **LLM 成功返回空数组** 时，用**高精度句首约定规则**（团队约定/项目规范…[:：]）补提候选（source=`llm+rule-supplement`，diag `extract/supplement`）；LLM 非空结果保持「替换非叠加」，不额外叠加。

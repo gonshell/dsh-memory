@@ -30,6 +30,7 @@ import { diag } from './diag.ts'
  */
 export const name = 'dsh-memory'
 export { Config }
+export { openStore } from './store.ts'
 export const inject = ['tools', 'connection', 'typert', 'sessions']  // rc.1 host name is plural (dsh-api-workspace-files convention)
 
 const KINDS: MemoryKind[] = ['episodic', 'semantic', 'procedural', 'preference', 'lesson', 'summary']
@@ -100,6 +101,7 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
           scope_type: args.scope_type as ScopeType | undefined,
           scope_key: args.scope_key,
           value_score: args.value_score,
+          source_session: 'manual', // #145：手动写入标记来源，避免 NULL 不可追溯
         })
         // BUG #46: audit the tool-added row (origin 'manual' per tool contract).
         mem.store.logAudit(id, 'add', 'auto', null, mem.store.get(id))  // BUG #51: 与数据行 origin='auto' 一致
