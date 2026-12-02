@@ -23,17 +23,20 @@ const CONVENTION_STATEMENT_RE = /^(?:团队约定|项目规范|项目约定|编�
  */
 const INNER_QUESTION_RE = /(?:吗|呢|吧)\s*$|如何|怎么|什么|为什么|对不对|是不是|行不行|可不可以|能不能|是否|要不要|有没有|该不该|怎样|何时/
 /**
- * #154：约定豁免改为**结构性判据**——只有「锚定前缀 + 冒号后的内容含陈述证据」
- * 才豁免（必须/一律/禁止/不得/不低于/要求/统一/采用/使用/设为/遵守/遵循/标准/覆盖/至少…），
- * 不再维护疑问词名单；内容无陈述证据时交给通用疑问/请求规则。
+ * #154/#155：约定豁免采用**位置 + 强疑问词**判据（不再要求证据词名单）：
+ * - 锚定前缀 `团队约定：/项目规范：…` 后，body 若**以**（是否/要不要/有没有/该不该/怎样/何时）**开头** → 疑问；
+ * - 强疑问词（怎么/什么/为什么/对不对/是不是/行不行/可不可以/能不能/吗/呢/吧/？）出现在任意位置 → 疑问；
+ * - 其余（含「测试用 Vitest」「所有接口都要写单元测试」「是否需要鉴权由网关配置」）→ 陈述，豁免请求动词规则。
  */
-const CONVENTION_EVIDENCE_RE = /(必须|一律|禁止|不得|不低于|不允许|要求|统一|采用|使用|设为|设置为|遵守|遵循|标准|覆盖|至少|上限|下限|需要)/
+const CONVENTION_PREFIX_RE = /^(?:团队约定|项目规范|项目约定|编码规范|代码规范|开发规范|规范要求|硬性要求|强制要求)[:：]\s*([\s\S]*)$/
+const CONVENTION_QUESTION_START_RE = /^(?:是否|要不要|有没有|该不该|怎样|何时)/
+const STRONG_QUESTION_RE = /[?？]\s*$|(?:吗|呢|吧)\s*$|如何|怎么|什么|为什么|对不对|是不是|行不行|可不可以|能不能/
 function isConventionStatement(text: string): boolean {
-  const m = /^(?:团队约定|项目规范|项目约定|编码规范|代码规范|开发规范|规范要求|硬性要求|强制要求)[:：]\s*([\s\S]*)$/.exec(text.trim())
+  const m = CONVENTION_PREFIX_RE.exec(text.trim())
   if (!m) return false
   const body = m[1] ?? ''
-  if (!CONVENTION_EVIDENCE_RE.test(body)) return false
-  return !INNER_QUESTION_RE.test(body)
+  if (CONVENTION_QUESTION_START_RE.test(body)) return false
+  return !STRONG_QUESTION_RE.test(body)
 }
 
 /** Decision/preference intent words override the question/request rules. */
@@ -90,12 +93,16 @@ export function looksLikeStatement(text: string): boolean {
   return true
 }
 
-/** T46: gate one candidate text. Pure function, no IO. */
-export function noiseGate(text: string): NoiseGateResult {
+/**
+ * T46/#156: gate one candidate text. Pure function, no IO.
+ * opts.skipRequestVerb：**仅用于 LLM 已判定价值的内容**（source=llm）——跳过请求动词表，
+ * 但仍保留 imperative/疑问/残句/凭据检查（正则兜底路径必须严格）。
+ */
+export function noiseGate(text: string, opts?: { skipRequestVerb?: boolean }): NoiseGateResult {
   if (NOISE_IMPERATIVE_RE.test(text)) return { ok: false, reason: '祈使开头（请求/指令句式）', rule: 'imperative' }
   // 意图豁免：决策/偏好句里的同名词（"测试框架"）不触发请求动词/疑问句规则。
   if (!INTENT_RE.test(text) && !isConventionStatement(text)) {
-    if (NOISE_REQUEST_RE.test(text)) return { ok: false, reason: '含请求动词（复述/检查/调用等）', rule: 'request-verb' }
+    if (!opts?.skipRequestVerb && NOISE_REQUEST_RE.test(text)) return { ok: false, reason: '含请求动词（复述/检查/调用等）', rule: 'request-verb' }
     // #151：候选可能被抽取规则剥掉句末 ？，需检查候选内部疑问特征（对不对/怎么/…）
     if (INNER_QUESTION_RE.test(text) || NOISE_QUESTION_RE.test(text)) return { ok: false, reason: '疑问句（不含决定/偏好意图）', rule: 'question' }
   }

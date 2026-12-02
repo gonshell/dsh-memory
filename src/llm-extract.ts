@@ -87,7 +87,7 @@ export function validateExtraction(obj: Record<string, unknown>): ExtractedMemor
 export function toCandidates(memories: ExtractedMemory[]): Candidate[] {
   const out: Candidate[] = []
   for (const m of memories) {
-    if (!noiseGate(m.text).ok) continue
+    if (!noiseGate(m.text, { skipRequestVerb: true }).ok) continue
     out.push({
       text: m.text,
       kind: m.kind,

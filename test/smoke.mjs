@@ -11,7 +11,7 @@ import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidati
 import { profileDigest, validateProfileParagraph, profileDescCacheValid, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProfileParagraph, renderProjectParagraph, PROFILE_DESC_PROMPT_VERSION, templateSimilarity, isTemplateLikeProfileText } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 import { noiseGate } from '../dist/index.mjs'
-import { EXTRACT_SYSTEM, validateExtraction, shouldExtractWithLlm, buildExtractInput, extractTurnMemories } from '../dist/index.mjs'
+import { EXTRACT_SYSTEM, validateExtraction, shouldExtractWithLlm, buildExtractInput, extractTurnMemories, toCandidates } from '../dist/index.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
 rmSync(DB, { force: true })
@@ -1269,6 +1269,15 @@ for (const h of ['团队约定：这样改对不对？', '团队约定：这个�
   const cs = extractCandidates({ sessionId: 'q', turn: 0, human: h, assistant: '收到', capturedAt: Date.now() }, 0.3)
   assert.ok(cs.length === 0 || cs.every((c) => !noiseGate(c.text).ok), `#151: 约定疑问句候选不得入库 ${h}`)
 }
+// #155：无证据词的合法约定必须可入库（按位置判疑问，不再要求证据词）
+for (const h of ['团队约定：测试用 Vitest', '团队约定：所有接口都要写单元测试', '项目规范：提交前跑测试', '团队约定：接口是否需要鉴权由网关配置', '团队约定：日志何时轮转由 logrotate 负责']) {
+  const cs = extractCandidates({ sessionId: 'ok155', turn: 0, human: h, assistant: '收到', capturedAt: Date.now() }, 0.3)
+  assert.ok(cs.some((c) => noiseGate(c.text).ok), `#155: 合法约定应入库 ${h}`)
+}
+// #156：LLM 已判定价值但无前缀的约定，严格 gate 拒绝、trusted gate 放行
+assert.equal(noiseGate('所有接口都要写单元测试').ok, false, '#156: 严格 gate 拒绝请求动词')
+assert.equal(noiseGate('所有接口都要写单元测试', { skipRequestVerb: true }).ok, true, '#156: trusted gate 放行 LLM 约定')
+assert.equal(toCandidates([{ text: '所有接口都要写单元测试', kind: 'semantic', value: 0.8, reason: '约定' }]).length, 1, '#156: LLM 候选不被请求动词误杀')
 // #154：约定疑问残余形态（是否/要不要/有没有/该不该/怎样）——结构判据应拦截
 for (const h of ['团队约定：是否启用 Redis 缓存？', '团队约定：要不要给这个表加索引？', '团队约定：有没有更快的实现方式？', '团队约定：该不该拆成两个服务？', '团队约定：怎样保证幂等？']) {
   const cs = extractCandidates({ sessionId: 'q154', turn: 0, human: h, assistant: '收到', capturedAt: Date.now() }, 0.3)

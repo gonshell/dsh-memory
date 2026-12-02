@@ -302,7 +302,9 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
       const extracted = await extractTurnMemories(turn, { mode: resolveExtractMode(options.extractMode), caller: extractCaller, threshold: options.valueThreshold })
       diag('extract/turn', { source: extracted.source, count: extracted.candidates.length })
       for (const c of extracted.candidates) {
-        if (!noiseGate(c.text).ok) continue
+        // #156：LLM 已判定价值的内容跳过请求动词表；正则/补提路径保持严格
+        const trusted = extracted.source === 'llm'
+        if (!noiseGate(c.text, { skipRequestVerb: trusted }).ok) continue
         // BUG #12: semantic-equivalent merge instead of duplicate insert.
         const dup = mem.store.findDuplicate(c.text)
         if (dup) { mem.store.mergeDuplicate(dup.id); continue }
