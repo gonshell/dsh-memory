@@ -149,7 +149,7 @@ export class MemoryRemote extends TypertRemoteService {
       custom,
       providers: providers.map((p) => ({ id: p.id, models: p.models.length })),
     })
-    return { current, source, defaultRoute, providers, custom, consolidate: this.currentLlm().consolidate === true }
+    return { current, source, defaultRoute, providers, custom, consolidate: this.currentLlm().consolidate === true, extractMode: this.service?.options.extractMode ?? 'llm' }
   }
 
   /**
@@ -495,6 +495,29 @@ export class MemoryRemote extends TypertRemoteService {
 
   /** 审查观察：getImportStatus 的 header 短缓存（running 期间复用，避免 600ms 轮询重复 open）。 */
   private statusCache?: { headers: { id: string; cwd: string | null }[]; source: 'platform' | 'zstd' | 'none'; at: number }
+
+  /**
+   * T88（DSH-18 §2.13）：一次性清理旧版低价值/碎片记忆（软归档 + 审计，可回滚）。
+   * dryRun 只统计不写库；默认 maxValue=0.3、before=now、limit=500。
+   */
+  cleanupLegacyMemories(input: { maxValue?: number; before?: number; limit?: number; dryRun?: boolean } = {}) {
+    const maxValue = Number.isFinite(input.maxValue) ? Number(input.maxValue) : 0.3
+    const before = Number.isFinite(input.before) ? Number(input.before) : Date.now()
+    const limit = Math.min(Math.max(1, Number(input.limit) || 500), 5000)
+    const rows = this.store.activeMemories()
+      .filter((m) => !m.noise && m.value_score <= maxValue && m.created_at <= before)
+      .slice(0, limit)
+    if (input.dryRun === true) return { candidates: rows.length, archived: 0, dryRun: true, ids: [] as number[] }
+    const ids: number[] = []
+    for (const row of rows) {
+      const beforeRow = { ...row }
+      if (!this.store.archive(row.id)) continue
+      this.store.logAudit(row.id, 'cleanup-archive', 'manual', beforeRow, this.store.get(row.id), Date.now())
+      ids.push(row.id)
+    }
+    diag('extract/cleanup', { candidates: rows.length, archived: ids.length, maxValue })
+    return { candidates: rows.length, archived: ids.length, dryRun: false, ids }
+  }
 
   /* ---------------- R7 (DSH-19) 历史回填 ---------------- */
 

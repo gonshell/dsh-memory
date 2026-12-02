@@ -4,6 +4,15 @@
 
 ---
 
+## v0.14.36 (2026-12-02) — 记忆抽取改用 LLM（T86/T87/T88，DSH-18 §2.13）
+
+- **T86**：新增 `src/llm-extract.ts` —— `purpose: 'memory-extract'`（§2.11 第 7 个调用点）；prompt 逐字采用 §2.13.2；输出校验（JSON/≤3 条/text 8~200 字/kind 枚举/value 0~1/reason 非空）；写入前 `noiseGate` 兜底 + `findDuplicate` 去重；LLM 超时/校验失败/无 route → 退回 5 条正则（规则保留不删）；成本控制（用户消息 <10 字、无用户文本跳过）；8s 超时/maxTokens 300/输入各截断 1000 字。
+- **T88**：`Config.extractMode: 'llm' | 'regex'`（默认 llm）；`getLlmOptions.extractMode` 暴露；记忆整理面板灰字显示抽取方式 + 「清理旧版低价值记忆」入口（dryRun 预览 → 批量软归档 + audit `cleanup-archive` + toast 撤销）；新增 RPC `cleanupLegacyMemories`（端点 30→31）。
+- **T87**：`scripts/eval-extraction.mjs` 真实会话 baseline（27 会话/389 用户消息：规则匹配 183、预门拦截 142、通过 41，碎片为主）；`test/EXTRACT-EVAL-2026-12-02.md` 记录 baseline 与真机 LLM 评测步骤（T59/T60 待测试机验证后调 prompt 并回写规格）。
+- 回归：双 tsc / build / smoke（T86 校验/降级/成本控制、T88 dryRun/归档/审计）/ noise-gate / profile-aggregate / render-xss 全绿。
+
+---
+
 ## v0.14.35 (2026-11-29) — 审查 #128 修复（多帧 sanity 补漏）— **已发布：release#2 / build#25 / 17:49:22**
 
 - **#128（P3）**：`decompressZstdFrames` 判据补漏——截断/空帧解压可能返回空字符串而不抛错：

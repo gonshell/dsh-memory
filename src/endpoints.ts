@@ -24,6 +24,7 @@ export const ENDPOINTS: EndpointDef[] = [
   { method: 'rollback', noArgs: false },
   { method: 'getProfile', noArgs: true },
   { method: 'generateProfileParagraph', noArgs: false }, // T72: 描述段 LLM 生成（缓存+模板兜底）
+  { method: 'cleanupLegacyMemories', noArgs: false }, // T88: 旧低价值记忆清理
   { method: 'consolidate', noArgs: false }, // bug#94: 带 apply 参数（预演/执行）
   { method: 'applyConsolidate', noArgs: false }, // 提示1②: 只执行勾选的整理项
   { method: 'getVersion', noArgs: true },

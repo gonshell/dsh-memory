@@ -1,0 +1,119 @@
+/**
+ * T86（DSH-18 §2.13）：记忆抽取改用 LLM（替换关键词规则，规则保留为降级路径）。
+ *
+ * 触发：turn/end(completed)（与 capture 一致）。
+ * 输入：本题用户消息 + 助手回复摘要（各截断 1000 字）。
+ * 输出校验：JSON 可解析 / memories 数组 ≤3 / text 8~200 字 / kind 枚举 / value 0~1 / reason 非空。
+ * 写入前：noiseGate 兜底 → findDuplicate 去重（由调用方完成）。
+ * 降级：LLM 超时/校验失败/无 route → extractCandidates()（5 条正则，保留不删）。
+ */
+import { createLlmCaller, type LlmCaller } from './llm-call.ts'
+import { extractCandidates, type Candidate } from './extract.ts'
+import { extractFileAnchors, deriveTopicAnchor, type CapturedTurn } from './capture.ts'
+import { noiseGate } from './noise.ts'
+
+export type ExtractMode = 'llm' | 'regex'
+export type ExtractedKind = 'preference' | 'semantic' | 'lesson'
+export interface ExtractedMemory { text: string; kind: ExtractedKind; value: number; reason: string }
+
+/** DSH-18 §2.13.2 逐字 Prompt（T87 调优后回写规格，代码保持同步）。 */
+export const EXTRACT_SYSTEM = `你负责判断一轮对话里有没有值得长期记住的「认知」，供 AI 助手在未来会话中使用。
+
+【值得记】
+- 用户的稳定偏好/习惯（"习惯用 TypeScript 严格模式"）
+- 明确的项目决策及理由（"决定用 SQLite，因为零依赖"）
+- 可复用的经验/踩过的坑（"FTS5 对版本号查询会报错"）
+- 可反复引用的确定值（技术选型、约定、路径）
+
+【不值得记】
+- 一次性请求（"帮我改第 3 行"）
+- 问句/试探（"这个能用吗"）
+- 过程叙述（"我先试了 A 又试了 B"）
+- 工具原始输出、凭据密钥
+
+【判断标准】半年后开新会话，这条信息还有用吗？
+
+【输出】只输出 JSON，不要 markdown 代码块：
+{"memories":[{"text":"去个人化的事实陈述","kind":"preference|semantic|lesson","value":0.0-1.0,"reason":"为什么值得记"}]}
+没有则输出 {"memories":[]}
+最多 3 条，宁缺毋滥。`
+
+const KINDS: ReadonlySet<string> = new Set(['preference', 'semantic', 'lesson'])
+
+/** 成本控制：用户消息 <10 字（"继续"/"好"）或该轮无用户文本 → 不调用 LLM。 */
+export function shouldExtractWithLlm(turn: Pick<CapturedTurn, 'human'>): boolean {
+  return [...(turn.human ?? '').trim()].length >= 10
+}
+
+/** 输入截断：用户消息 + 助手回复各 ≤1000 字。 */
+export function buildExtractInput(human: string, assistant: string): string {
+  const cut = (s: string) => [...(s ?? '')].slice(0, 1000).join('')
+  return `用户消息：\n${cut(human)}\n\n助手回复摘要：\n${cut(assistant)}`
+}
+
+/** §2.13.2 输出校验；不合格返回 null（调用方降级正则）。 */
+export function validateExtraction(obj: Record<string, unknown>): ExtractedMemory[] | null {
+  const list = obj.memories
+  if (!Array.isArray(list)) return null
+  if (list.length > 3) return null
+  const out: ExtractedMemory[] = []
+  for (const item of list) {
+    if (!item || typeof item !== 'object') return null
+    const m = item as Record<string, unknown>
+    const text = typeof m.text === 'string' ? m.text.trim() : ''
+    const len = [...text].length
+    if (len < 8 || len > 200) return null
+    const kind = typeof m.kind === 'string' ? m.kind : ''
+    if (!KINDS.has(kind)) return null
+    const value = typeof m.value === 'number' ? m.value : NaN
+    if (!Number.isFinite(value) || value < 0 || value > 1) return null
+    const reason = typeof m.reason === 'string' ? m.reason.trim() : ''
+    if (!reason) return null
+    out.push({ text, kind: kind as ExtractedKind, value, reason })
+  }
+  return out
+}
+
+/** LLM 结果 → Candidate（noiseGate 兜底；anchor 走与规则版一致的提取）。 */
+export function toCandidates(memories: ExtractedMemory[]): Candidate[] {
+  const out: Candidate[] = []
+  for (const m of memories) {
+    if (!noiseGate(m.text).ok) continue
+    out.push({
+      text: m.text,
+      kind: m.kind,
+      valueScore: m.value,
+      anchorFile: extractFileAnchors(m.text)[0] ?? null,
+      anchorTopic: deriveTopicAnchor(m.text),
+    })
+  }
+  return out
+}
+
+/**
+ * T86 编排：LLM 成功（含合法空数组）→ 用 LLM 结果；失败/无 route → 正则降级。
+ * 返回 source 便于 diag（只记来源与计数，不记原文本）。
+ */
+export async function extractTurnMemories(
+  turn: CapturedTurn,
+  opts: { mode: ExtractMode; caller?: LlmCaller | null; threshold: number },
+): Promise<{ source: 'llm' | 'regex' | 'regex-fallback' | 'skipped'; candidates: Candidate[] }> {
+  if (opts.mode !== 'llm' || !opts.caller) {
+    return { source: 'regex', candidates: extractCandidates(turn, opts.threshold) }
+  }
+  if (!shouldExtractWithLlm(turn)) return { source: 'skipped', candidates: [] }
+  const memories = await opts.caller.json(
+    { purpose: 'memory-extract', system: EXTRACT_SYSTEM, input: buildExtractInput(turn.human, turn.assistant), maxTokens: 300, temperature: 0.2 },
+    (obj) => validateExtraction(obj),
+  )
+  if (memories == null) {
+    // LLM 超时/校验失败/无 route → 退回 5 条正则（不删除规则）
+    return { source: 'regex-fallback', candidates: extractCandidates(turn, opts.threshold) }
+  }
+  return { source: 'llm', candidates: toCandidates(memories) }
+}
+
+/** 供 index.ts 创建抽取 caller（8s 超时，§2.13.4）。 */
+export function createExtractCaller(ctx: unknown, opts: { enabled: boolean; provider?: string; model?: string }): LlmCaller | null {
+  return createLlmCaller(ctx, { enabled: opts.enabled, provider: opts.provider, model: opts.model, timeoutMs: 8000 })
+}

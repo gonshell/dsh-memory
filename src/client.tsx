@@ -1075,6 +1075,24 @@ function ConsolidationSection() {
       toast(v.persisted === false ? '已在本机生效（未能写入配置，重启后会回退）' : `LLM 整理已${next ? '开启' : '关闭'}`)
     } else setState({ actionError: '保存 LLM 整理开关失败' })
   }
+  // T88：清理旧版低价值/碎片记忆（软归档，可回滚）
+  async function cleanupLegacy() {
+    const dry = await rpc('cleanupLegacyMemories', { dryRun: true })
+    const n = Number((dry.value as { candidates?: number } | undefined)?.candidates ?? 0)
+    if (!n) { toast('没有可清理的旧低价值记忆'); return }
+    if (!window.confirm(`将归档 ${n} 条低价值旧记忆（可回滚），继续？`)) return
+    const r = await rpc('cleanupLegacyMemories', {})
+    const v = r.value as { archived?: number; ids?: number[] } | undefined
+    if (r.ok && v) {
+      const ids = v.ids ?? []
+      await loadList()
+      toast(`已归档 ${v.archived ?? 0} 条旧记忆`, ids.length ? async () => {
+        for (const id of ids) await rpc('mutateMemory', { op: 'restore', id })
+        await loadList()
+        toast('已恢复本次清理')
+      } : undefined)
+    } else setState({ actionError: '清理旧记忆失败' })
+  }
   useEffect(() => { void loadProfile(); void loadLlmCfg() }, [])
   const cfg = s.consolidCfg
   const capOn = (key: string) => ((cfg?.switches ?? {}) as Record<string, boolean>)[key] !== false
@@ -1168,6 +1186,13 @@ function ConsolidationSection() {
         <div className="dsh-memory__setting">
           <div className="dsh-memory__st-lb">LLM 整理（实验）<div className="dsh-memory__st-ds">原文校验/语义合并/锚定主题/噪声语义改由模型判断；关闭时仅规则（清单预演不调用模型）</div></div>
           <div className="dsh-memory__sw" data-on={llmCfg?.consolidate === true} onClick={() => void toggleLlmConsolidate()} />
+        </div>
+        {/* T86/T88: 抽取方式（灰字展示）+ 旧低价值记忆清理入口 */}
+        <div className="dsh-memory__setting">
+          <div className="dsh-memory__st-lb">抽取方式
+            <div className="dsh-memory__st-ds">{llmCfg?.extractMode === 'regex' ? '规则（正则）' : 'LLM（失败时自动降级规则）'}</div>
+          </div>
+          <button type="button" className="dsh-memory__link" onClick={() => void cleanupLegacy()}>清理旧版低价值记忆</button>
         </div>
                 {/* 定时整理 */}
         <div className="dsh-memory__setting">

@@ -10,6 +10,7 @@ import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
 import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, resolveConsolidateEnabled, GATEWAY_METHODS, NO_ARG_METHODS, resolveMemoryScope, decompressZstdFrames } from '../dist/index.mjs'
 import { profileDigest, validateProfileParagraph, profileDescCacheValid, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProfileParagraph, renderProjectParagraph } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
+import { EXTRACT_SYSTEM, validateExtraction, shouldExtractWithLlm, buildExtractInput, extractTurnMemories } from '../dist/index.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
 rmSync(DB, { force: true })
@@ -693,7 +694,7 @@ const info = { descriptors: TYPERT.invocations }
 assert.equal(TYPERT.package, 'dsh-memory')
 assert.equal(TYPERT.face, 'host')
 assert.ok(reflectProvides.memoryRemote, 'memoryRemote service provided via reflect.provide')
-assert.equal(info.descriptors.length, 30) // +5 T78/T81 import endpoints +consolidate +applyConsolidate +generateProfileParagraph +getLlmOptions +setLlmRoute +setLlmConsolidate +setMemoryAnchor +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
+assert.equal(info.descriptors.length, 31) // +5 T78/T81 import endpoints +consolidate +applyConsolidate +generateProfileParagraph +getLlmOptions +setLlmRoute +setLlmConsolidate +setMemoryAnchor +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
 // endpoint coverage asserted via allDescriptors above
 const remote = new MemoryRemote(svc.ctx ?? { reflect: { provide: () => () => {} } }, svc.store)
 const listed = remote.listMemories({ page: 1, pageSize: 10 })
@@ -760,7 +761,7 @@ assert.ok('anchor_file' in listed0 && 'anchor_topic' in listed0,
   'anchor fields survive strict codec (bug #116/story#51)')
 const allDescriptors = TYPERT.invocations.map(d => `${d.namespace}/${d.method}`).sort()
 assert.deepEqual(allDescriptors, [
-    'dsh-memory/applyConsolidate', 'dsh-memory/consolidate', 'dsh-memory/dismissImport', 'dsh-memory/generateProfileParagraph',
+    'dsh-memory/applyConsolidate', 'dsh-memory/cleanupLegacyMemories', 'dsh-memory/consolidate', 'dsh-memory/dismissImport', 'dsh-memory/generateProfileParagraph',
     'dsh-memory/getAudit', 'dsh-memory/getConsolidationConfig', 'dsh-memory/getDiagnostics',
     'dsh-memory/getHitHistory', 'dsh-memory/getHitTrend', 'dsh-memory/getImportStatus', 'dsh-memory/getLlmOptions', 'dsh-memory/getMemory',
     'dsh-memory/getProfile', 'dsh-memory/getRecentSnippets', 'dsh-memory/getStats',
@@ -768,7 +769,7 @@ assert.deepEqual(allDescriptors, [
     'dsh-memory/previewImport', 'dsh-memory/previewRecall', 'dsh-memory/profileConfirmSlot', 'dsh-memory/profileEdit',
     'dsh-memory/profileIgnoreSlot', 'dsh-memory/rollback', 'dsh-memory/runImport', 'dsh-memory/setConsolidationConfig',
     'dsh-memory/setLlmConsolidate', 'dsh-memory/setLlmRoute', 'dsh-memory/setMemoryAnchor', 'dsh-memory/undoImport',
-], 'all 30 endpoints claimed by Typert descriptors (gateway dispatch)')
+], 'all 31 endpoints claimed by Typert descriptors (gateway dispatch)')
 // BUG #76: single source of truth — client routing sets must equal descriptors.
 assert.deepEqual([...GATEWAY_METHODS].sort(), TYPERT.invocations.map(d => d.method).sort(), 'GATEWAY_METHODS === typert descriptors')
 assert.deepEqual([...NO_ARG_METHODS].sort(), TYPERT.invocations.filter(d => d.parameters.length === 0).map(d => d.method).sort(), 'NO_ARG_METHODS === zero-param descriptors')
@@ -1082,5 +1083,39 @@ assert.ok(mt.failed >= 1, '#128: 截断帧计为 failed')
 assert.ok(mt.text.includes('"type":"session"'), '#128: 好帧内容保留')
 assert.ok(zst.total >= 1, 'T77/R7: zstd 路径统计会话数')
 delete process.env.DSH_MEMORY_SESSIONS_ROOT
+// T86（DSH-18 §2.13）：LLM 抽取校验/成本控制/降级链
+assert.ok(EXTRACT_SYSTEM.includes('半年后开新会话') && EXTRACT_SYSTEM.includes('最多 3 条'), 'T86: prompt 含价值判据与条数上限')
+assert.deepEqual(validateExtraction({ memories: [] }), [], 'T86: 空数组合法（不写记忆）')
+assert.equal(validateExtraction({ memories: Array.from({ length: 4 }, (_, i) => ({ text: `这是一条足够长的记忆${i}`, kind: 'semantic', value: 0.5, reason: 'r' })) }), null, 'T86: >3 条拒绝')
+assert.equal(validateExtraction({ memories: [{ text: '太短', kind: 'semantic', value: 0.5, reason: 'r' }] }), null, 'T86: text<8 拒绝')
+assert.equal(validateExtraction({ memories: [{ text: '这是一条足够长的记忆内容', kind: 'summary', value: 0.5, reason: 'r' }] }), null, 'T86: kind 不在枚举拒绝')
+assert.equal(validateExtraction({ memories: [{ text: '这是一条足够长的记忆内容', kind: 'semantic', value: 1.5, reason: 'r' }] }), null, 'T86: value>1 拒绝')
+assert.equal(validateExtraction({ memories: [{ text: '这是一条足够长的记忆内容', kind: 'semantic', value: 0.5, reason: '' }] }), null, 'T86: reason 空拒绝')
+const okExtract = validateExtraction({ memories: [{ text: '项目决定使用 SQLite 存储记忆，因为零依赖', kind: 'semantic', value: 0.8, reason: '明确决策且长期有效' }] })
+assert.ok(okExtract && okExtract.length === 1 && okExtract[0].value === 0.8, 'T86: 合法输出通过')
+assert.equal(shouldExtractWithLlm({ human: '继续' }), false, 'T63: <10 字跳过 LLM')
+assert.equal(shouldExtractWithLlm({ human: '这里开始操作禅道产品，考虑建项目逐步迭代' }), true, 'T63: >=10 字调用 LLM')
+const longTurn = { sessionId: 's86', turn: 1, human: '这里开始操作禅道产品，考虑建项目逐步迭代', assistant: '好的，按项目逐步推进。', capturedAt: Date.now() }
+const fakeCaller = { route: { provider: 'fake', model: 'fake' }, json: async () => okExtract }
+const llmOut = await extractTurnMemories(longTurn, { mode: 'llm', caller: fakeCaller, threshold: 0.3 })
+assert.equal(llmOut.source, 'llm', 'T86: LLM 成功走 LLM 结果')
+assert.equal(llmOut.candidates[0].text, okExtract[0].text, 'T86: 候选来自 LLM')
+const failCaller = { route: { provider: 'fake', model: 'fake' }, json: async () => null }
+const fallbackOut = await extractTurnMemories({ ...longTurn, human: '决定统一使用 pnpm 管理依赖，因为团队一致' }, { mode: 'llm', caller: failCaller, threshold: 0.3 })
+assert.equal(fallbackOut.source, 'regex-fallback', 'T62: LLM 失败退回正则')
+assert.ok(fallbackOut.candidates.length >= 1, 'T62: 回退仍产出规则候选')
+const regexOut = await extractTurnMemories({ ...longTurn, human: '决定统一使用 pnpm 管理依赖，因为团队一致' }, { mode: 'regex', caller: fakeCaller, threshold: 0.3 })
+assert.equal(regexOut.source, 'regex', 'T88: extractMode=regex 时不调用 LLM')
+const shortOut = await extractTurnMemories({ ...longTurn, human: '继续' }, { mode: 'llm', caller: fakeCaller, threshold: 0.3 })
+assert.equal(shortOut.source, 'skipped', 'T63: 短消息跳过')
+
+// T88：旧低价值记忆清理（软归档 + 审计 + 可回滚）
+const junk1 = svc.store.add({ text: '旧版碎片记忆一条用于清理测试', kind: 'summary', value_score: 0.1 })
+const dryClean = noLlmRemote.cleanupLegacyMemories({ dryRun: true, maxValue: 0.2 })
+assert.ok(dryClean.candidates >= 1 && dryClean.archived === 0, 'T88: dryRun 只统计不写库')
+const cleanRes = noLlmRemote.cleanupLegacyMemories({ maxValue: 0.2 })
+assert.ok(cleanRes.archived >= 1, 'T88: 批量归档低价值记忆')
+assert.equal(svc.store.get(junk1).state, 'archived', 'T88: 目标记忆已归档')
+assert.ok(svc.store.auditOf(junk1).some((a) => a.op === 'cleanup-archive'), 'T88: 审计 cleanup-archive 可回滚')
 svc.store.close()
 console.log('smoke OK: tools, add/search/explain/pin/correct/forget/restore, anti-bias, 0600, capture/sanitize/extract/score')

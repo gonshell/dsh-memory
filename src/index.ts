@@ -17,6 +17,8 @@ import { registerMemoryRemote, MemoryRemote, probeLlm } from './rpc.ts'
 import { createLlmCaller, resolveConsolidateEnabled } from './llm-call.ts'
 import { registerHttpRoutes } from './http.ts'
 import { runConsolidation } from './consolidate.ts'
+import { extractTurnMemories, createExtractCaller } from './llm-extract.ts'
+import { noiseGate } from './noise.ts'
 import { resolveMemoryScope } from './scope.ts'
 import { diag } from './diag.ts'
 
@@ -285,8 +287,19 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
   if (options.capture) {
     captureDispose = registerCapture(
       ctx,
-      (turn) => {
-        for (const c of extractCandidates(turn, options.valueThreshold)) {
+      async (turn) => {
+        // T86（DSH-18 §2.13）：LLM 抽取（替换规则，失败降级 extractCandidates）
+        const extractCaller = options.llmProfile
+          ? createExtractCaller(ctx, {
+              enabled: true,
+              provider: readVolatileString((config as MemoryConfig).llmProvider) ?? options.llmProvider,
+              model: readVolatileString((config as MemoryConfig).llmModel) ?? options.llmModel,
+            })
+          : null
+        const extracted = await extractTurnMemories(turn, { mode: options.extractMode, caller: extractCaller, threshold: options.valueThreshold })
+        diag('extract/turn', { source: extracted.source, count: extracted.candidates.length })
+        for (const c of extracted.candidates) {
+          if (!noiseGate(c.text).ok) continue
           // BUG #12: semantic-equivalent merge instead of duplicate insert.
           const dup = mem.store.findDuplicate(c.text)
           if (dup) { mem.store.mergeDuplicate(dup.id); continue }
@@ -421,6 +434,7 @@ export { firstTurnQuery } from './inject.ts'
 export { MemoryRemote, probeLlm } from './rpc.ts'
 export { resolveConsolidateEnabled, llmRuntimeState } from './llm-call.ts'
 export { decompressZstdFrames } from './history.ts'
+export { EXTRACT_SYSTEM, validateExtraction, shouldExtractWithLlm, buildExtractInput, extractTurnMemories, toCandidates } from './llm-extract.ts'
 export { createMemoryRemoteInfo } from './typert-spec.ts'
 export { registerHttpRoutes, HTTP_ENDPOINTS } from './http.ts'
 

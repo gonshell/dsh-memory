@@ -205,6 +205,16 @@ export function createMemoryRemoteInfo() {
           paragraph: z.string(), source: z.enum(['llm', 'cache', 'template']),
         }) },
       },
+      'dsh-memory/cleanupLegacyMemories': {
+        service: 'memoryRemote', description: 'T88 (DSH-18 §2.13): archive legacy low-value memories (soft delete + audit + rollback).',
+        implementation: 'cleanupLegacyMemories', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ maxValue: z.number().optional(), before: z.number().optional(), limit: z.number().optional(), dryRun: z.boolean().optional() }), 'dsh-memory/types#CleanupInput'),
+          strictCodec: codec(() => z.object({ maxValue: z.number().optional(), before: z.number().optional(), limit: z.number().optional(), dryRun: z.boolean().optional() }).strict(), 'dsh-memory/types#CleanupInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#CleanupResult', create: () => z.object({
+          candidates: z.number(), archived: z.number(), dryRun: z.boolean(), ids: z.array(z.number()),
+        }) },
+      },
       'dsh-memory/getImportStatus': {
         service: 'memoryRemote', description: 'R7 (DSH-19): unimported history-session count, onboarding dismissed, progress, source.',
         implementation: 'getImportStatus', invocation: { kind: 'direct' }, parameters: [],
@@ -251,6 +261,7 @@ export function createMemoryRemoteInfo() {
           providers: z.array(z.object({ id: z.string(), models: z.array(z.string()) })),
           custom: z.object({ provider: z.string(), model: z.string() }).nullable(),
           consolidate: z.boolean(),
+          extractMode: z.enum(['llm', 'regex']),
         }) },
       },
 

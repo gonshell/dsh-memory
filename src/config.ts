@@ -26,6 +26,8 @@ export const Config = z.object({
   llmProvider: z.string().volatile(),
   llmModel: z.string().volatile(),
   llmTimeoutMs: z.number(),
+  /** T86/T88（DSH-18 §2.13）：记忆抽取方式——llm（默认，失败降级）| regex（仅规则）。 */
+  extractMode: z.union([z.const('llm'), z.const('regex')]).default('llm'),
 })
 
 /** 读取 volatile 布尔字段（T76/#109）。 */
@@ -79,6 +81,8 @@ export interface MemoryConfig {
   llmModel?: VolatileLike<string>
   /** LLM 描述段超时（默认 5000ms，SPEC §2.4.2）。 */
   llmTimeoutMs?: number
+  /** T86/T88：llm=LLM 抽取（失败降级 regex）；regex=仅规则。 */
+  extractMode?: 'llm' | 'regex'
 }
 
 export interface MemoryOptions {
@@ -100,6 +104,7 @@ export interface MemoryOptions {
   llmProvider?: string
   llmModel?: string
   llmTimeoutMs: number
+  extractMode: 'llm' | 'regex'
 }
 
 export const DEFAULT_OPTIONS: MemoryOptions = {
@@ -118,6 +123,7 @@ export const DEFAULT_OPTIONS: MemoryOptions = {
   llmProfile: true,
   llmConsolidate: false,
   llmTimeoutMs: 5000,
+  extractMode: 'llm',
 }
 
 export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {
@@ -139,5 +145,6 @@ export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {
     llmProvider: readVolatileString(config.llmProvider),
     llmModel: readVolatileString(config.llmModel),
     llmTimeoutMs: config.llmTimeoutMs ?? DEFAULT_OPTIONS.llmTimeoutMs,
+    extractMode: config.extractMode ?? DEFAULT_OPTIONS.extractMode,
   }
 }
