@@ -8,7 +8,7 @@ import { rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
 import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
 import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, resolveConsolidateEnabled, GATEWAY_METHODS, NO_ARG_METHODS, resolveMemoryScope, decompressZstdFrames, resolveExtractMode, looksLikeInstruction, looksLikeStatement } from '../dist/index.mjs'
-import { profileDigest, validateProfileParagraph, profileDescCacheValid, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProfileParagraph, renderProjectParagraph } from '../dist/index.mjs'
+import { profileDigest, validateProfileParagraph, profileDescCacheValid, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProfileParagraph, renderProjectParagraph, PROFILE_DESC_PROMPT_VERSION, templateSimilarity, isTemplateLikeProfileText } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 import { EXTRACT_SYSTEM, validateExtraction, shouldExtractWithLlm, buildExtractInput, extractTurnMemories } from '../dist/index.mjs'
 
@@ -1050,6 +1050,14 @@ assert.equal(validateProfileParagraph(emptyUser, { kind: 'user', labels: [] }).o
 const emptyProj = renderProjectParagraph([], [])
 assert.ok(emptyProj.length >= 20 && !emptyProj.startsWith('；'), '#115: 空项目模板完整（≥20 且不以；开头）')
 assert.equal(validateProfileParagraph(emptyProj, { kind: 'project', scopeKey: '/x', labels: [], pits: [] }).ok, true, '#115: 空项目模板通过校验')
+// #142A：模板风格文本不得写入/复用缓存
+assert.equal(PROFILE_DESC_PROMPT_VERSION >= 2, true, '#142A: prompt 版本号纳入 digest（旧缓存自动失效）')
+const tplSample = '用 pnpm 管理依赖；测试用 Vitest；格式化用 Biome'
+assert.equal(templateSimilarity(tplSample, tplSample), 1, '#142A: 模板相似度自比为 1')
+assert.equal(isTemplateLikeProfileText(tplSample, tplSample), true, '#142A: 复述模板判不合格')
+assert.equal(isTemplateLikeProfileText('团队统一用 pnpm 管依赖，格式化交给 Biome，测试跑 Vitest。', tplSample), false, '#142A: 自然改写不判模板')
+const simInput = { kind: 'user', labels: [{ slot_key: 'pkg_mgr', name: '包管理器', value: 'pnpm', evidence: 2, confidence: 'strong' }] }
+assert.equal(profileDescCacheValid(tplSample, simInput, tplSample), false, '#142A: 缓存命中也要拒绝模板文本')
 // 项目模板兜底同样可过校验（含已知陷阱）
 const projTpl = renderProjectParagraph([{ name: '技术栈', value: 'SQLite、FTS5' }], ['FTS5 对版本号查询报错'])
 const projChecked = validateProfileParagraph(projTpl, { kind: 'project', scopeKey: '/x', labels: [{ name: '技术栈', value: 'SQLite、FTS5', evidence: 2, confidence: 'strong' }], pits: ['FTS5 对版本号查询报错'] })

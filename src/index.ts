@@ -431,7 +431,7 @@ export { safeJsonArray, isUnparseableJsonArray } from './safe-json.ts'
 export { aggregateProfile, renderProfileParagraph, renderProjectParagraph, SLOTS } from './profile.ts'
 export {
   profileDigest, validateProfileParagraph, buildUserInput, buildProjectInput, normalizeDesc,
-  USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, generateProfileDesc, descLengthBounds, profileDescCacheValid,
+  USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, generateProfileDesc, descLengthBounds, profileDescCacheValid, PROFILE_DESC_PROMPT_VERSION, templateSimilarity, isTemplateLikeProfileText,
 } from './profile-llm.ts'
 /**
  * bug#97（v0.14.5 审查 A3）：自动整理阈值判定——「自上次自动整理以来新增记忆条数」

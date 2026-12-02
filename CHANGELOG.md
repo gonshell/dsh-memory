@@ -4,6 +4,18 @@
 
 ---
 
+## v0.14.44 (2026-12-02) — 画像描述缓存污染修复（#142A）
+
+- **A 缓存污染（代码缺陷）**：
+  - `profileDigest` 加入 **prompt 版本号 `PROFILE_DESC_PROMPT_VERSION=2`** → 旧缓存自动失效；
+  - 新增 `templateSimilarity()`（字符 bigram Dice）与 `isTemplateLikeProfileText()`：LLM 输出与 `renderProfileParagraph` 模板相似度 **>0.8 判不合格**，不写缓存；缓存命中同样校验；
+  - `USER_DESC_SYSTEM`/`PROJECT_DESC_SYSTEM` 增加「禁止复述标签名/字段名（如『包管理器使用…』），必须自然短句」规则。
+- smoke：相似度自比=1、复述模板判不合格、自然改写不判模板、缓存命中拒绝模板文本。
+- **B 仅 6 槽位（产品设计）**：待产品决策（增加槽位 / 「其他重要认知」区块 / 「最近影响画像的记忆」），不在本版代码改动。
+- 回归：双 tsc / build / smoke / noise-gate / profile-aggregate / render-xss 全绿。
+
+---
+
 ## v0.14.43 (2026-12-02) — AC52 团队约定漏抽修复（#141）
 
 - **#141（P2，测试）**：「团队约定：所有接口必须写单元测试，覆盖率不低于 80%」LLM 0 条且正则降级 0 条。修复：

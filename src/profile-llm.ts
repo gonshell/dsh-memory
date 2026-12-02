@@ -27,7 +27,8 @@ export const USER_DESC_SYSTEM = `你负责把「结构化画像标签」写成�
 3. 没有值的槽位直接跳过，不要提。
 4. confidence=weak 的槽位，句末用「（待确认）」标注。
 5. 输出 1 句话，40~80 字，用「；」分隔不同主题。
-6. 只输出这一句话本身，不要引号、不要解释。
+6. 禁止复述标签名/字段名（例如「包管理器使用…」「格式化工具用…」），必须写成自然短句；不要照搬输入标签文本。
+7. 只输出这一句话本身，不要引号、不要解释。
 
 【示例】
 标签：语言偏好=中文, 包管理器=pnpm, 禁忌项=不要用npm, 测试框架=Vitest
@@ -41,7 +42,8 @@ export const PROJECT_DESC_SYSTEM = `你负责把「项目画像标签」写成�
 2. 优先顺序：技术栈 → 团队约定 → 已知陷阱。
 3. 已知陷阱必须保留，不要省略（这是最容易踩坑的信息）。
 4. 输出 1 句话，40~100 字，用「；」分隔。
-5. 只输出这一句话本身，不要引号、不要解释。
+5. 禁止复述标签名/字段名（例如「技术栈：…」），必须写成自然短句；不要照搬输入标签文本。
+6. 只输出这一句话本身，不要引号、不要解释。
 
 【示例】
 标签：技术栈=SQLite,Node,Vitest；已知陷阱=FTS5 对版本号查询报错
@@ -77,13 +79,16 @@ function allowedText(input: ProfileDescInput): string {
   return parts.join('\n').toLowerCase()
 }
 
+/** #142：prompt 版本号——变更后 digest 自动失效旧缓存（防止模板风格文本永久命中）。 */
+export const PROFILE_DESC_PROMPT_VERSION = 2
+
 /** source_digest（标签指纹）：槽位值/证据/可信度/陷阱排序后哈希，未变则复用缓存。 */
 export function profileDigest(input: ProfileDescInput): string {
   const labels = [...input.labels]
     .map((l) => `${l.slot_key ?? l.name}=${l.value}|${l.evidence}|${l.confidence}`)
     .sort()
   const pits = [...(input.pits ?? [])].sort()
-  const raw = JSON.stringify({ kind: input.kind, scopeKey: input.scopeKey ?? '', labels, pits })
+  const raw = JSON.stringify({ kind: input.kind, scopeKey: input.scopeKey ?? '', labels, pits, promptVersion: PROFILE_DESC_PROMPT_VERSION })
   return createHash('sha256').update(raw).digest('hex').slice(0, 16)
 }
 
@@ -102,8 +107,29 @@ export function buildProjectInput(labels: ProfileLabel[], project: { name: strin
 }
 
 /** bug#113：缓存文本也必须满足当前标签的校验（防止旧缓存绕过 weak「待确认」要求）。 */
-export function profileDescCacheValid(text: string, input: ProfileDescInput): boolean {
-  return validateProfileParagraph(text, input).ok
+export function profileDescCacheValid(text: string, input: ProfileDescInput, template?: string): boolean {
+  if (!validateProfileParagraph(text, input).ok) return false
+  // #142：缓存文本不得与模板高度相似（旧缓存被模板风格文本污染时会永久命中）
+  if (template && isTemplateLikeProfileText(text, template)) return false
+  return true
+}
+
+/** #142：字符 bigram Dice 相似度（0~1，去标点/空白/大小写）。 */
+export function templateSimilarity(a: string, b: string): number {
+  const norm = (s: string) => (s ?? '').toLowerCase().replace(/[\s，。；、：:,.;!?！？（）()“”"'「」]/g, '')
+  const x = norm(a), y = norm(b)
+  if (!x || !y) return 0
+  const grams = (s: string) => { const m = new Map<string, number>(); for (let i = 0; i < s.length - 1; i++) { const g = s.slice(i, i + 2); m.set(g, (m.get(g) ?? 0) + 1) } return m }
+  const gx = grams(x), gy = grams(y)
+  let inter = 0, total = 0
+  for (const [g, n] of gx) { total += n; inter += Math.min(n, gy.get(g) ?? 0) }
+  for (const n of gy.values()) total += n
+  return total === 0 ? 0 : (2 * inter) / total
+}
+
+/** #142：LLM 输出与模板高度重复（>0.8）视为不合格（复述标签/模板句式）。 */
+export function isTemplateLikeProfileText(text: string, template: string): boolean {
+  return templateSimilarity(text, template) > 0.8
 }
 
 /** 归一化模型输出：去引号/空白/换行。 */

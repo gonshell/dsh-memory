@@ -60,7 +60,7 @@ export function probeLlm(ctx: unknown, llmOptions?: { enabled: boolean; provider
 
 import { runConsolidation, applyConsolidationSelection, type SessionLookup, type ConsolidateSelection } from './consolidate.ts'
 import { aggregateProfile, renderProfileParagraph, renderProjectParagraph, type Profile } from './profile.ts'
-import { generateProfileDesc, profileDigest, profileDescCacheValid, type ProfileLabel } from './profile-llm.ts'
+import { generateProfileDesc, profileDigest, profileDescCacheValid, isTemplateLikeProfileText, type ProfileLabel } from './profile-llm.ts'
 import { readFileSync } from 'node:fs'
 
 /** T72/T76：LLM 调用选项（volatile 配置每次读取）。 */
@@ -426,7 +426,7 @@ export class MemoryRemote extends TypertRemoteService {
     const userCache = this.store.getProfileDesc('user')
     // #114：缓存与模板都必须能过当前标签校验（weak 含「待确认」/长度/防编造）
     const userTpl = renderProfileParagraph(profile.user)
-    const paragraph = userCache && userCache.digest === digest && profileDescCacheValid(userCache.text, { kind: 'user', labels })
+    const paragraph = userCache && userCache.digest === digest && profileDescCacheValid(userCache.text, { kind: 'user', labels }, userTpl)
       ? userCache.text
       : userTpl
     return { ...profile, projects, paragraph, noiseSamples, currentWorkspace }
@@ -457,7 +457,7 @@ export class MemoryRemote extends TypertRemoteService {
       // bug#113：缓存命中也要按「当前标签」重新校验（weak 槽位必须带「待确认」）——
       // 不合格则视为 miss，重新生成/退回模板，避免旧缓存绕过校验。
       const input = kind === 'user' ? { kind, labels } : { kind, scopeKey, labels, pits }
-      if (profileDescCacheValid(cached.text, input)) {
+      if (profileDescCacheValid(cached.text, input, template)) {
         diag('profile-llm/cache', { kind, scopeKey, at: cached.at })
         return { paragraph: cached.text, source: 'cache' as const }
       }
@@ -483,6 +483,8 @@ export class MemoryRemote extends TypertRemoteService {
         streamFn: (options) => (llm.stream as (o: unknown) => AsyncIterable<any>).call(llm, options),
         timeoutMs: llmOpts.timeoutMs,
       })
+      // #142：拒绝复述模板/标签名的高相似输出（不写缓存）
+      if (isTemplateLikeProfileText(desc, template)) throw new Error('profile paragraph restates template/labels')
       this.store.setProfileDesc(kind, scopeKey, digest, desc)
       diag('profile-llm/ok', { kind, scopeKey, route, chars: [...desc].length })
       return { paragraph: desc, source: 'llm' as const }
