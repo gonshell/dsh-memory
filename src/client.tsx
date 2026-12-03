@@ -77,7 +77,7 @@ interface StoreState {
   view: View; mode: Mode
   items: MemoryItem[]; total: number
   filter: { kind: string; tier: string; state: string; query: string }; page: number; pageSize: number
-  selected: number | null; detail: any | null; detailLoading: boolean; detailError: string | null
+  selected: number | null; detail: any | null; detailMemory: any | null; detailLoading: boolean; detailError: string | null
   stats: any | null; diagnostics: any | null
   preview: any | null; previewQuery: string; previewLoading: boolean; previewError: string | null
   actionError: string | null; confirm: { op: string; id?: number; text?: string; auditId?: number } | null
@@ -91,7 +91,7 @@ const pageSize = 50
 const initialState: StoreState = {
   view: 'profile', mode: 'browse', items: [], total: 0,
   filter: { kind: '', tier: '', state: '', query: '' }, page: 1, pageSize,
-  selected: null, detail: null, detailLoading: false, detailError: null,
+  selected: null, detail: null, detailMemory: null, detailLoading: false, detailError: null,
   stats: null, diagnostics: null, preview: null, previewQuery: '', previewLoading: false, previewError: null,
   actionError: null, confirm: null, hitHistory: [], audit: [], editText: '', version: null, fromInsights: false,
   trend: [], recentSnippets: [], loading: false, error: null, profile: null, consolidCfg: null, consolidResult: null,
@@ -122,7 +122,7 @@ async function refreshForFilter(v: string) {
 }
 
 async function loadDetail(id: number) {
-  setState({ selected: id, detail: null, detailLoading: true, detailError: null, actionError: null }) // bug#92-8: 就地开抽屉，不切视图
+  setState({ selected: id, detail: null, detailMemory: null, detailLoading: true, detailError: null, actionError: null }) // bug#92-8: 就地开抽屉，不切视图
   const res = await rpc('getMemory', { id })
   if (!res.ok || !res.value || !(res.value as any).found) {
     setState({ detailLoading: false, detailError: res?.error?.message ?? 'not found' }); return
@@ -132,9 +132,12 @@ async function loadDetail(id: number) {
     rpc('getHitHistory', { id }),
     rpc('getAudit', { id }),
   ])
+  const payload = res.value as any
   setState({
-    detailLoading: false, detail: (res.value as any).detail,
-    editText: item?.text ?? '',
+    detailLoading: false, detail: payload.detail,
+    // #190：认知 Tab 未加载记忆库列表时，用 getMemory 返回的摘要兜底渲染抽屉
+    detailMemory: payload.memory ?? null,
+    editText: item?.text ?? payload.memory?.text ?? '',
     hitHistory: hist.ok ? (hist.value as any).items ?? [] : [],
     audit: aud.ok ? (aud.value as any).items ?? [] : [],
   })
@@ -420,24 +423,26 @@ function DecayCurve({ item, history, lastReviewAt }: { item: MemoryItem; history
 }
 
 /** 详情抽屉 —— 严格按原型 openDetail 八区块（噪声条/合并条/内容/基本信息/来源/使用情况/衰减曲线/命中历史/相关/操作）。 */
-function DetailDrawer() {
+export function DetailDrawer() {
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState('')
   // T83：锚点行内编辑（file/topic 各自独立，可共存、可清除）
   const [anchorEdit, setAnchorEdit] = useState<{ field: 'file' | 'topic'; value: string } | null>(null)
   if (s.selected == null) return null
+  // #190：列表未加载/该行不在当前列表时，用 getMemory 的摘要兜底，避免 undefined 崩溃白屏
   const item = s.items.find((m) => m.id === s.selected)
+    ?? (s.detailMemory && s.detailMemory.id === s.selected ? s.detailMemory : undefined)
   const d = s.detail
   const noise = !!(item as any)?.noise
   const mergedInto = (item as any)?.merged_into
   // bug#98: 非法 JSON 降级为空数组，绝不中断抽屉渲染
   const mergedFrom = safeJsonArray((item as any)?.merged_from)
   const mergedFromBroken = isUnparseableJsonArray((item as any)?.merged_from)
-  const belongs = (s.profile?.user ?? []).filter((p: any) => p.evidence.includes(s.selected))
+  const belongs = (s.profile?.user ?? []).filter((p: any) => (p.evidence ?? []).includes(s.selected!))
   return <aside className="dsh-memory__drawer" aria-label="记忆详情">
     <div className="dsh-memory__dh"><span>记忆详情 #{s.selected}</span>
-      <button type="button" className="dsh-memory__x" onClick={() => setState({ selected: null, detail: null, audit: [], hitHistory: [] })}>×</button></div>
+      <button type="button" className="dsh-memory__x" onClick={() => setState({ selected: null, detail: null, detailMemory: null, audit: [], hitHistory: [] })}>×</button></div>
     <div className="dsh-memory__db">
       {noise ? <div className="dsh-memory__ban dsh-memory__ban-red"><b>噪声记忆</b><br />这是请求/指令残句，不表达偏好或事实——系统本不该记录它。噪声不参与注入、不参与画像。</div> : null}
       {mergedInto ? <div className="dsh-memory__ban">此记忆已合并到 <b>#{mergedInto}</b> <button type="button" className="dsh-memory__link" onClick={() => void loadDetail(mergedInto)}>查看</button></div> : null}
@@ -468,7 +473,7 @@ function DetailDrawer() {
       <div className="dsh-memory__sec"><h4>使用情况</h4>
         <dl>
           <dt>被用次数</dt><dd>{item?.reinforcement_count ?? 0} 次 <span style={{ color: '#868d98', fontSize: 11 }}>（仅实际用于回答才强化，召回不算）</span></dd>
-          <dt>可提取概率</dt><dd>R {currentR(item!)}%</dd>
+          <dt>可提取概率</dt><dd>{item ? `R ${currentR(item)}%` : '—'}</dd>
           <dt>稳定性</dt><dd>{(item?.stability ?? 0).toFixed(1)} 天</dd>
           <dt>价值分</dt><dd>{(item?.value_score ?? 0).toFixed(2)}</dd>
           {/* T91（§2.14.2）：难度未评估时不显示数字 */}
@@ -520,7 +525,7 @@ function DetailDrawer() {
         </ul> : <p style={{ fontSize: 12, color: '#868d98' }}>暂无审计记录</p>}
       </div>
       <div className="dsh-memory__sec"><h4>衰减曲线 · 记住的概率随时间下降</h4>
-        <DecayCurve item={item!} history={s.hitHistory} lastReviewAt={d?.last_review_at} />
+        {item ? <DecayCurve item={item} history={s.hitHistory} lastReviewAt={d?.last_review_at} /> : <p className="dsh-memory__note">详情数据不足，无法绘制衰减曲线</p>}
         <p className="dsh-memory__note" style={{ paddingTop: 4 }}>
           {'曲线：R(t)=(1+0.2346·t/S)^(-0.5)'}。S={(item?.stability ?? 3).toFixed(1)}d。
           {item?.kind === 'preference' ? <b>偏好类记忆不衰减（豁免遗忘扫描）</b> : null}</p></div>
@@ -1550,6 +1555,11 @@ function MemoryPanel() {
     </div> : null}
     <footer className="dsh-memory__foot"><span>dsh-memory · 记忆面板</span><span className="dsh-memory__version">{s.version ?? '版本未知'}</span></footer>
   </div>
+}
+
+/** 仅供渲染回归测试注入面板状态快照（不用于生产逻辑）。 */
+export function __setTestState(patch: Record<string, unknown>): void {
+  setState(patch as Partial<StoreState>)
 }
 
 export function apply(ctx: any) {

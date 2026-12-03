@@ -13,7 +13,7 @@ const dir = mkdtempSync(join(process.cwd(), '.tmp-render-'))
 const entry = join(dir, 'entry.tsx')
 const outfile = join(dir, 'bundle.mjs')
 const clientPath = new URL('../src/client.tsx', import.meta.url).pathname
-writeFileSync(entry, `export { MemoryTable } from ${JSON.stringify(clientPath)}\n`)
+writeFileSync(entry, `export { MemoryTable, DetailDrawer, __setTestState } from ${JSON.stringify(clientPath)}\n`)
 
 await build({
   entryPoints: [entry],
@@ -25,7 +25,7 @@ await build({
   external: ['react', 'react-dom', 'react/jsx-runtime'],
   logLevel: 'error',
 })
-const { MemoryTable } = await import(pathToFileURL(outfile).href)
+const { MemoryTable, DetailDrawer, __setTestState } = await import(pathToFileURL(outfile).href)
 const React = (await import('react')).default
 const { renderToStaticMarkup } = await import('react-dom/server')
 
@@ -54,5 +54,26 @@ const marks = renderToStaticMarkup(React.createElement(MemoryTable, {
 }))
 assert.ok(marks.includes('dsh-memory__nf') && marks.includes('dsh-memory__mf'), 'noise/merged badges are separate elements (bug#95)')
 
+// 4) #190：认知 Tab「其他重要认知」点详情时 s.items 为空 → 抽屉必须用 detailMemory 兜底，不得白屏
+__setTestState({
+  selected: 42,
+  detail: { source_snippet: '团队约定：所有接口必须写单元测试，覆盖率不低于 80%。'.repeat(1) },
+  detailMemory: { ...base, id: 42, text: '团队约定：所有接口必须写单元测试', last_review_at: Date.now(), created_at: Date.now() - 86_400_000 },
+  items: [],
+  profile: null,
+  hitHistory: [],
+  audit: [],
+})
+let drawer
+try {
+  drawer = renderToStaticMarkup(React.createElement(DetailDrawer))
+} catch (err) {
+  throw new Error(`#190: 空 items + detailMemory 渲染抽屉不得抛错（旧实现 currentR/DecayCurve 对 undefined 取值崩溃）：${err?.message || err}`)
+}
+assert.ok(drawer.includes('记忆详情 #42'), '#190: 抽屉以 detailMemory 兜底渲染')
+assert.ok(drawer.includes('单元测试'), '#190: 抽屉展示记忆内容')
+assert.ok(drawer.includes('可提取概率'), '#190: 使用情况区块渲染')
+__setTestState({ selected: null, detail: null, detailMemory: null })
+
 rmSync(dir, { recursive: true, force: true })
-console.log('render-xss: PASS（浏览/命中测试两种模式均无裸 HTML 注入）')
+console.log('render-xss: PASS（浏览/命中测试两种模式均无裸 HTML 注入；#190 空列表详情抽屉不白屏）')

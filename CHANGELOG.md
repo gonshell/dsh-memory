@@ -4,6 +4,21 @@
 
 ---
 
+## v0.14.66 (2026-12-03) — #190 修复：「其他重要认知 → 详情」白屏（抽屉 item undefined 崩溃）
+
+- **#190（P1，用户真机发现）** 认知 Tab「其他重要认知」点「详情」后记忆面板整页空白：
+  - 根因：认知 Tab 初始从未加载记忆库列表（`state.items=[]`）；「详情」只 `setState({selected})` + `loadDetail`；
+    `DetailDrawer` 以 `s.items.find(id)` 取行 → undefined；随后 `currentR(item!)` 与 `DecayCurve item={item!}` 对 undefined 取值 → 未捕获 TypeError → React 整树崩溃白屏。
+    `loadDetail` 其实已拿到 `getMemory.memory` 摘要，但只存了 `detail`，没用于渲染兜底。
+  - 修复：`state` 增加 `detailMemory`（getMemory 摘要）；`DetailDrawer` 的 item 改为「列表行 ?? detailMemory」；
+    缺失时「可提取概率」显示「—」、衰减曲线降级为说明文字、`belongs` evidence 空值防护；关闭抽屉/重新打开时清理 `detailMemory`；
+    `loadDetail` 的 `editText` 兜底用摘要文本。
+  - 回归：`test/render-xss.mjs` 新增 #190 断言——`items=[] + detailMemory` 渲染 `DetailDrawer` 不得抛错且展示内容（旧实现对 undefined 取值会崩溃，测试非恒真）；新增 `__setTestState` 仅测试用状态注入。
+- 回归：双 tsc / build / `npm test` / `test:all` 全绿（render-xss 已含 #190）。
+- 复审后 tag v0.14.66 + build#38，测试机部署后请用户重试「其他重要认知 → 详情」。
+
+---
+
 ## v0.14.65 (2026-12-03) — #189 修复：画像手改/确认在真实网关下被拒（参数错位）
 
 - **#189（P2，用户真机发现）** 用户画像项「格式化工具 Biome 待确认」点击「修改→确认」后仍「待确认」：
