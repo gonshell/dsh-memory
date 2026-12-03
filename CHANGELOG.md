@@ -15,6 +15,7 @@
   - 仅生成 1 个 `.pre-a-difficulty-<ts>` 备份（旧 schema NOT NULL=1 可回溯），**0 个 `.pre-batchB-` 备份**、diag 无 `b-noise-dryrun`；
   - 连续 openStore 3 次不再新增备份（修复前每打开一次 +1 个整库副本）。
 - 测试：`test/migration-oneshot.mjs` 增 #185 用例（疑问句归档/短残句保留/备份恰好一次/重启不复制）；`pnpm test` 全绿（smoke/render-xss/migration-oneshot/legacy-schema-migration）。
+- 复审：`docs/review/REVIEW-2026-12-03-v0.14.61.md` **通过**（无 P0/P1/P2；#186 P3 汇集 + #184 残余 + #181 第 1~6 项下批）；真机 589 行库副本独立复验：589 行 5→NULL/状态与 noise 不变/FTS 可中文 MATCH/备份 1 次/重启不重复；tag `v0.14.61`，build#33，testtask#14 改指。
 
 ---
 
