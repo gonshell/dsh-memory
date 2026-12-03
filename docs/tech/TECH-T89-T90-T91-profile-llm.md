@@ -68,6 +68,16 @@ interface ProfileItems { kind: 'user'|'project'; scopeKey?: string; items: Profi
 | 恢复 | 底部「已忽略 N 项 [恢复]」，点开逐项恢复 |
 | 迁移 | `profile_ignored(slot_key PK, at)` → `(scope_type, scope_key, group_key, topic, at)` 复合 PK；旧行 → `scope='user', scope_key='', group_key=slot_key, topic=''` |
 
+### 2.2.1 RPC 调用形状与 human_edited 升级（#189，v0.14.65）
+- **调用形状**：Typert 网关按 descriptor `parameters[0]` 传入**单个 input 对象**（`{slotKey,value,topic}`）。
+  `MemoryRemote.profileEdit` / `profileIgnoreSlot` 必须同时兼容「对象（网关）」与「位置参数（内部/旧测试）」；
+  旧实现只写位置参数，网关真实调用时 `slotKey` 收到整个对象 → 被 #162 校验判「主题无效」→ 手改/确认/旧忽略在 UI 全部失败。
+- **置信度语义**（DSH-18 证据链）：`strong = 用户 pin/human_edited 或确认`；`weak = 单条自动抽取`。
+  因此手改/确认后该项按 **human_edited → strong** 展示（不再显示「待确认」），并**不写 memories**。
+- **一致性**：手改 override 同时应用到 6 槽位与描述段（用户画像）／项目降级槽位（项目画像），
+  描述段不再对已手改槽位标「（待确认）」；override 键仍为 `profile_override:<group>|<topic>`。
+- **测试要求**：smoke 必须覆盖「网关形状」调用（对象参数），仅位置参数测试会漏掉此类契约错位。
+
 ### 2.3 #162 校验（画像修正不写库）
 | 输入 | 动作 |
 |---|---|

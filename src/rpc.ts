@@ -60,7 +60,7 @@ export function probeLlm(ctx: unknown, llmOptions?: { enabled: boolean; provider
 }
 
 import { runConsolidation, applyConsolidationSelection, type SessionLookup, type ConsolidateSelection } from './consolidate.ts'
-import { aggregateProfile, renderProfileParagraph, renderProjectParagraph, type Profile } from './profile.ts'
+import { aggregateProfile, renderProfileParagraph, renderProjectParagraph, type Profile, type ProfileSlot } from './profile.ts'
 import {
   selectProfileItemInput, buildProfileItemsInput, profileItemsDigest, validateProfileItems,
   mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots,
@@ -265,14 +265,26 @@ export class MemoryRemote extends TypertRemoteService {
     return null
   }
 
+  /** v0.14.65 / bug #189：把手改 override 应用到 6 槽位——手改/确认按设计计 human_edited → strong。 */
+  private applySlotOverrides(slots: ProfileSlot[]): ProfileSlot[] {
+    const overrides = this.store.profileOverrides()
+    if (!overrides.length) return slots
+    return slots.map((slot) => {
+      const hit = overrides.find((o) => o.group === slot.slot_key && o.topic === '')
+        ?? overrides.find((o) => o.group === slot.slot_key)
+      return hit ? { ...slot, value: hit.value, confidence: 'strong' as const } : slot
+    })
+  }
+
   /** T72: 用户画像描述段输入（与 getProfile 的 6 槽位聚合完全同源）。 */
   private userDescSource() {
     const rows = this.store.activeMemories().filter((m) => !m.noise) // 约束②：噪声不参与画像
     const profile = aggregateProfile(rows, (slotKey) => this.store.ignoredSlots().includes(slotKey))
-    const labels: ProfileLabel[] = profile.user.map((p) => ({
+    const slots = this.applySlotOverrides(profile.user)
+    const labels: ProfileLabel[] = slots.map((p) => ({
       slot_key: p.slot_key, name: p.name, value: p.value, evidence: p.evidence.length, confidence: p.confidence,
     }))
-    return { labels, template: renderProfileParagraph(profile.user), digest: profileDigest({ kind: 'user', labels }) }
+    return { labels, template: renderProfileParagraph(slots), digest: profileDigest({ kind: 'user', labels }) }
   }
 
   /** T72: 项目画像描述段输入（技术栈/团队约定/已知陷阱；已知陷阱必须保留）。 */
@@ -318,6 +330,13 @@ export class MemoryRemote extends TypertRemoteService {
     labelEvidence['技术栈'] = [...new Set(techTokens.flatMap((t) => [...(techIds.get(t) ?? [])]))]
     labelEvidence['团队约定'] = [...convIds]
     labelEvidence['已知陷阱'] = [...new Set(pitIds)]
+    // v0.14.65：项目画像手改 override（items group='other'/topic=槽位名）同步到降级槽位与描述段
+    const overrides = this.store.profileOverrides()
+    for (const l of labels) {
+      const hit = overrides.find((o) => o.topic === l.name)
+        ?? overrides.find((o) => o.group === l.name)
+      if (hit) { l.value = hit.value; l.confidence = 'strong' }
+    }
     const template = renderProjectParagraph(labels, pits)
     const digest = profileDigest({ kind: 'project', scopeKey, labels, pits })
     return { name, path: scopeKey, labels, pits, template, digest, labelEvidence }
@@ -394,22 +413,33 @@ export class MemoryRemote extends TypertRemoteService {
   }
 
   /** T52 (SPEC §2.6) + T90/#162/#166：修改画像值——写 override（group|topic 维度），不产生 memories 行。 */
-  profileEdit(slotKey: string, value: string, topic?: string) {
-    const key = String(slotKey ?? '').trim()
-    const val = typeof value === 'string' ? value.trim() : ''
+  profileEdit(
+    inputOrKey: { slotKey?: string; value?: string; topic?: string } | string,
+    value?: string,
+    topic?: string,
+  ) {
+    // v0.14.65 / bug #189：Typert 网关按 descriptor 的 input 对象调用（单参对象），
+    // 而旧实现是位置参数 → 网关真实调用时 slotKey 收到整个对象 → 被校验为「主题无效」。
+    // 兼容两种形状：对象（网关）/ 位置参数（内部与旧测试）。
+    const raw = typeof inputOrKey === 'string'
+      ? { slotKey: inputOrKey, value, topic }
+      : (inputOrKey ?? {})
+    const key = String(raw.slotKey ?? '').trim()
+    const val = typeof raw.value === 'string' ? raw.value.trim() : ''
+    const tp = typeof raw.topic === 'string' ? raw.topic.trim() : ''
     const invalid = validateProfileEdit(key, val)
     if (invalid) {
       diag('profile/edit-invalid', { reason: invalid })
       return { ok: false, error: { message: invalid } }
     }
-    const ovKey = `${key}|${String(topic ?? '').trim()}`
-    this.store.setMeta(`profile_override:${ovKey}`, val)
-    diag('profile/edit', { slotKey: key, topic: topic ?? '' })
-    return { ok: true, slotKey: key, topic: topic ?? '', value: val }
+    this.store.setMeta(`profile_override:${key}|${tp}`, val)
+    diag('profile/edit', { slotKey: key, topic: tp })
+    return { ok: true, slotKey: key, topic: tp, value: val }
   }
 
-  /** T52 (SPEC §2.5): ignore one profile slot (UI × → 确认). */
-  profileIgnoreSlot(slotKey: string) {
+  /** T52 (SPEC §2.5): ignore one profile slot (UI × → 确认)。#189：兼容网关 input 对象。 */
+  profileIgnoreSlot(inputOrKey: { slotKey?: string } | string) {
+    const slotKey = String(typeof inputOrKey === 'string' ? inputOrKey : inputOrKey?.slotKey ?? '').trim()
     this.store.ignoreSlot(slotKey)
     return { ignored: slotKey }
   }
@@ -473,13 +503,14 @@ export class MemoryRemote extends TypertRemoteService {
       }
     } catch { /* fail-open */ }
     // T72（DSH-18 §2.4）: 描述段——缓存指纹一致用 LLM 结果，否则模板（首屏不阻塞 LLM）。
-    const labels: ProfileLabel[] = profile.user.map((p) => ({
+    const userSlots = this.applySlotOverrides(profile.user)
+    const labels: ProfileLabel[] = userSlots.map((p) => ({
       slot_key: p.slot_key, name: p.name, value: p.value, evidence: p.evidence.length, confidence: p.confidence,
     }))
     const digest = profileDigest({ kind: 'user', labels })
     const userCache = this.store.getProfileDesc('user')
     // #114：缓存与模板都必须能过当前标签校验（weak 含「待确认」/长度/防编造）
-    const userTpl = renderProfileParagraph(profile.user)
+    const userTpl = renderProfileParagraph(userSlots)
     // #188-P3-1：命中缓存也必须返回清洗/归一化后的文本（不能返回原文，防旧缓存带 think 标签）
     const userInput = { kind: 'user' as const, labels }
     const userChecked = userCache && userCache.digest === digest && profileDescCacheValid(userCache.text, userInput, userTpl)
@@ -487,14 +518,14 @@ export class MemoryRemote extends TypertRemoteService {
       : null
     const paragraph = userChecked && userChecked.ok ? userChecked.text : userTpl
     // #142B：其他重要认知——未被 6 固定槽位覆盖的高价值记忆（用户感知「画像有更新」）
-    const covered = profile.user.flatMap((p) => [p.value]).filter((v) => v && [...v].length >= 2)
+    const covered = userSlots.flatMap((p) => [p.value]).filter((v) => v && [...v].length >= 2)
     const other = this.store.activeMemories()
       .filter((m) => !m.noise && (m.kind === 'preference' || m.kind === 'lesson' || m.kind === 'semantic') && m.value_score >= 0.6)
       .filter((m) => !covered.some((v) => m.text.includes(v)))
       .sort((a, b) => b.updated_at - a.updated_at)
       .slice(0, 5)
       .map((m) => ({ id: m.id, text: m.text, kind: m.kind, value_score: m.value_score, updated_at: m.updated_at }))
-    return { ...profile, projects, paragraph, noiseSamples, currentWorkspace, other }
+    return { ...profile, user: userSlots, projects, paragraph, noiseSamples, currentWorkspace, other }
   }
 
   /**

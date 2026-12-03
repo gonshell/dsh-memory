@@ -4,6 +4,18 @@
 
 ---
 
+## v0.14.65 (2026-12-03) — #189 修复：画像手改/确认在真实网关下被拒（参数错位）
+
+- **#189（P2，用户真机发现）** 用户画像项「格式化工具 Biome 待确认」点击「修改→确认」后仍「待确认」：
+  - 真机 diag：`profile/edit-invalid {"reason":"画像项不合法（主题无效）"}` ×4，`meta` 无 `profile_override:*` → 手改根本没落库。
+  - 根因：Typert 网关按 descriptor `parameters[0]` 传**单个 input 对象**，而 `MemoryRemote.profileEdit(slotKey,value,topic?)` 是位置参数 → 网关把 `{slotKey,value,topic}` 对象塞进 `slotKey` → `String(...)="[object Object]"` → 被 #162 校验拒绝；`profileIgnoreSlot` 同理。本地 smoke 只按位置参数调用，故此前全绿。
+  - 修复：`profileEdit` / `profileIgnoreSlot` 兼容「对象（网关）/ 位置参数（内部）」两种形状；新增网关形状回归断言。
+  - 语义补齐（DSH-18 证据链 `strong = 用户 pin/human_edited 或确认`）：手改/确认后该项按 human_edited → **strong（高可信，不再「待确认」）**；手改 override 同步应用到 6 槽位与描述段（用户）/项目降级槽位（项目），描述段不再对手改值标「（待确认）」；仍**不写 memories**（#162 不变）。
+- 回归：双 tsc / build / `npm test` / `test:all` 全绿；smoke 增 #189 网关形状测试（手改生效 / strong / 槽位与描述段同步 / 旧忽略写 v2）。
+- 复审后 tag v0.14.65 + build#37，测试机部署后请用户重试「修改→确认」。
+
+---
+
 ## v0.14.64 (2026-12-03) — P3 批次清理（#181 残余 / #184 残余 / #186 / v0.14.62·63 复审观察）
 
 - **迁移/数据安全**

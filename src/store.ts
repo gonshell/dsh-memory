@@ -979,6 +979,19 @@ export class MemoryStore {
       .all() as { group_key: string }[]).map((r) => r.group_key)
   }
 
+  /** v0.14.65：画像手改 override 列表（key 形如 profile_override:<group>|<topic>），按时间倒序。 */
+  profileOverrides(): { group: string; topic: string; value: string; at: number }[] {
+    const rows = this.db.prepare("SELECT key, value, at FROM meta WHERE key LIKE 'profile_override:%' ORDER BY at DESC")
+      .all() as { key: string; value: string; at: number }[]
+    return rows.map(({ key, value, at }) => {
+      const rest = key.slice('profile_override:'.length)
+      const i = rest.indexOf('|')
+      let parsed: unknown = value
+      try { parsed = JSON.parse(value) } catch { /* 兼容非 JSON 旧值 */ }
+      return { group: i >= 0 ? rest.slice(0, i) : rest, topic: i >= 0 ? rest.slice(i + 1) : '', value: typeof parsed === 'string' ? parsed : '', at }
+    }).filter((o) => o.group && o.value)
+  }
+
   /** #181-3：旧 API（按 slotKey 整组忽略）改为写 v2 表，使其真正生效；旧表仅保留给迁移读取。 */
   ignoreSlot(slotKey: string, now = Date.now()): void {
     this.ignoreTopic(slotKey, '', 'user', '', now)

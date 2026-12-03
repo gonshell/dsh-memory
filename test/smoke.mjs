@@ -1571,6 +1571,33 @@ const lmDesc = TYPERT.invocations.find((d) => d.method === 'listMemories')
 assert.ok(lmDesc.parameters[0].codec.create().parse({ includeNoise: true }) != null, '#178: listMemories 接受 includeNoise')
 const muDesc = TYPERT.invocations.find((d) => d.method === 'mutateMemory')
 assert.ok(muDesc.parameters[0].codec.create().parse({ op: 'setDifficulty', id: 1, difficulty: 7 }) != null, '#178: mutateMemory 接受 setDifficulty')
+// #189：网关调用形状（单参 input 对象）——手改/确认/旧忽略必须可用
+const gwIds = [
+  svc.store.add({ text: '偏好中文回答，使用中文交流', kind: 'preference', source_session: 'gw1' }),
+  svc.store.add({ text: '格式化工具统一用 Biome', kind: 'preference', source_session: 'gw2' }),
+]
+const gwBefore = await noLlmRemote.getProfileItems({ kind: 'user' })
+const gwItem = gwBefore.items.find((i) => i.group === 'formatter') ?? gwBefore.items[0]
+assert.ok(gwItem, '#189: 构造画像项用于网关形状测试')
+const gwEdit = noLlmRemote.profileEdit({ slotKey: gwItem.group, value: 'gateway-confirmed', topic: gwItem.topic })
+assert.equal(gwEdit.ok, true, '#189: profileEdit 接受网关 input 对象（旧实现 slotKey=[object Object] 被拒）')
+const gwAfter = await noLlmRemote.getProfileItems({ kind: 'user' })
+const gwFound = gwAfter.items.find((i) => i.group === gwItem.group && i.topic === gwItem.topic)
+assert.equal(gwFound?.value, 'gateway-confirmed', '#189: 手改值生效')
+assert.equal(gwFound?.confidence, 'strong', '#189: 手改/确认后 human_edited → strong（不再显示待确认）')
+const gwProf = noLlmRemote.getProfile()
+const gwSlot = gwProf.user.find((s) => s.slot_key === gwItem.group)
+assert.equal(gwSlot?.value, 'gateway-confirmed', '#189: 6 槽位与描述段同步手改值')
+assert.equal(gwSlot?.confidence, 'strong', '#189: 槽位不再弱证据')
+assert.ok(String(gwProf.paragraph).includes('gateway-confirmed') && !String(gwProf.paragraph).includes('gateway-confirmed（待确认）'), '#189: 描述段使用手改值且不再标待确认')
+const gwIgn = noLlmRemote.profileIgnoreSlot({ slotKey: 'lang' })
+assert.equal(gwIgn.ignored, 'lang', '#189: profileIgnoreSlot 接受网关 input 对象')
+assert.ok(svc.store.ignoredSlots().includes('lang'), '#189: 旧忽略 API 真正生效（写 v2）')
+svc.store.restoreTopic('lang', '', 'user', '')
+for (const id of gwIds) {
+  try { svc.store.db.prepare('DELETE FROM memories_fts WHERE rowid = ?').run(id) } catch {}
+  try { svc.store.db.prepare('DELETE FROM memories WHERE id = ?').run(id) } catch {}
+}
 svc.store.setConsolidationConfig({ switches: { verify: true, merge: true, anchor: true, noise: true } })
 svc.store.close()
 console.log('smoke OK: tools, add/search/explain/pin/correct/forget/restore, anti-bias, 0600, capture/sanitize/extract/score')
