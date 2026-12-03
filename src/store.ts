@@ -272,6 +272,19 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
       db.prepare("DELETE FROM meta WHERE key = 'imported_sessions'").run()
     }
   } catch { /* fail-open: legacy meta malformed */ }
+  // T92：noise=1 中非指令残句 → archived（§2.14.4⑦；先 dryRun 打印清单供审计，再执行；幂等）
+  {
+    const store = new MemoryStore(db)
+    try {
+      const dry = store.migrateNoiseToArchive({ dryRun: true })
+      if (dry.residual.length + dry.archivedQuestion.length + dry.archivedOther.length) {
+        console.log(`[dsh-memory] migrate/b-noise dryrun: residual=${dry.residual.length} question=${dry.archivedQuestion.length} other=${dry.archivedOther.length}`)
+        const applied = store.migrateNoiseToArchive({})
+        if (applied.applied) console.log(`[dsh-memory] migrate/b-noise applied: archived=${applied.archivedQuestion.length + applied.archivedOther.length} noise_kept=${applied.residual.length}`)
+      }
+      return store
+    } catch { /* fail-open：迁移失败不阻塞启动 */ }
+  }
   return new MemoryStore(db)
 }
 
@@ -370,6 +383,31 @@ export class MemoryStore {
       "UPDATE memories SET state = 'active', valid_to = NULL, updated_at = ? WHERE id = ? AND state IN ('tombstone', 'archived')"
     ).run(now, id)
     return info.changes > 0
+  }
+
+  /**
+   * T92（§2.14.4⑦）：一次性迁移——noise=1 中非指令残句 → archived+valid_to；残句保留 noise。
+   * dryRun 返回分类清单（供日志审计），不写库。幂等（meta migrated_b_noise）。
+   */
+  migrateNoiseToArchive(options: { dryRun?: boolean } = {}): { residual: number[]; archivedQuestion: number[]; archivedOther: number[]; applied: boolean } {
+    const done = this.getMeta('migrated_b_noise') === true
+    const rows = (this.db.prepare('SELECT * FROM memories WHERE noise = 1').all() as unknown as MemoryRow[])
+    const residual: number[] = []
+    const archivedQuestion: number[] = []
+    const archivedOther: number[] = []
+    const questionRe = /[?？]|(?:吗|呢)\s*$|是否|要不要|有没有|该不该|怎样/
+    for (const r of rows) {
+      const t = (r.text ?? '').trim()
+      if ([...t].length < 8) { residual.push(r.id); continue } // a) 残句保留 noise
+      if (questionRe.test(t)) { archivedQuestion.push(r.id); continue } // b) 疑问
+      archivedOther.push(r.id) // c) 其余（取代/历史）
+    }
+    if (options.dryRun === true || done) return { residual, archivedQuestion, archivedOther, applied: false }
+    const now = Date.now()
+    const archive = this.db.prepare("UPDATE memories SET noise = 0, state = 'archived', valid_to = COALESCE(valid_to, created_at), updated_at = ? WHERE id = ?")
+    for (const id of [...archivedQuestion, ...archivedOther]) archive.run(now, id)
+    this.setMeta('migrated_b_noise', true)
+    return { residual, archivedQuestion, archivedOther, applied: true }
   }
 
   /** #144：标记一条记忆已做层2 噪声判定（NULL=未判定，多轮覆盖全库）。 */
@@ -494,7 +532,8 @@ export class MemoryStore {
   listMemories(filter: {
     kind?: string; tier?: string; state?: string; query?: string; page?: number; pageSize?: number
   } = {}): { items: MemoryRow[]; total: number; page: number; pageSize: number } {
-    const where: string[] = ['1=1']
+    // T92（§2.14.4⑤）：默认列表 = active+archived 且 noise=0（归档可见、噪声隐藏）；显式 state 筛选覆盖
+    const where: string[] = filter.state ? ['1=1'] : ["state IN ('active','archived') AND noise = 0"]
     const args: (string | number)[] = []
     if (filter.kind) { where.push('kind = ?'); args.push(filter.kind) }
     if (filter.tier) { where.push('tier = ?'); args.push(filter.tier) }

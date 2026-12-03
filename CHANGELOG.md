@@ -4,6 +4,20 @@
 
 ---
 
+## v0.14.55 (2026-12-03) — 批次 B：噪声三层分离 + 整理报告口径
+
+- **T92（§2.14.3~§2.14.4⑤⑥⑦）**：
+  - L2 价值状态：合并/取代的旧条 → `state='archived' + valid_to`（**noise=0**），audit 记 `supersededBy`；
+  - noise 仅表示「指令/请求残句」（历史兼容）；
+  - **7 种查询口径**：默认记忆库列表 `state IN ('active','archived') AND noise=0`；注入/画像/整理仅 active+noise=0+valid_to NULL；
+  - **一次性迁移** `migrateNoiseToArchive`：<8 字残句保留 noise；含疑问特征 → archived+valid_to=created_at；其余 → archived；**先 dryRun 打日志再执行**，`meta.migrated_b_noise` 幂等。
+- **#159**：约定陈述豁免中「使用/需要」等证据词不再解锁疑问（`这个接口怎么使用？` 仍拦截）。
+- **#160**：无前缀口语祈使（看下这个报错/查一下配置/试下命令/检查下日志）并入层1 与 trusted 门禁；`NOISE_BARE_LOOK_RE` 与 trusted 表统一，避免词表漂移。
+- **T60**：整理清单④组改「噪声识别（指令残句）」，注明「已被取代的旧决策归入归档，不算噪声」。
+- 回归：双 tsc / build / smoke（三层/7口径/迁移/superseded/#159/#160）/ noise-gate 5/5 / profile-aggregate / render-xss 全绿。
+
+---
+
 ## v0.14.54 (2026-12-03) — 批次 A：画像 LLM 归纳 + UI + difficulty
 
 - **T89（DSH-18 §2.14.1/§2.14.4①）** 画像项改由 LLM 归纳：`src/profile-items.ts` + RPC `getProfileItems`；purpose `memory-profile-items`；输入 active/noise=0/valid_to NULL，每条 200 字、最多 50 条（value 降序）；6s/400tok；校验（topic 2~12、value 1~60、evidence 必须在输入集合内防编造、非法 group→other、同 group+topic 合并）；confidence 由系统计算；上限 **8/8** + 预算 600；`source_digest` 缓存；失败→6 槽位正则降级。

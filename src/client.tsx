@@ -24,6 +24,12 @@ interface MemoryItem {
 type View = 'profile' | 'library' | 'insights'
 /** BUG #85: 状态/类型/层级/审计操作中文标签。 */
 const STATE_CN: Record<string, string> = { active: '有效', archived: '已归档', tombstone: '已删除' }
+/** T92（§2.14.4⑤）：archived + valid_to → 「已归档·已被取代」；archived 无 valid_to → 「已归档」 */
+function stateLabel(row: any, detailValidTo?: number | null): string {
+  if (!row) return '—'
+  if (row.state === 'archived') return (detailValidTo ?? row.valid_to) != null ? '已归档·已被取代' : '已归档'
+  return STATE_CN[row.state] ?? row.state
+}
 const KIND_CN: Record<string, string> = {
   semantic: '语义', preference: '偏好', lesson: '教训', episodic: '情景', procedural: '程序', summary: '摘要',
 }
@@ -442,7 +448,7 @@ function DetailDrawer() {
           <dt>层级</dt><dd>{TIER_CN[item?.tier ?? ''] ?? item?.tier ?? '—'}</dd>
           <dt>记录方式</dt><dd>{ORIGIN_HELP[item?.origin ?? ''] ?? item?.origin ?? '—'}</dd>
           <dt>作用域</dt><dd>{item?.scope_type === 'user' ? '用户级（跨项目随身）' : item?.scope_type === 'project' ? `项目级（${item?.scope_key ?? ''}）` : (item?.scope_key || item?.scope_type)}</dd>
-          <dt>状态</dt><dd>{STATE_CN[item?.state ?? ''] ?? item?.state ?? '—'}</dd>
+          <dt>状态</dt><dd>{stateLabel(item, (d as any)?.valid_to)}</dd>
         </dl></div>
       <div className="dsh-memory__sec"><h4>来源</h4>
         <dl>
@@ -560,7 +566,7 @@ export function MemoryTable({ rows, mode, preview, selected }: { rows: MemoryIte
         <td><span className="dsh-memory__kind" style={{ color: KIND_COLORS[m.kind] ?? '#8a94a6', borderColor: `${KIND_COLORS[m.kind] ?? '#8a94a6'}55` }} title={KIND_HELP[m.kind] ?? m.kind}>{KIND_CN[m.kind] ?? m.kind}</span></td>
         <td><span className={`dsh-memory__tir dsh-memory__tir-${m.tier}`} title={TIER_HELP[m.tier] ?? m.tier}>{TIER_CN[m.tier] ?? m.tier}</span></td>
         <td><span className="dsh-memory__sc">{(m.stability || 0).toFixed(1)}d<br />R {currentR(m)}%</span></td>
-        <td><span className={`dsh-memory__sta dsh-memory__sta-${m.state}`}>{STATE_CN[m.state] ?? m.state}</span></td>
+        <td><span className={`dsh-memory__sta dsh-memory__sta-${m.state}`}>{stateLabel(m)}</span></td>
         {!isT ? <td style={{ whiteSpace: 'nowrap' }}>
           <button type="button" className="dsh-memory__link" onClick={(e) => { e.stopPropagation(); void loadDetail(m.id) }}>详情</button>
         </td> : null}
@@ -1308,7 +1314,7 @@ function ConsolidationSection() {
             <div className="dsh-memory__rstat">
               <span>共改动 <b>{preview.flagged.length + preview.merged.length + preview.archived.length + (preview.noiseMarked?.length ?? 0) + preview.anchored.length}</b> 项</span>
               {[['verify', '原文校验', '#3f74d8', preview.flagged.length], ['merge', '语义合并', '#7357c4', preview.merged.length],
-                ['anchor', '锚定补全', '#3b93d8', preview.anchored.length], ['noise', '噪声识别', '#cf4141', preview.archived.length + (preview.noiseMarked?.length ?? 0)]]
+                ['anchor', '锚定补全', '#3b93d8', preview.anchored.length], ['noise', '噪声识别（指令残句）', '#cf4141', preview.archived.length + (preview.noiseMarked?.length ?? 0)]]
                 .filter(([k, , , n]: any) => (cfg.switches ?? {})[k as string] !== false && (n as number) > 0)
                 .map(([k, cn, color, n]: any) => <span key={k} style={{ color }}>{cn} <b>{n}</b></span>)}
             </div>
@@ -1335,7 +1341,7 @@ function ConsolidationSection() {
                 <div className="dsh-memory__rr">类型：{a.file ? '文件（正则提取）' : '主题（大模型抽取）'}</div>
               </div>)}</div></div> : null}
             {preview.archived.length || (preview.noiseMarked?.length ?? 0) ? <div className="dsh-memory__grp">
-              <div className="dsh-memory__gh"><b>④ 噪声识别</b><span className="dsh-memory__n">{preview.archived.length + (preview.noiseMarked?.length ?? 0)} 条 · 建议删除 · 不参与注入</span></div>
+              <div className="dsh-memory__gh"><b>④ 噪声识别（指令残句）</b><span className="dsh-memory__n">{preview.archived.length + (preview.noiseMarked?.length ?? 0)} 条 · 建议删除 · 不参与注入；已被取代的旧决策归入归档，不算噪声</span></div>
               <div className="dsh-memory__gbody">
                 {(preview.noiseMarked ?? []).map((id: number) => <div key={`n${id}`} className="dsh-memory__rc dsh-memory__rc-noise">
                   <div><label className="dsh-memory__integ-lb">{chk(`noise:${id}`, !capOn('noise'))} <b>#{id}</b> 语义判定：指令/请求残句</label></div>

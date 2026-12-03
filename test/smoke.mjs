@@ -245,7 +245,9 @@ const batch = await runConsolidation(svc.store, sess, Date.now(), true) // apply
 assert.ok(batch.batchId.startsWith('consolidate-'), 'batch id present (story #45 AC1)')
 assert.ok(batch.merged.length >= 1, 'near-duplicates merged (story #43 AC1)')
 const firstMerge = batch.merged[0]
-assert.ok(svc.store.get(firstMerge.mergedIds[0]).state === 'tombstone', 'merged-away is tombstone not deleted (AC3, rule 7)')
+// T92（§2.14.4⑥）：被取代改为 archived（不再是 tombstone，也不再是 noise）
+assert.equal(svc.store.get(firstMerge.mergedIds[0]).state, 'archived', 'merged-away archived (superseded, T92)')
+assert.equal(svc.store.get(firstMerge.mergedIds[0]).noise, 0, 'merged-away is not noise (T92)')
 assert.ok(svc.store.auditOf(firstMerge.keptId).some((a) => a.op === 'consolidate:merge'), 'merge reason audited (story #45 AC3)')
 // 回滚（story #45 AC2）：审计含 before 快照，rollback 复用现有路径
 assert.ok(svc.store.auditOf(firstMerge.keptId).some((a) => a.op === 'consolidate:merge' && a.before != null), 'before snapshot present for rollback (AC2)')
@@ -1363,5 +1365,43 @@ assert.ok(!svc.store.ignoredTopics().some((i) => i.topic === '主数据库'), 'T
 // T91：difficulty 未评估（NULL）
 const dItem = svc.store.add({ text: 'T91 难度未评估测试记忆内容', kind: 'semantic' })
 assert.equal(svc.store.get(dItem).difficulty, null, 'T91: 新记忆 difficulty=NULL（未评估）')
+// T92：三层分离——迁移 + 7 口径
+const noiseA = svc.store.add({ text: '#161 是否启用 Redis 缓存？', kind: 'semantic' })
+const noiseB = svc.store.add({ text: '#165 旧决策：用 yarn 管理依赖', kind: 'semantic' })
+const noiseC = svc.store.add({ text: '短', kind: 'semantic' })
+svc.store.markNoise(noiseA); svc.store.markNoise(noiseB); svc.store.markNoise(noiseC)
+svc.store.setMeta('migrated_b_noise', false)
+const dry = svc.store.migrateNoiseToArchive({ dryRun: true })
+assert.ok(dry.archivedQuestion.includes(noiseA) || dry.archivedOther.includes(noiseA), '#161: 疑问噪声归入归档候选')
+assert.ok(dry.residual.includes(noiseC), 'T92: 8 字以下残句保留噪声')
+const appliedMig = svc.store.migrateNoiseToArchive({})
+assert.equal(appliedMig.applied, true, 'T92: 迁移执行')
+assert.equal(svc.store.get(noiseA).noise, 0, '#161: 疑问不再标噪声')
+assert.equal(svc.store.get(noiseA).state, 'archived', '#161: 疑问转为归档')
+assert.equal(svc.store.get(noiseB).noise, 0, '#165: 旧决策不再标噪声')
+assert.equal(svc.store.get(noiseB).state, 'archived', '#165: 旧决策转为归档')
+assert.equal(svc.store.get(noiseC).noise, 1, 'T92: 残句保留 noise=1')
+assert.ok(svc.store.get(noiseB).valid_to != null, 'T92: 归档写入 valid_to（已被取代语义）')
+// 7 口径：注入/画像/整理集合排除 noise 与 valid_to；默认列表含 archived 但排除 noise
+const listDefault = svc.store.listMemories({ page: 1, pageSize: 500 })
+assert.ok(!listDefault.items.some((m) => m.noise === 1), 'T92: 默认列表不含噪声')
+const activeSet = svc.store.activeMemories()
+assert.ok(!activeSet.some((m) => m.id === noiseB), 'T92: 注入/画像/整理集合不含已归档')
+// T92 取代：合并旧条 → archived + valid_to（不是 noise）
+svc.store.setConsolidationConfig({ switches: { verify: false, merge: true, anchor: false, noise: false } })
+const supA = svc.store.add({ text: '用 yarn 安装依赖包管理工具', kind: 'semantic' })
+const supB = svc.store.add({ text: '用 pnpm 安装依赖包管理工具', kind: 'semantic' })
+await runConsolidation(svc.store, verifySess, Date.now(), true, fakeConsolidateCaller((req) => {
+  if (req.purpose === 'memory-merge') return { isSame: true, merged: '统一用 pnpm 安装依赖' }
+  return null
+}))
+const kept = svc.store.get(supA).merged_from ? supA : supB
+const away = kept === supA ? supB : supA
+assert.equal(svc.store.get(kept).state, 'active', '#165: 保留项仍有效')
+assert.equal(svc.store.get(away).noise, 0, '#165: 被取代记忆 noise=0')
+assert.equal(svc.store.get(away).merged_into, kept, '#165: 被取代指向保留项')
+assert.equal(svc.store.get(away).state, 'archived', '#165: 被取代转为归档（非噪声）')
+assert.ok(svc.store.get(away).valid_to != null, '#165: 被取代写入 valid_to')
+svc.store.setConsolidationConfig({ switches: { verify: true, merge: true, anchor: true, noise: true } })
 svc.store.close()
 console.log('smoke OK: tools, add/search/explain/pin/correct/forget/restore, anti-bias, 0600, capture/sanitize/extract/score')

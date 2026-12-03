@@ -266,8 +266,9 @@ export async function runConsolidation(
         const beforeAway = store.get(away.id)
         if (writing && mergedText && mergedText !== keep.text) store.setMergedText(keep.id, mergedText, now)
         audit(keep.id, 'merge', reason, beforeKeep, { mergedFrom: away.id, text: away.text })
-        audit(away.id, 'merge-away', `内容并入 #${keep.id}，按规则 7 软删除（tombstone 非物理删除）`, beforeAway, { mergedInto: keep.id })
-        if (writing) store.forget(away.id, now)
+        // T92（§2.14.4⑥）：被取代 → archived + valid_to（不是 noise，也不是 tombstone）
+        audit(away.id, 'merge-away', `已被 #${keep.id} 取代（归档，非噪声）`, beforeAway, { mergedInto: keep.id, supersededBy: keep.id })
+        if (writing) store.archive(away.id, now)
         if (writing) { store.setMergedFrom(keep.id, [away.id], now); store.setMergedInto(away.id, keep.id, now) }
         result.merged.push({ keptId: keep.id, mergedIds: [away.id], ...(mergedText ? { mergedText } : {}) })
         consumed.add(away.id)
@@ -409,7 +410,8 @@ export function applyConsolidationSelection(
       const away = store.get(Number(raw))
       if (!away || away.state !== 'active' || away.id === kept.id) continue
       const beforeAway = { ...away }
-      store.forget(away.id, now)
+      // T92（§2.14.4⑥）：被取代 → archived + valid_to（不是 noise），并记 superseded-by
+      store.archive(away.id, now)
       store.setMergedInto(away.id, kept.id, now)
       log(kept.id, 'merge', beforeKept, { mergedFrom: away.id, text: away.text })
       log(away.id, 'merge-away', beforeAway, { mergedInto: kept.id })

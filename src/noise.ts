@@ -40,8 +40,14 @@ function isConventionStatement(text: string): boolean {
   if (!m) return false
   const body = m[1] ?? ''
   if (CONVENTION_QUESTION_START_RE.test(body)) return false
+  // #159：强疑问特征（怎么/什么/为什么/吗/呢/？/对不对…）任意位置 → 判疑问
   if (STRONG_QUESTION_RE.test(body)) return false
-  if (MID_WH_QUESTION_RE.test(body) && !STATEMENT_EVIDENCE_RE.test(body)) return false
+  // 弱疑问词（是否/要不要/有没有/该不该/怎样/何时）：**开头**判疑问；句中且含陈述证据 → 陈述（#155）
+  if (/^(?:是否|要不要|有没有|该不该|怎样|何时)/.test(body.trim())) return false
+  if (/^(?:怎么|什么|为什么|如何)/.test(body.trim()) && !STATEMENT_EVIDENCE_RE.test(body)) return false
+  // 强疑问词出现在「这个/该/此/它」等指代之后（这个怎么配置）→ 疑问
+  // 指代 + WH 且**无陈述证据** → 疑问（「这个参数是什么」有「解释」证据 → 陈述）
+  if (/(?:这个|该|此|它|其)[^，。；]{0,10}(?:怎么|为什么|如何|什么)/.test(body) && !STATEMENT_EVIDENCE_RE.test(body)) return false
   return true
 }
 
@@ -56,12 +62,18 @@ const NOISE_DANGLE_RE = /"[^"]*$|之类"/
  * - 「你看|您看」限定为「你看下/你看一下」；
  * - 层2 不使用 NOISE_IMPERATIVE_RE 的宽前缀（请/麻烦），改为「祈使词 + 请求动词」组合。
  */
-const NOISE_POLITE_OPENER_RE = /^(?:请(?!求)(?:你|您)?|帮我|帮忙|麻烦(?:你|您)?)(?:[^\n]{0,60}?)(?:复述|说出|检查|看一下|看看|确认下|确认一下|核对|排查|试一下|处理|修复)/
+const NOISE_POLITE_OPENER_RE = /^(?:(?:请(?!求)(?:你|您)?|帮我|帮忙|麻烦(?:你|您)?)[^\n]{0,60}?)(?:复述|说出|检查|看一下|看看|确认下|确认一下|核对|排查|试一下|处理|修复)|^(?:看下|查一下|试下|检查下)(?:这个|一下|下)?(?:报错|配置|日志|代码|文件|数据|问题|情况|命令|接口)?/
 const NOISE_LOOK_AT_RE = /^(?:你看下|你看一下|您看下|您看一下)/
 const NOISE_QUESTION_REQUEST_RE = /^(?:能|可以|能否|可否|能不能|可不可以)(?=[^\n]{0,80}$)(?:[^\n]{0,80}(?:帮我|帮忙|检查|看一下|看看|确认下|确认一下|核对|排查|试一下|复述|说出)[^\n]{0,80}|[^\n]{0,60}(?:吗|呢|吧|[?？]))\s*$/
 
 /** SPEC §4.1 rule 2 的动词表（逐字）。 */
 const NOISE_REQUEST_RE = /(复述|说出|明确(?:说|复述)|检查|测试|调用|保存|原样|能否|可否)/
+
+/**
+ * #160：无前缀口语祈使（看下这个报错/查一下配置/试下命令/检查下日志）——用于层1 与层2 trusted 路径。
+ * 不并入 NOISE_POLITE_OPENER_RE（后者要求后接请求动词，会误伤「团队约定：文档说明…」等陈述）。
+ */
+const NOISE_BARE_LOOK_RE = /^(?:看下|看一下|查看下|查一下|查下|试下|试一试|检查下|检查一下|确认下|确认一下)(?:这个|一下|下)?(?:报错|配置|日志|代码|文件|数据|问题|情况|命令|接口|返回值|接口返回值)?\s*[?？]?\s*$/
 
 export interface NoiseGateResult {
   /** true = pass (store it); false = noise (discard BEFORE write). */
@@ -81,6 +93,7 @@ export function looksLikeInstruction(text: string): boolean {
   if (INTENT_RE.test(t) || isConventionStatement(t)) return false
   if (NOISE_POLITE_OPENER_RE.test(t)) return true
   if (NOISE_LOOK_AT_RE.test(t)) return true
+  if (NOISE_BARE_LOOK_RE.test(t)) return true
   return NOISE_QUESTION_REQUEST_RE.test(t)
 }
 
@@ -104,9 +117,10 @@ export function looksLikeStatement(text: string): boolean {
  * opts.skipRequestVerb：**仅用于 LLM 已判定价值的内容**（source=llm）——跳过请求动词表，
  * 但仍保留 imperative/疑问/残句/凭据检查（正则兜底路径必须严格）。
  */
-const NOISE_TRUSTED_IMPERATIVE_RE = /^(?:请|帮我|帮忙|麻烦|务必|记得|检查一下|确认下|确认一下|看一下|看看|复述|说出|核对|排查|试一下|处理一下|修复一下|改一下)/
+const NOISE_TRUSTED_IMPERATIVE = [NOISE_POLITE_OPENER_RE, NOISE_LOOK_AT_RE, NOISE_BARE_LOOK_RE] // #160：与常规门禁统一，避免词表漂移
 export function noiseGate(text: string, opts?: { skipRequestVerb?: boolean }): NoiseGateResult {
-  const imperative = NOISE_IMPERATIVE_RE.test(text) || (opts?.skipRequestVerb === true && NOISE_TRUSTED_IMPERATIVE_RE.test(text))
+  const imperative = NOISE_IMPERATIVE_RE.test(text)
+    || (opts?.skipRequestVerb === true ? NOISE_TRUSTED_IMPERATIVE.some((re) => re.test(text)) : NOISE_BARE_LOOK_RE.test(text))
   if (imperative) return { ok: false, reason: '祈使开头（请求/指令句式）', rule: 'imperative' }
   // 意图豁免：决策/偏好句里的同名词（"测试框架"）不触发请求动词/疑问句规则。
   if (!INTENT_RE.test(text) && !isConventionStatement(text)) {
