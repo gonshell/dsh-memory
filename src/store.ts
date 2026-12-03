@@ -625,14 +625,23 @@ export class MemoryStore {
   listMemories(filter: {
     kind?: string; tier?: string; state?: string; query?: string; page?: number; pageSize?: number; includeNoise?: boolean
   } = {}): { items: MemoryRow[]; total: number; page: number; pageSize: number } {
-    // T92（§2.14.4⑤）：默认列表 = active+archived 且 noise=0（归档可见、噪声隐藏）；显式 state 筛选覆盖
-    const base = filter.includeNoise === true ? [] : ["noise = 0"]
-    const where: string[] = filter.state ? [...base] : [`state IN ('active','archived')`, ...base]
+    // T92（§2.14.4⑤）：默认列表 = active+archived 且 noise=0（归档可见、噪声隐藏）；显式 state 筛选覆盖。
+    // #187（story#30 verify）：noise=1 只在「噪声」筛选中可见——该筛选不得再按 state 收窄，
+    // 否则已 tombstone 的噪声行（如被测试清理/用户删除的残句）在默认/已删除/噪声三口径全部不可达。
+    const includeNoise = filter.includeNoise === true
+    const where: string[] = []
     const args: (string | number)[] = []
+    if (filter.state) {
+      where.push('state = ?')
+      args.push(filter.state)
+      if (!includeNoise) where.push('noise = 0') // 已删除/归档等其他口径仍隐藏噪声；噪声行只在「噪声」口径出现
+    } else if (includeNoise) {
+      where.push('noise = 1')
+    } else {
+      where.push("state IN ('active','archived')", 'noise = 0')
+    }
     if (filter.kind) { where.push('kind = ?'); args.push(filter.kind) }
     if (filter.tier) { where.push('tier = ?'); args.push(filter.tier) }
-    if (filter.state) { where.push('state = ?'); args.push(filter.state) }
-    if (filter.includeNoise === true) { where.push('noise = 1') }
     if (filter.query) {
       where.push('id IN (SELECT rowid FROM memories_fts WHERE memories_fts MATCH ?)')
       const tokens = (filter.query.match(/[\p{L}\p{N}_]+/gu) ?? []).map(t => `"${t}"`).join(' OR ')

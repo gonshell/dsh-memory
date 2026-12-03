@@ -27,7 +27,7 @@ owner: AI-开发者
 | 记忆库默认列表 | `state IN ('active','archived') AND noise=0` | `listMemories` 默认 state 过滤 |
 | 「已被取代」展示 | `state='archived' AND valid_to IS NOT NULL` | 列表状态列 → 「已归档·已被取代」 |
 | 「已归档（手动）」 | `state='archived' AND valid_to IS NULL` | 列表状态列 → 「已归档」 |
-| 噪声（历史遗留） | `noise=1` | 仅「噪声」筛选可见，不参与自动流程 |
+| 噪声（历史遗留） | `noise=1`（**不按 state 收窄**，#187） | 仅「噪声」筛选可见，不参与自动流程；即使该行已 tombstone，也只在「噪声」口径出现（默认/已删除口径均隐藏） |
 
 ## 3. LLM 层2 边界（§2.14.4⑥）
 - 保留 `memory-noise` LLM 判定，但**只判「是否向助手下的指令」**；

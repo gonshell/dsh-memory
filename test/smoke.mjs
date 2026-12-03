@@ -1388,6 +1388,22 @@ assert.equal(svc.store.get(noiseB).valid_to, null, '#171: 迁移的 c 类不写 
 // 7 口径：注入/画像/整理集合排除 noise 与 valid_to；默认列表含 archived 但排除 noise
 const listDefault = svc.store.listMemories({ page: 1, pageSize: 500 })
 assert.ok(!listDefault.items.some((m) => m.noise === 1), 'T92: 默认列表不含噪声')
+// #187（story#30 verify）：noise=1 只在「噪声」筛选下可见——即使该行已被 tombstone，
+// 噪声筛选也不得按 state 收窄（否则默认/已删除/噪声三口径全部不可达）。
+const noiseTombId = svc.store.add({ text: '看下这个配置', kind: 'semantic' })
+svc.store.db.prepare("UPDATE memories SET noise = 1, state = 'tombstone', valid_to = created_at WHERE id = ?").run(noiseTombId)
+const noiseFiltered = svc.store.listMemories({ includeNoise: true, page: 1, pageSize: 500 })
+assert.ok(noiseFiltered.items.some((m) => m.id === noiseTombId),
+  '#187: 噪声筛选包含 state=tombstone 的 noise=1 行（不得被 state 收窄）')
+assert.ok(noiseFiltered.items.every((m) => m.noise === 1), '#187: 噪声筛选只返回 noise=1')
+assert.ok(!svc.store.listMemories({ page: 1, pageSize: 500 }).items.some((m) => m.id === noiseTombId),
+  '#187: 默认列表不出现噪声行')
+assert.ok(!svc.store.listMemories({ state: 'tombstone', page: 1, pageSize: 500 }).items.some((m) => m.id === noiseTombId),
+  '#187: 已删除口径不出现噪声行（噪声只在噪声筛选可见）')
+assert.ok(svc.store.listMemories({ state: 'active', includeNoise: true, page: 1, pageSize: 500 }).items.every((m) => m.state !== 'tombstone'),
+  '#187: 显式 state + includeNoise 时仍按 state 过滤（不得混入 tombstone）')
+svc.store.db.prepare('DELETE FROM memories_fts WHERE rowid = ?').run(noiseTombId)
+svc.store.db.prepare('DELETE FROM memories WHERE id = ?').run(noiseTombId)
 const activeSet = svc.store.activeMemories()
 assert.ok(!activeSet.some((m) => m.id === noiseB), 'T92: 注入/画像/整理集合不含已归档')
 // T92 取代：合并旧条 → archived + valid_to（不是 noise）
