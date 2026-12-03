@@ -54,6 +54,7 @@ body{font:14px/1.6 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans
 /* 槽位明细 */
 .slotlist{font-size:12px}
 .slotrow{display:flex;align-items:baseline;gap:8px;padding:6px 0;border-bottom:1px dashed var(--line);flex-wrap:wrap}
+.pgroup{font-size:11.5px;color:var(--muted);padding:8px 0 2px;border-top:1px solid var(--line);margin-top:6px;font-weight:600}
 .slotrow:last-child{border-bottom:0}
 .slotrow .sk{color:var(--muted);min-width:66px;font-size:12px}
 .slotrow .sv{font-weight:600;font-size:13px}
@@ -737,6 +738,16 @@ function buildUserProfile(){
       sessionCount:chosen.sessionCount,confidence,conflict:conflict?conflict.val:null,
       conflictEvidence:conflict?conflict.evidence:[]});
   }
+  // 规格 §2.14.1 方案A：LLM 归纳出的「未归类认知」→ other 组
+  // 真实产品由 LLM 归纳（group='other'）；原型用演示数据示意
+  if(!IGNORED_PROFILE.has('db')){
+    out.push({k:'db',cn:'主数据库',val:'PostgreSQL',evidence:[114,115,116,117],
+      sessionCount:4,confidence:'strong',conflict:null,conflictEvidence:[],group:'other'});
+  }
+  if(!IGNORED_PROFILE.has('coverage')){
+    out.push({k:'coverage',cn:'覆盖率要求',val:'≥80%',evidence:[118,119,120],
+      sessionCount:3,confidence:'strong',conflict:null,conflictEvidence:[],group:'other'});
+  }
   return out;
 }
 
@@ -780,6 +791,53 @@ function buildDescFallback(slots){
   return s;
 }
 
+/* 规格 §2.14.1：画像项渲染（分组 + other 组 + 8 项上限 + 就地展开） */
+const PROFILE_LIMIT = 8;
+let profileExpanded = false;
+function renderProfileItems(items, scope){
+  if(!items || !items.length) return '<div class="note">还没有足够证据形成画像（记忆满 3 条后开始归纳）</div>';
+  // 排序：strong 优先 → 证据数 → 新鲜度
+  const ranked = [...items].sort((a,b)=>{
+    const ca = a.confidence==='strong'?1:0, cb = b.confidence==='strong'?1:0;
+    if(ca!==cb) return cb-ca;
+    return (b.evidence?.length||0)-(a.evidence?.length||0);
+  });
+  const shown = profileExpanded ? ranked : ranked.slice(0, PROFILE_LIMIT);
+  const hidden = ranked.length - shown.length;
+
+  // 分两组：已知 6 槽位槽（k 在固定集合内） vs other
+  const KNOWN = ['lang','pkg_mgr','test_fw','formatter','style','avoid'];
+  const known = shown.filter(s=>KNOWN.includes(s.k));
+  const other = shown.filter(s=>!KNOWN.includes(s.k));
+
+  const row = (s, group) => `<div class="slotrow">
+    <span class="sk">${esc(s.cn)}</span>
+    <span class="sv ${s.confidence==='weak'?'weak':''}">${esc(s.val)}</span>
+    <span class="cst ${s.confidence}">${s.confidence==='strong'?'高可信':'待确认'}</span>
+    <span class="ev" onclick="showEvidence('${esc(s.cn)}',[${s.evidence||[]}])">证据 ${(s.evidence||[]).length} 条</span>
+    <button class="btn ghost" onclick="editSlot('${esc(s.k)}')">修改</button>
+    <button class="btn ghost" onclick="ignoreProfileItem('${esc(s.k)}')">忽略</button></div>`;
+
+  let html = known.map(s=>row(s,'known')).join('');
+  if(other.length){
+    html += `<div class="pgroup">其他重要认知</div>` + other.map(s=>row(s,'other')).join('');
+  }
+  if(hidden>0 || profileExpanded){
+    html += `<div style="padding:6px 0 2px"><button class="btn ghost" onclick="toggleProfileExpand()">${
+      profileExpanded ? '收起' : `还有 ${hidden} 项 ▸`}</button></div>`;
+  }
+  return html;
+}
+function toggleProfileExpand(){ profileExpanded = !profileExpanded; renderCog(); }
+function ignoreProfileItem(k){
+  if(!IGNORED_PROFILE.has(k)){
+    IGNORED_PROFILE.add(k);
+    toast('已忽略该画像项（可在「已忽略 N 项」中恢复）');
+    renderCog();
+  }
+}
+let IGNORED_PROFILE = new Set();
+
 function renderCog(){
   const slots=buildUserProfile();
   const strong=slots.filter(s=>s.confidence==='strong').length;
@@ -791,12 +849,8 @@ function renderCog(){
     `<span class="pill ${s.confidence==='weak'?'weak':''}"><span class="k">${s.cn}</span><span class="vv">${esc(s.val)}</span>`+
     (s.confidence==='weak'?`<span class="wt" onclick="openWeak('${s.k}')">待确定</span>`:'')+`</span>`).join('')
     :'<span class="note">暂无标签</span>';
-  // 槽位明细
-  document.getElementById('userSlots').innerHTML=slots.map(s=>
-    `<div class="slotrow"><span class="sk">${s.cn}</span><span class="sv ${s.confidence==='weak'?'weak':''}">${esc(s.val)}</span>
-    <span class="cst ${s.confidence}">${s.confidence==='strong'?'高可信':'待确定'}</span>
-    <span class="ev" onclick="showEvidence('${s.cn}',[${s.evidence}])">证据 ${s.evidence.length} 条</span>
-    <button class="btn ghost" onclick="editSlot('${s.k}')">修改</button></div>`).join('')||'<div class="note">还没有足够证据形成画像</div>';
+  // 槽位明细（规格 §2.14.1：6 槽位作分组标签 + 「其他重要认知」组 + 上限 8 项）
+  document.getElementById('userSlots').innerHTML=renderProfileItems(slots, 'user');
   // 元信息
   const total=slots.reduce((n,s)=>n+s.evidence.length,0);
   document.getElementById('userMeta').textContent=`基于 ${total} 条记忆 · ${strong} 项高可信${weak?` · ${weak} 项待确定`:''}`;
@@ -1319,7 +1373,8 @@ function openDetail(id){
       <dt>被用次数</dt><dd>${m.hits||0} 次 <span style="color:var(--muted);font-size:11px">（仅实际用于回答才强化，召回不算）</span></dd>
       <dt>可提取概率</dt><dd>R ${Math.round(R(m)*100)}%</dd>
       <dt>稳定性</dt><dd>${(m.stability||0).toFixed(1)} 天</dd>
-      <dt>价值分</dt><dd>${(m.value||0).toFixed(2)}</dd></dl></div>
+      <dt>价值分</dt><dd>${(m.value||0).toFixed(2)}</dd>
+      <dt>难度</dt><dd id="diffRow" style="color:var(--muted)">未评估</dd></dl></div>
     <div class="sec"><h4>锚点</h4><div id="anchorSection">${renderAnchorHTML(m)}</div></div>
     <div class="sec"><h4>衰减曲线 · 记住的概率随时间下降</h4>
       <div id="curveBox">${decayCurve(m)}</div>
