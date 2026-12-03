@@ -103,12 +103,17 @@ export function looksLikeInstruction(text: string): boolean {
  */
 const CAPABILITY_STATEMENT_RE = /^(?:能|可以|能够|可)(?:改造|改进|处理|修复|复用|确认|实现|修改|提升|支持|承载|满足)/
 const CONSTRAINT_STATEMENT_RE = /^(?:请注意|请勿|请确保|请记得|请不要|请务必|麻烦的是)/
-/** T92/#168：纯疑问句（已入库的）→ 不标噪声；应归档（L2）。 */
+/** T92/#168/#175：纯疑问 = **整句疑问**（句末 ？/吗/呢，或以 是否/要不要/有没有/该不该/怎样/何时/如何/怎么/什么/为什么 开头），
+ * 且不含强陈述证据（因为/由于/必须先/决定/需要转义 等）。含疑问词但陈述的教训不得判定为疑问。 */
 export function looksLikeQuestion(text: string): boolean {
   const t = (text ?? '').trim()
   if (!t) return false
   if (INTENT_RE.test(t) || isConventionStatement(t)) return false
-  return /[?？]\s*$|(?:吗|呢|吧)\s*$|如何|怎么|什么|为什么|对不对|是不是|行不行|可不可以|能不能|是否|要不要|有没有|该不该|怎样|何时/.test(t)
+  // #175：祈使/请求句不算「纯疑问」（如「能检查一下这个配置吗」是指令）
+  if (NOISE_IMPERATIVE_RE.test(t) || NOISE_POLITE_OPENER_RE.test(t) || NOISE_LOOK_AT_RE.test(t) || NOISE_BARE_LOOK_RE.test(t)) return false
+  if (/因为|由于|所以|因此|必须先|需要|避免|否则|导致|原因是|解决办法/.test(t)) return false
+  if (/[?？]\s*$|(?:吗|呢|吧)\s*$/.test(t)) return true
+  return /^(?:是否|要不要|有没有|该不该|怎样|何时|如何|怎么|什么|为什么|能否|可否|能不能|可不可以)/.test(t) && /[?？]|吗|呢|\s*$/u.test(t) && !/[。；]/.test(t)
 }
 
 export function looksLikeStatement(text: string): boolean {

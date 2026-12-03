@@ -51,6 +51,7 @@ function summarize(row: MemoryRow) {
 const listInput = () => z.object({
   kind: z.string().optional(), tier: z.string().optional(), state: z.string().optional(),
   query: z.string().optional(), page: z.number().optional(), pageSize: z.number().optional(),
+  includeNoise: z.boolean().optional(), // #178：噪声筛选可见
 })
 const idInput = () => z.object({ id: z.number() })
 
@@ -132,12 +133,12 @@ export function createMemoryRemoteInfo() {
         implementation: 'mutateMemory', invocation: { kind: 'direct' },
         parameters: [{ name: 'input', wire: 'input', source: 'json',
           codec: codec(() => z.object({
-            op: z.enum(['add', 'rewrite', 'correct', 'pin', 'archive', 'restore', 'forget', 'noise']), id: z.number().optional(), text: z.string().optional(), kind: z.string().optional(),
-            value_score: z.number().optional(), expected_updated_at: z.number().optional(), origin: z.string().optional(),
+            op: z.enum(['add', 'rewrite', 'correct', 'pin', 'archive', 'restore', 'forget', 'noise', 'setDifficulty']), id: z.number().optional(), text: z.string().optional(), kind: z.string().optional(),
+            value_score: z.number().optional(), difficulty: z.number().nullable().optional(), expected_updated_at: z.number().optional(), origin: z.string().optional(),
           }), 'dsh-memory/types#MutateInput'),
           strictCodec: codec(() => z.object({
-            op: z.enum(['add', 'rewrite', 'correct', 'pin', 'archive', 'restore', 'forget', 'noise']), id: z.number().optional(), text: z.string().optional(), kind: z.string().optional(),
-            value_score: z.number().optional(), expected_updated_at: z.number().optional(), origin: z.string().optional(),
+            op: z.enum(['add', 'rewrite', 'correct', 'pin', 'archive', 'restore', 'forget', 'noise', 'setDifficulty']), id: z.number().optional(), text: z.string().optional(), kind: z.string().optional(),
+            value_score: z.number().optional(), difficulty: z.number().nullable().optional(), expected_updated_at: z.number().optional(), origin: z.string().optional(),
           }).strict(), 'dsh-memory/types#MutateInputStrict') }],
         result: { mode: 'strict', typeSymbol: 'dsh-memory/types#MutateResult', create: () => z.union([
           z.object({ ok: z.literal(true), id: z.number(), op: z.string() }),

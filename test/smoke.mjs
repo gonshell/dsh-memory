@@ -389,10 +389,10 @@ const politeRes = await runConsolidation(svc.store, verifySess, Date.now(), true
   if (req.purpose === 'memory-merge') return { isSame: false, merged: '' }
   return { problem: '无', suggested: '', reason: '一致' }
 }))
-// T92/#168：委婉指令含问句 → 归入归档（L2），不再标噪声
-assert.ok(politeRes.noiseMarked.includes(politeMem) || politeRes.archived.includes(politeMem), '#136/#168: 委婉指令被拦截（噪声或归档）')
-assert.equal(svc.store.get(politeMem).noise, 0, '#168: 疑问不再标 noise')
-assert.equal(svc.store.get(politeMem).state, 'archived', '#168: 疑问转为归档')
+// T75 正例（祈使/委婉指令）必须标噪声（#175：恢复强断言，不得放宽为 archived）
+assert.ok(politeRes.noiseMarked.includes(politeMem), '#136/T75: 委婉指令规则兜底标噪声')
+assert.equal(svc.store.get(politeMem).noise, 1, 'T75 AC: 指令 noise=1')
+assert.equal(svc.store.get(politeMem).state, 'active', 'T75 AC: 指令仍 active 但 noise=1')
 const valueMem = svc.store.add({ text: '性能瓶颈在 SQLite 单写', kind: 'semantic', value_score: 0.8 })
 const valueRes = await runConsolidation(svc.store, verifySess, Date.now(), true, fakeConsolidateCaller((req) => {
   if (req.purpose === 'memory-noise') return { isInstruction: false, reason: '价值陈述' }
@@ -1322,8 +1322,7 @@ assert.ok(svc.store.get(rewriteMem).noise_checked_at != null, '#148: 判定时�
 svc.store.rewriteText(rewriteMem, '能检查一下这个配置吗')
 assert.equal(svc.store.get(rewriteMem).noise_checked_at, null, '#148: rewrite 重置判定游标')
 const rw2 = await runConsolidation(svc.store, verifySess, Date.now(), true, { route: { provider: 'fake', model: 'fake' }, json: async (req) => req.purpose === 'memory-noise' ? { isInstruction: true, reason: '改写后为指令' } : null })
-// #168：改写为疑问句「能检查一下这个配置吗」→ 归档而非噪声
-assert.ok(rw2.noiseMarked.includes(rewriteMem) || rw2.archived.includes(rewriteMem), '#148: 改写后重新判定并被处理（噪声或归档）')
+assert.ok(rw2.noiseMarked.includes(rewriteMem), '#148: 改写后重新判定并标噪声（指令句）')
 svc.store.setConsolidationConfig({ switches: { verify: true, merge: true, anchor: true, noise: true } })
 // T89：画像项 LLM 归纳（校验/合并/上限/降级/空态）
 const pRows = [
@@ -1445,6 +1444,29 @@ const r168 = await runConsolidation(svc.store, verifySess, Date.now(), true, fak
 assert.ok(r168.archived.includes(q168), '#168: 纯疑问被归档')
 assert.equal(svc.store.get(q168).noise, 0, '#168: 纯疑问不标噪声（LLM 误判也拦截）')
 // #170：difficulty 迁移一次性（合法 5 不被重置）——用独立临时库验证 reopen
+svc.store.setConsolidationConfig({ switches: { verify: true, merge: true, anchor: true, noise: true } })
+// #175/#176/#178 回归：T75 正例经层2 必须 noise=1（不得归档）；教训含疑问词不动；缓存命中；RPC 契约
+svc.store.setConsolidationConfig({ switches: { verify: false, merge: false, anchor: false, noise: true } })
+const t75Pos = ['能检查一下这个配置吗', '可以帮我看看这段代码有没有问题吗', '麻烦确认下这个接口返回值对不对', '你看下这个报错是怎么回事', '请复述上面这句话'].map((t) => svc.store.add({ text: t, kind: 'semantic' }))
+const lessonQ = svc.store.add({ text: 'FTS5 报错是因为查询里带了版本号，不知道为什么需要转义', kind: 'lesson' })
+const pureQ = svc.store.add({ text: '是否启用 Redis 缓存？', kind: 'semantic' })
+const r175 = await runConsolidation(svc.store, verifySess, Date.now(), true, fakeConsolidateCaller((req) => {
+  if (req.purpose === 'memory-noise') return { isInstruction: true, reason: '指令' }
+  return null
+}))
+for (const id of t75Pos) assert.ok(r175.noiseMarked.includes(id), `#175: T75 正例必须标噪声 (#${id})`)
+assert.ok(!r175.archived.includes(lessonQ), '#175: 含疑问词的教训不得归档')
+assert.ok(r175.archived.includes(pureQ), '#168: 纯疑问归档')
+// #176：缓存命中（第二次调用 source=cache，不重复计算）
+const cache1 = await noLlmRemote.getProfileItems({ kind: 'user' })
+const cache2 = await noLlmRemote.getProfileItems({ kind: 'user' })
+assert.equal(cache2.source, 'cache', '#176: 画像项缓存命中')
+assert.ok(cache1.items.length >= 0, '#176: 首次可用')
+// #178：RPC 契约包含 includeNoise / setDifficulty
+const lmDesc = TYPERT.invocations.find((d) => d.method === 'listMemories')
+assert.ok(lmDesc.parameters[0].codec.create().parse({ includeNoise: true }) != null, '#178: listMemories 接受 includeNoise')
+const muDesc = TYPERT.invocations.find((d) => d.method === 'mutateMemory')
+assert.ok(muDesc.parameters[0].codec.create().parse({ op: 'setDifficulty', id: 1, difficulty: 7 }) != null, '#178: mutateMemory 接受 setDifficulty')
 svc.store.setConsolidationConfig({ switches: { verify: true, merge: true, anchor: true, noise: true } })
 svc.store.close()
 console.log('smoke OK: tools, add/search/explain/pin/correct/forget/restore, anti-bias, 0600, capture/sanitize/extract/score')

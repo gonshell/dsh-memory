@@ -482,7 +482,8 @@ export class MemoryRemote extends TypertRemoteService {
     const cached = this.store.getProfileItemsCache(kind, scopeKey)
     if (cached && cached.digest === digest) {
       try {
-        const items = JSON.parse(cached.itemsJson) as ProfileItem[]
+        let items = JSON.parse(cached.items_json) as ProfileItem[]
+        items = this.applyProfileOverrides(items)  // #180：缓存命中同样应用手改
         diag('profile-items/cache', { kind, scopeKey, count: items.length })
         return { kind, scopeKey, items, source: 'cache' as const, digest, emptyState: profileItemsEmptyState(rows.length, items), promptVersion: PROFILE_ITEMS_PROMPT_VERSION }
       } catch { /* fall through */ }
@@ -522,11 +523,7 @@ export class MemoryRemote extends TypertRemoteService {
       source = 'regex-fallback'
     }
     // #166：应用手改 override（按 group|topic 维度；fallback 项以 group 为键）
-    items = items.map((it) => {
-      const key = `${it.group}|${it.topic}`
-      const ov = this.store.getMeta(`profile_override:${key}`)
-      return typeof ov === 'string' && ov ? { ...it, value: ov, confidence: 'strong' as const } : it
-    })
+    items = this.applyProfileOverrides(items)
     this.store.setProfileItemsCache(kind, scopeKey, digest, JSON.stringify(items))
     return { kind, scopeKey, items, source, digest, emptyState: profileItemsEmptyState(rows.length, items), promptVersion: PROFILE_ITEMS_PROMPT_VERSION }
   }
@@ -540,6 +537,14 @@ export class MemoryRemote extends TypertRemoteService {
     if (!group || (!topic && group.length > 20)) return { ok: false, error: { message: '参数不合法' } }
     this.store.ignoreTopic(group, topic, scopeType, scopeKey)
     return { ok: true }
+  }
+
+  /** #166/#180：应用画像手改 override（group|topic 维度）。 */
+  private applyProfileOverrides(items: ProfileItem[]): ProfileItem[] {
+    return items.map((it) => {
+      const ov = this.store.getMeta(`profile_override:${it.group}|${it.topic}`)
+      return typeof ov === 'string' && ov ? { ...it, value: ov, confidence: 'strong' as const } : it
+    })
   }
 
   /** T90：已忽略画像项列表（供「已忽略 N 项 恢复」）。 */

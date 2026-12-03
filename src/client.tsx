@@ -699,7 +699,7 @@ function LibraryView() {
         <option value="">全部类型</option>
         <option value="preference">偏好</option><option value="semantic">语义</option><option value="lesson">教训</option>
       </select>
-      <select aria-label="状态筛选" value={f.state} onChange={(e) => setState({ filter: { ...f, state: e.target.value }, page: 1 })}>
+      <select aria-label="状态筛选" value={f.state} onChange={(e) => { const v = e.target.value; setState({ filter: { ...f, state: v }, page: 1 }); void loadList({ state: v }) }}>
         <option value="">全部状态</option><option value="active">有效</option><option value="archived">已归档</option><option value="tombstone">已删除</option>
       </select>
       <select aria-label="锚点筛选" value={s.filterExtra.startsWith('anchor:') ? s.filterExtra : ''}
@@ -707,7 +707,8 @@ function LibraryView() {
         <option value="">全部锚点</option>
         {anchors.map((a) => <option key={a} value={`anchor:${a}`}>{a}</option>)}
       </select>
-      <select aria-label="整理筛选" value={s.filterExtra.startsWith('anchor:') ? '' : s.filterExtra} onChange={(e) => setState({ filterExtra: e.target.value })}>
+      <select aria-label="整理筛选" value={s.filterExtra.startsWith('anchor:') ? '' : s.filterExtra}
+        onChange={(e) => { const v = e.target.value; setState({ filterExtra: v, page: 1 }); void refreshForFilter(v) }}>
         <option value="">全部记忆</option><option value="noise">仅噪声</option><option value="merged">已合并</option><option value="clean">隐藏噪声</option>
       </select>
       <input type="text" aria-label="搜索记忆" placeholder="搜索…" value={f.query} onChange={(e) => setState({ filter: { ...f, query: e.target.value }, page: 1 })} />
@@ -900,7 +901,7 @@ function ProfileView() {
     if (r.ok && r.value) setIgnoredList((r.value as any).items ?? [])
   }
   async function saveItem(group: string, topic: string, value: string) {
-    const r = await rpc('profileEdit', { slotKey: group, value })
+    const r = await rpc('profileEdit', { slotKey: group, value, topic })
     if (r.ok && (r.value as any)?.ok) { setItemEdit(null); await loadItems(); await loadProfile(); toast('画像项已更新') }
     else setState({ actionError: (r.value as any)?.error?.message ?? r.error?.message ?? '保存画像项失败' })
   }

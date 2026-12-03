@@ -4,6 +4,18 @@
 
 ---
 
+## v0.14.57 (2026-12-03) — 批次 A/B 二审修复（#175~#180）
+
+- **#175（P1）** 层2 疑问判定收窄：#168 的 `looksLikeQuestion` 从"任意位置疑问词"改为**整句疑问**（句末 ？/吗/呢 或以是否/怎么/为什么…开头），且**排除祈使/请求句**与含陈述证据（因为/由于/必须先/需要转义…）的教训；疑问判定位次移到指令规则之后。**恢复 smoke 的 T75 强断言**（正例必须 noise=1，不得归档）。
+- **#176（P2）** 画像项缓存键修正（`items_json`），缓存真正命中（不再每次重算）。
+- **#177（P2）** 迁移备份改用 `db.location()`（原 `db.filename` 恒 undefined）；diag dryrun 只记样本 **id**（不记记忆原文，AGENTS 规则 8）。
+- **#178（P2）** RPC 契约同步：`listMemories` 入参增 `includeNoise`、`mutateMemory` 增 `setDifficulty`/`difficulty`（strictCodec 不再拒绝）。
+- **#179（P2）** 客户端「整理筛选/状态筛选」接服务端参数（噪声筛选走 `includeNoise`）。
+- **#180（P2）** 客户端 `saveItem` 传 `topic`；缓存命中路径同样应用 override。
+- 回归：双 tsc / build / smoke（新增 #175/#176/#178 断言）/ noise-gate 5/5 / profile-aggregate / render-xss / migration-oneshot 全绿。
+
+---
+
 ## v0.14.56 (2026-12-03) — 批次 A/B 审查修复（#166~#172）
 
 - **#166（P1）** 画像手改生效：`getProfileItems` 应用 `profile_override:<group>|<topic>`；`profileEdit`/`profileConfirmSlot` 支持 topic 维度，同组多项互不覆盖。

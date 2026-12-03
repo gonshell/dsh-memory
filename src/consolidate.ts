@@ -208,18 +208,6 @@ export async function runConsolidation(
         checked++
         continue
       }
-      // #168：纯疑问 → 归档（L2），不标噪声（§2.14.3②）
-      if (looksLikeQuestion(m.text)) {
-        const before = store.get(m.id)
-        const ok = writing ? store.archive(m.id, now) : true
-        if (ok) {
-          audit(m.id, 'archive', '疑问句归档（L2，不计入噪声）', before, store.get(m.id))
-          result.archived.push(m.id)
-          if (writing) store.markNoiseChecked(m.id, now)
-          checked++
-        }
-        continue
-      }
       // #136：委婉/口语化指令的规则兜底——LLM 漏判时仍按指令处理（如「能检查一下这个配置吗」）
       if (looksLikeInstruction(m.text)) {
         const before = store.get(m.id)
@@ -227,6 +215,18 @@ export async function runConsolidation(
         if (ok) {
           audit(m.id, 'noise', '规则兜底：委婉/口语化指令句式（层2）', before, store.get(m.id))
           result.noiseMarked.push(m.id)
+          if (writing) store.markNoiseChecked(m.id, now)
+          checked++
+        }
+        continue
+      }
+      // #175：纯疑问（**整句**为疑问且非指令）→ 归档（L2），不标噪声（§2.14.3②）
+      if (looksLikeQuestion(m.text)) {
+        const before = store.get(m.id)
+        const ok = writing ? store.archive(m.id, now) : true
+        if (ok) {
+          audit(m.id, 'archive', '疑问句归档（L2，不计入噪声）', before, store.get(m.id))
+          result.archived.push(m.id)
           if (writing) store.markNoiseChecked(m.id, now)
           checked++
         }

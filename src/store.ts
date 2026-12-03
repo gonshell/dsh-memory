@@ -290,7 +290,7 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
           const path = store.dbLocation()
           if (path) copyFileSync(path, `${path}.pre-batchB-${Date.now()}`)
         } catch { /* best-effort */ }
-        diag('migrate/b-noise-dryrun', { residual: dry.residual.length, question: dry.archivedQuestion.length, other: dry.archivedOther.length, sample: store.noiseSampleText(dry.residual.concat(dry.archivedQuestion, dry.archivedOther), 40) })
+        diag('migrate/b-noise-dryrun', { residual: dry.residual.length, question: dry.archivedQuestion.length, other: dry.archivedOther.length, sampleIds: store.noiseSampleIds(dry.residual.concat(dry.archivedQuestion, dry.archivedOther)) })
         const applied = store.migrateNoiseToArchive({})
         if (applied.applied) diag('migrate/b-noise', { archived: applied.archivedQuestion.length + applied.archivedOther.length, noiseKept: applied.residual.length })
       }
@@ -427,17 +427,12 @@ export class MemoryStore {
   }
 
   /** #170：DB 文件路径（用于迁移前备份）。 */
-  dbLocation(): string | undefined { return (this as unknown as { db?: { filename?: string } }).db?.filename }
-
-  /** #170：迁移清单样本（id + 前 N 字），供 diag 审计。 */
-  noiseSampleText(ids: number[], maxLen = 40): { id: number; head: string }[] {
-    const out: { id: number; head: string }[] = []
-    for (const id of ids.slice(0, 20)) {
-      const row = this.get(id)
-      if (row) out.push({ id, head: [...row.text].slice(0, maxLen).join('') })
-    }
-    return out
+  dbLocation(): string | undefined {
+    try { return this.db.location() ?? undefined } catch { return undefined }
   }
+
+  /** #170/#177：迁移清单只记 id（diag 不记记忆原文，AGENTS 规则 8）。 */
+  noiseSampleIds(ids: number[]): number[] { return ids.slice(0, 50) }
 
   /** T91/#167：写入难度（null=未评估）。 */
   setDifficulty(id: number, difficulty: number | null, now = Date.now()): boolean {
@@ -850,9 +845,9 @@ export class MemoryStore {
 
   /** T48 (SPEC §2.5): ignored profile slots. */
   /** T89：画像项缓存（kind='user'|'project'，project 按 scope_key 分域）。 */
-  getProfileItemsCache(kind: string, scopeKey = ''): { digest: string; itemsJson: string; at: number } | undefined {
+  getProfileItemsCache(kind: string, scopeKey = ''): { digest: string; items_json: string; at: number } | undefined {
     return this.db.prepare('SELECT digest, items_json, at FROM profile_items_cache WHERE kind = ? AND scope_key = ?')
-      .get(kind, scopeKey) as { digest: string; itemsJson: string; at: number } | undefined
+      .get(kind, scopeKey) as { digest: string; items_json: string; at: number } | undefined
   }
 
   setProfileItemsCache(kind: string, scopeKey: string, digest: string, itemsJson: string, now = Date.now()): void {
