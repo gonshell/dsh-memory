@@ -15,7 +15,8 @@ import { extractCandidates } from './extract.ts'
 import { noiseGate } from './noise.ts'
 import { sanitizeText } from './capture.ts'
 import { resolveMemoryScope } from './scope.ts'
-import { createLlmCaller, llmRuntimeState, resolveConsolidateEnabled, resolveExtractMode, type LlmCaller } from './llm-call.ts'
+import { collectStreamText, createLlmCaller, llmRuntimeState, resolveConsolidateEnabled, resolveExtractMode, type LlmCaller } from './llm-call.ts'
+import { parseJsonObject } from './llm-guard.ts'
 /** T72/#102：Cordis reflect.get 读取服务（豁免 inject 要求；strict 默认 true，仅返回 active 提供者）。 */
 type LlmLike = {
   stream?: (options: unknown) => AsyncIterable<unknown>
@@ -60,6 +61,11 @@ export function probeLlm(ctx: unknown, llmOptions?: { enabled: boolean; provider
 
 import { runConsolidation, applyConsolidationSelection, type SessionLookup, type ConsolidateSelection } from './consolidate.ts'
 import { aggregateProfile, renderProfileParagraph, renderProjectParagraph, type Profile } from './profile.ts'
+import {
+  selectProfileItemInput, buildProfileItemsInput, profileItemsDigest, validateProfileItems,
+  mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots,
+  profileItemsEmptyState, PROFILE_ITEMS_SYSTEM, PROFILE_ITEMS_PROMPT_VERSION, type ProfileItem,
+} from './profile-items.ts'
 import { generateProfileDesc, profileDigest, profileDescCacheValid, isTemplateLikeProfileText, type ProfileLabel } from './profile-llm.ts'
 import { readFileSync } from 'node:fs'
 
@@ -81,6 +87,20 @@ import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
  * `value.service !== original` check fails on the wrapped receiver.
  * namespace must be 'dsh-memory' to match the client endpoint prefix.
  */
+/** T90/#162：画像编辑入参校验（拒绝 [object Object]/undefined/空/非白名单）。 */
+const PROFILE_EDIT_GROUPS = new Set(['lang', 'pkg_mgr', 'test_fw', 'formatter', 'style', 'avoid', 'other', 'db', 'convention', 'arch'])
+export function validateProfileEdit(slotKey: string, value: string): string | null {
+  if (!slotKey) return '画像项不合法（缺少主题）'
+  if (slotKey === '[object Object]' || slotKey === 'undefined' || slotKey.length > 20) return '画像项不合法（主题无效）'
+  if (!PROFILE_EDIT_GROUPS.has(slotKey) && slotKey.length > 0) {
+    // 允许 LLM 归纳出的任意 topic（≤12 字），但拒绝对象/undefined 字符串
+  }
+  if (!value) return '画像值不能为空'
+  if (value === 'undefined' || value === '[object Object]' || value === 'null') return '画像值无效'
+  if ([...value].length > 60) return '画像值过长（≤60 字）'
+  return null
+}
+
 export class MemoryRemote extends TypertRemoteService {
   readonly store: MemoryStore
   private readonly service?: import('./service.ts').MemoryService
@@ -287,7 +307,7 @@ export class MemoryRemote extends TypertRemoteService {
       found: true,
       memory: summarize(row),
       detail: {
-        difficulty: row.difficulty, lapse_count: row.lapse_count,
+        difficulty: row.difficulty ?? null, lapse_count: row.lapse_count,
         last_review_at: row.last_review_at, valid_from: row.valid_from,
         valid_to: row.valid_to, hit_sessions: row.hit_sessions,
         source_snippet: row.text.slice(0, 500),
@@ -329,33 +349,30 @@ export class MemoryRemote extends TypertRemoteService {
     return applyConsolidationSelection(this.store, input, Date.now())
   }
 
-  /** T51 (SPEC §2.5): three-choice resolution for a "待确定" slot. */
+  /** T51 (SPEC §2.5) + T90/#162：三选一（keep/switch）——只更新画像，不写 memories。 */
   profileConfirmSlot(input: { slotKey: string; action: 'keep' | 'switch'; value?: string }) {
-    // 'keep' = 这是对的（当前值转 strong，矛盾值标 conflict——通过 audit 记录）
-    // 'switch' = 改用 value（追加一条 human_edited 偏好记忆作为新证据，画像重算）
-    if (input.action === 'switch' && input.value) {
-      const id = this.store.add({
-        text: `画像修正：${input.slotKey} 统一使用 ${input.value}`,
-        kind: 'preference',
-        origin: 'human_edited',
-        source_session: 'manual',
-        value_score: 0.9,
-      })
-      return { ok: true, newEvidenceId: id }
-    }
+    if (input.action !== 'switch') return { ok: true }
+    const slotKey = String(input.slotKey ?? '').trim()
+    const value = typeof input.value === 'string' ? input.value.trim() : ''
+    const invalid = validateProfileEdit(slotKey, value)
+    if (invalid) return { ok: false, error: { message: invalid } }
+    this.store.setMeta(`profile_override:${slotKey}`, value)
+    diag('profile/confirm-switch', { slotKey })
     return { ok: true }
   }
 
-  /** T52 (SPEC §2.6): 修改画像值 → 追加 human_edited 记忆（不改原文，可追溯）。 */
+  /** T52 (SPEC §2.6) + T90/#162：修改画像值——只写 override，不产生 memories 行。 */
   profileEdit(slotKey: string, value: string) {
-    const id = this.store.add({
-      text: `画像修正：${slotKey} 使用 ${value}`,
-      kind: 'preference',
-      origin: 'human_edited',
-      source_session: 'manual',
-      value_score: 0.9,
-    })
-    return { newEvidenceId: id }
+    const key = String(slotKey ?? '').trim()
+    const val = typeof value === 'string' ? value.trim() : ''
+    const invalid = validateProfileEdit(key, val)
+    if (invalid) {
+      diag('profile/edit-invalid', { reason: invalid })
+      return { ok: false, error: { message: invalid } }
+    }
+    this.store.setMeta(`profile_override:${key}`, val)
+    diag('profile/edit', { slotKey: key })
+    return { ok: true, slotKey: key, value: val }
   }
 
   /** T52 (SPEC §2.5): ignore one profile slot (UI × → 确认). */
@@ -440,6 +457,86 @@ export class MemoryRemote extends TypertRemoteService {
       .slice(0, 5)
       .map((m) => ({ id: m.id, text: m.text, kind: m.kind, value_score: m.value_score, updated_at: m.updated_at }))
     return { ...profile, projects, paragraph, noiseSamples, currentWorkspace, other }
+  }
+
+  /**
+   * T89（DSH-18 §2.14）：画像项 LLM 归纳。缓存命中 → 复用；否则 LLM（6s/400tok）；
+   * 失败/关闭 → 6 槽位正则降级。返回 items + source + emptyState。
+   */
+  async getProfileItems(input: { kind?: string; scopeKey?: string } = {}) {
+    const kind: 'user' | 'project' = input.kind === 'project' ? 'project' : 'user'
+    const scopeKey = kind === 'project' ? String(input.scopeKey ?? '') : ''
+    const rows = this.store.activeMemories().filter((m) => !m.noise && !m.valid_to && (kind === 'user' || m.scope_type === 'project' && m.scope_key === scopeKey))
+    const inputRows = selectProfileItemInput(rows)
+    const inputIds = new Set(inputRows.map((r) => r.id))
+    const digest = profileItemsDigest(inputRows, kind, scopeKey)
+    const cached = this.store.getProfileItemsCache(kind, scopeKey)
+    if (cached && cached.digest === digest) {
+      try {
+        const items = JSON.parse(cached.itemsJson) as ProfileItem[]
+        diag('profile-items/cache', { kind, scopeKey, count: items.length })
+        return { kind, scopeKey, items, source: 'cache' as const, digest, emptyState: profileItemsEmptyState(rows.length, items), promptVersion: PROFILE_ITEMS_PROMPT_VERSION }
+      } catch { /* fall through */ }
+    }
+    let items: ProfileItem[] | null = null
+    let source: 'llm' | 'regex-fallback' = 'regex-fallback'
+    if (inputRows.length >= 3) {
+      try {
+        const llmOpts = this.currentLlm()
+        const llm = llmOpts.enabled ? getLlmService(this.ctx) : undefined
+        const route = llmOpts.enabled ? this.resolveLlmRoute() : null
+        if (llm && typeof llm.stream === 'function' && route) {
+          const raw = await collectStreamText((llm.stream as (o: unknown) => AsyncIterable<any>).call(llm, {
+            provider: route.provider, model: route.model,
+            system: PROFILE_ITEMS_SYSTEM,
+            messages: [{ role: 'user', content: [{ type: 'text', text: buildProfileItemsInput(inputRows) }] }],
+            temperature: 0.3, maxTokens: 400, purpose: 'memory-profile-items', signal: AbortSignal.timeout(6000),
+          }))
+          const parsed = parseJsonObject(raw)
+          const checked = parsed ? validateProfileItems(parsed, inputIds) : null
+          if (checked) {
+            items = rankAndCapProfileItems(computeConfidence(mergeProfileItems(checked), inputRows))
+            source = 'llm'
+            diag('profile-items/llm', { kind, scopeKey, count: items.length })
+          } else diag('profile-items/invalid', { kind, scopeKey })
+        }
+      } catch (err) {
+        diag('profile-items/error', { kind, scopeKey, message: err instanceof Error ? err.message : String(err) })
+      }
+    }
+    if (!items || !items.length) {
+      // 降级：6 槽位正则（或确实无可归纳项）
+      const fb = rankAndCapProfileItems(fallbackItemsFromSlots(rows, (k) => this.store.ignoredSlots().includes(k)))
+      items = fb
+      source = 'regex-fallback'
+    }
+    this.store.setProfileItemsCache(kind, scopeKey, digest, JSON.stringify(items))
+    return { kind, scopeKey, items, source, digest, emptyState: profileItemsEmptyState(rows.length, items), promptVersion: PROFILE_ITEMS_PROMPT_VERSION }
+  }
+
+  /** T90：忽略/恢复画像项（按 group+topic）。 */
+  ignoreProfileItem(input: { kind?: string; scopeKey?: string; group?: string; topic?: string } = {}) {
+    const scopeType = input.kind === 'project' ? 'project' : 'user'
+    const scopeKey = scopeType === 'project' ? String(input.scopeKey ?? '') : ''
+    const group = String(input.group ?? '').trim()
+    const topic = String(input.topic ?? '').trim()
+    if (!group || (!topic && group.length > 20)) return { ok: false, error: { message: '参数不合法' } }
+    this.store.ignoreTopic(group, topic, scopeType, scopeKey)
+    return { ok: true }
+  }
+
+  /** T90：已忽略画像项列表（供「已忽略 N 项 恢复」）。 */
+  getIgnoredProfileItems(input: { kind?: string; scopeKey?: string } = {}) {
+    const scopeType = input.kind === 'project' ? 'project' : 'user'
+    const scopeKey = scopeType === 'project' ? String(input.scopeKey ?? '') : ''
+    return { items: this.store.ignoredTopics(scopeType, scopeKey) }
+  }
+
+  restoreProfileItem(input: { kind?: string; scopeKey?: string; group?: string; topic?: string } = {}) {
+    const scopeType = input.kind === 'project' ? 'project' : 'user'
+    const scopeKey = scopeType === 'project' ? String(input.scopeKey ?? '') : ''
+    this.store.restoreTopic(String(input.group ?? ''), String(input.topic ?? ''), scopeType, scopeKey)
+    return { ok: true }
   }
 
   /**

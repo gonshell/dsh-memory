@@ -43,7 +43,7 @@ export interface MemoryRow {
   merged_into: number | null
   source_snippet: string | null
   stability: number
-  difficulty: number
+  difficulty: number | null // T91：NULL=未评估
   last_review_at: number
   reinforcement_count: number
   lapse_count: number
@@ -69,7 +69,7 @@ export interface NewMemory {
   anchor_file?: string | null
   anchor_topic?: string | null
   stability?: number
-  difficulty?: number
+  difficulty?: number | null
   value_score?: number
   origin?: MemoryOrigin
 }
@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS memories (
   merged_into INTEGER,
   source_snippet TEXT,
   stability REAL NOT NULL,
-  difficulty REAL NOT NULL DEFAULT 5,
+  difficulty REAL DEFAULT NULL, -- T91（§2.14.2）：NULL=未评估（不伪造）
   last_review_at INTEGER NOT NULL,
   reinforcement_count INTEGER DEFAULT 1,
   lapse_count INTEGER DEFAULT 0,
@@ -124,6 +124,24 @@ CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
   at INTEGER NOT NULL
+);
+-- T89（DSH-18 §2.14）: LLM 归纳的画像项缓存
+CREATE TABLE IF NOT EXISTS profile_items_cache (
+  kind TEXT NOT NULL,
+  scope_key TEXT NOT NULL DEFAULT '',
+  digest TEXT NOT NULL,
+  items_json TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (kind, scope_key)
+);
+-- T90：忽略粒度迁移为 (scope_type, scope_key, group_key, topic)
+CREATE TABLE IF NOT EXISTS profile_ignored_v2 (
+  scope_type TEXT NOT NULL DEFAULT 'user',
+  scope_key TEXT NOT NULL DEFAULT '',
+  group_key TEXT NOT NULL,
+  topic TEXT NOT NULL DEFAULT '',
+  at INTEGER NOT NULL,
+  PRIMARY KEY (scope_type, scope_key, group_key, topic)
 );
 -- T72（DSH-18 §2.4）: 画像描述段 LLM 结果缓存（source_digest 未变则复用）。
 CREATE TABLE IF NOT EXISTS profile_desc_cache (
@@ -230,6 +248,17 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
   for (const r of rows) {
     db.prepare('INSERT INTO memories_fts(rowid, text) VALUES (?, ?)').run(r.id, ftsIndexText(r.text))
   }
+  // T91：difficulty 恒 5 → NULL（不伪造评估值）
+  try { db.exec('UPDATE memories SET difficulty = NULL WHERE difficulty = 5') } catch { /* fail-open */ }
+  // T90：profile_ignored(slot_key) → profile_ignored_v2(scope,group,topic)
+  try {
+    const old = db.prepare('SELECT slot_key, at FROM profile_ignored').all() as { slot_key: string; at: number }[]
+    if (old.length) {
+      const ins = db.prepare('INSERT OR IGNORE INTO profile_ignored_v2 (scope_type, scope_key, group_key, topic, at) VALUES (?,?,?,?,?)')
+      for (const r of old) ins.run('user', '', r.slot_key, '', r.at)
+      db.exec('DELETE FROM profile_ignored')
+    }
+  } catch { /* fail-open */ }
   // #125：v0.14.30 及以前 imported_sessions 存 meta JSON 数组 → 迁移到独立表（一次性）
   try {
     const legacy = db.prepare("SELECT value FROM meta WHERE key = 'imported_sessions'").get() as { value: string } | undefined
@@ -271,7 +300,7 @@ export class MemoryStore {
       m.anchor_topic ?? null,                   // 9 anchor_topic
       // 10 noise: SQL literal 0 (layer-1 gate blocks before write — 约束①)
       m.stability ?? 3,                         // 11 stability
-      m.difficulty ?? 5,                        // 12 difficulty
+      m.difficulty ?? null,                     // 12 difficulty（T91：默认 NULL=未评估）
       now,                                      // 13 last_review_at
       // 14 reinforcement_count: SQL literal 1
       // 15 lapse_count: SQL literal 0
@@ -310,7 +339,7 @@ export class MemoryStore {
           m.tier ?? ((m.kind ?? 'semantic') === 'preference' ? 'ltm' : 'mtm'),
           m.scope_type ?? 'user', m.scope_key ?? '', m.source_session ?? null, m.source_event_seq ?? null,
           m.anchor_file ?? null, m.anchor_topic ?? null,
-          m.stability ?? 3, m.difficulty ?? 5, now, m.value_score ?? 0.5,
+          m.stability ?? 3, m.difficulty ?? null, now, m.value_score ?? 0.5,
           now, m.origin ?? 'auto', now, now,
           (m as { source_snippet?: string }).source_snippet ?? m.text.slice(0, 500),
         )
@@ -735,6 +764,35 @@ export class MemoryStore {
   }
 
   /** T48 (SPEC §2.5): ignored profile slots. */
+  /** T89：画像项缓存（kind='user'|'project'，project 按 scope_key 分域）。 */
+  getProfileItemsCache(kind: string, scopeKey = ''): { digest: string; itemsJson: string; at: number } | undefined {
+    return this.db.prepare('SELECT digest, items_json, at FROM profile_items_cache WHERE kind = ? AND scope_key = ?')
+      .get(kind, scopeKey) as { digest: string; itemsJson: string; at: number } | undefined
+  }
+
+  setProfileItemsCache(kind: string, scopeKey: string, digest: string, itemsJson: string, now = Date.now()): void {
+    this.db.prepare(
+      'INSERT INTO profile_items_cache (kind, scope_key, digest, items_json, at) VALUES (?, ?, ?, ?, ?) ' +
+      'ON CONFLICT(kind, scope_key) DO UPDATE SET digest = excluded.digest, items_json = excluded.items_json, at = excluded.at'
+    ).run(kind, scopeKey, digest, itemsJson, now)
+  }
+
+  /** T90：忽略项（按 scope+group+topic）。 */
+  ignoredTopics(scopeType = 'user', scopeKey = ''): { group_key: string; topic: string }[] {
+    return (this.db.prepare('SELECT group_key, topic FROM profile_ignored_v2 WHERE scope_type = ? AND scope_key = ?')
+      .all(scopeType, scopeKey) as { group_key: string; topic: string }[])
+  }
+
+  ignoreTopic(groupKey: string, topic: string, scopeType = 'user', scopeKey = '', now = Date.now()): void {
+    this.db.prepare('INSERT OR IGNORE INTO profile_ignored_v2 (scope_type, scope_key, group_key, topic, at) VALUES (?, ?, ?, ?, ?)')
+      .run(scopeType, scopeKey, groupKey, topic, now)
+  }
+
+  restoreTopic(groupKey: string, topic: string, scopeType = 'user', scopeKey = ''): void {
+    this.db.prepare('DELETE FROM profile_ignored_v2 WHERE scope_type = ? AND scope_key = ? AND group_key = ? AND topic = ?')
+      .run(scopeType, scopeKey, groupKey, topic)
+  }
+
   ignoredSlots(): string[] {
     return (this.db.prepare('SELECT slot_key FROM profile_ignored').all() as { slot_key: string }[]).map((r) => r.slot_key)
   }

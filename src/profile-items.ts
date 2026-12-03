@@ -1,0 +1,145 @@
+/**
+ * T89（DSH-18 §2.14.1/§2.14.4①）：画像项由 LLM 归纳（6 固定槽位降级为兼容分组）。
+ *
+ * 输入：active 且 noise=0 且 valid_to IS NULL 的记忆（每条截断 200 字，最多 50 条，按 value_score 降序）
+ * 输出：{"items":[{"topic","value","group","evidence_ids":[int],"confidence"}]}
+ * 降级：失败 → 6 槽位正则聚合（group=槽位名，topic=''）
+ * 校验：单项丢弃（不整批失败）；evidence 必须在输入集合内（防编造）；非法 group → other
+ */
+import { createHash } from 'node:crypto'
+import { aggregateProfile } from './profile.ts'
+import type { MemoryRow } from './store.ts'
+
+export type ItemGroup = 'lang' | 'pkg_mgr' | 'test_fw' | 'formatter' | 'style' | 'avoid' | 'other'
+export const ITEM_GROUPS: readonly ItemGroup[] = ['lang', 'pkg_mgr', 'test_fw', 'formatter', 'style', 'avoid', 'other']
+export const PROFILE_ITEM_LIMIT = 8
+export const PROFILE_BUDGET_CHARS = 600
+export const PROFILE_ITEMS_MAX_INPUT = 50
+export const PROFILE_ITEMS_INPUT_CHARS = 200
+
+export interface ProfileItem {
+  topic: string
+  value: string
+  group: ItemGroup
+  evidence_ids: number[]
+  confidence: 'strong' | 'weak'
+  updated_at: number
+}
+
+/** T89：输入记忆（每条截断 200 字、最多 50 条、按 value_score 降序）。 */
+export function selectProfileItemInput(rows: MemoryRow[], limit = PROFILE_ITEMS_MAX_INPUT): MemoryRow[] {
+  return rows
+    .filter((r) => r.state === 'active' && !r.noise && !r.valid_to)
+    .sort((a, b) => (b.value_score ?? 0) - (a.value_score ?? 0) || b.updated_at - a.updated_at)
+    .slice(0, limit)
+}
+
+/** 输入文本（供 LLM 与防编造比对）。 */
+export function buildProfileItemsInput(rows: MemoryRow[]): string {
+  const lines = rows.map((r) => `- [${r.id}] ${[...r.text].slice(0, PROFILE_ITEMS_INPUT_CHARS).join('')}`)
+  return `【记忆清单】\n${lines.join('\n')}\n\n请归纳出画像项（最多 ${PROFILE_ITEM_LIMIT} 项）。`
+}
+
+/** source_digest：记忆集合指纹（id+updated_at+nose 排序哈希）+ prompt 版本 + 上限。 */
+export function profileItemsDigest(rows: MemoryRow[], kind: string, scopeKey = ''): string {
+  const ids = rows.map((r) => `${r.id}:${r.updated_at}`).sort()
+  return createHash('sha256')
+    .update(JSON.stringify({ kind, scopeKey, ids, v: PROFILE_ITEMS_PROMPT_VERSION, limit: PROFILE_ITEM_LIMIT }))
+    .digest('hex').slice(0, 16)
+}
+
+export const PROFILE_ITEMS_PROMPT_VERSION = 1
+
+export const PROFILE_ITEMS_SYSTEM = `你负责从「记忆清单」归纳出用户/项目画像项，供 AI 助手在回答前阅读。
+
+【规则】
+1. 只使用清单里的信息，禁止添加清单之外的内容。
+2. 每项给出：topic（主题词 2~12 字）、value（值 1~60 字）、group（分组）、evidence_ids（支撑记忆 id）、confidence。
+3. group 只能取：lang / pkg_mgr / test_fw / formatter / style / avoid / other（都不合适就用 other）。
+4. evidence_ids 必须是清单里真实存在的 id，至少 1 个；不要把不存在的 id 写进来。
+5. 重复主题合并成一项；同一主题以最新/证据最多的为准。
+6. 没有可归纳的内容就输出空数组。
+7. 只输出 JSON，不要解释、不要代码块：
+{"items":[{"topic":"主数据库","value":"PostgreSQL","group":"other","evidence_ids":[12,18],"confidence":"strong"}]}
+最多 ${PROFILE_ITEM_LIMIT} 项，宁缺毋滥。`
+
+/** 校验（单项丢弃）：返回合法项列表（非法项直接跳过）。 */
+export function validateProfileItems(obj: Record<string, unknown>, inputIds: ReadonlySet<number>): ProfileItem[] | null {
+  const list = obj.items
+  if (!Array.isArray(list)) return null
+  const out: ProfileItem[] = []
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue
+    const m = raw as Record<string, unknown>
+    const topic = typeof m.topic === 'string' ? m.topic.trim() : ''
+    const value = typeof m.value === 'string' ? m.value.trim() : ''
+    if ([...topic].length < 2 || [...topic].length > 12) continue // topic 2~12 字
+    if ([...value].length < 1 || [...value].length > 60) continue // value 1~60 字
+    const idsRaw = Array.isArray(m.evidence_ids) ? m.evidence_ids : []
+    const ids = idsRaw.map((x) => Number(x)).filter((x) => Number.isInteger(x) && inputIds.has(x))
+    if (!ids.length || ids.length !== idsRaw.length) continue // 防编造：任一 id 不在输入集合内 → 整项丢
+    const groupRaw = typeof m.group === 'string' ? m.group : ''
+    const group: ItemGroup = (ITEM_GROUPS as readonly string[]).includes(groupRaw) ? groupRaw as ItemGroup : 'other'
+    const confRaw = m.confidence === 'strong' ? 'strong' : 'weak'
+    out.push({ topic, value, group, evidence_ids: [...new Set(ids)], confidence: confRaw, updated_at: Date.now() })
+  }
+  return out
+}
+
+/** 合并同 (group, topic)：evidence 并集、confidence 取高、value 取更长（信息更多）。 */
+export function mergeProfileItems(items: ProfileItem[]): ProfileItem[] {
+  const map = new Map<string, ProfileItem>()
+  for (const it of items) {
+    const key = `${it.group}|${it.topic}`
+    const cur = map.get(key)
+    if (!cur) { map.set(key, { ...it }) ; continue }
+    cur.evidence_ids = [...new Set([...cur.evidence_ids, ...it.evidence_ids])]
+    if (it.confidence === 'strong') cur.confidence = 'strong'
+    if ([...it.value].length > [...cur.value].length) cur.value = it.value
+    cur.updated_at = Math.max(cur.updated_at, it.updated_at)
+  }
+  return [...map.values()]
+}
+
+/** T89：confidence 由系统计算（evidence≥2 且跨会话 → strong），不信任 LLM 自报。 */
+export function computeConfidence(items: ProfileItem[], rows: MemoryRow[]): ProfileItem[] {
+  const byId = new Map(rows.map((r) => [r.id, r]))
+  return items.map((it) => {
+    const sessions = new Set(it.evidence_ids.map((id) => byId.get(id)?.source_session).filter(Boolean))
+    const strong = it.evidence_ids.length >= 2 && sessions.size >= 2
+    return { ...it, confidence: strong ? 'strong' as const : 'weak' as const }
+  })
+}
+
+/** 排序 + 上限 8 + 预算 600：confidence → evidence → 新鲜度；超预算先压 value 再减条数。 */
+export function rankAndCapProfileItems(items: ProfileItem[], limit = PROFILE_ITEM_LIMIT, budgetChars = PROFILE_BUDGET_CHARS): ProfileItem[] {
+  const sorted = [...items].sort((a, b) =>
+    (a.confidence === 'strong' ? 0 : 1) - (b.confidence === 'strong' ? 0 : 1)
+    || b.evidence_ids.length - a.evidence_ids.length
+    || b.updated_at - a.updated_at)
+  let kept = sorted.slice(0, limit)
+  const size = (arr: ProfileItem[]) => arr.reduce((n, it) => n + [...(it.topic + it.value)].length + 12, 0)
+  if (size(kept) > budgetChars) kept = kept.map((it) => ({ ...it, value: [...it.value].slice(0, 30).join('') }))
+  while (kept.length > 1 && size(kept) > budgetChars) kept.pop()
+  return kept
+}
+
+/** 降级：6 槽位正则聚合 → items（group=槽位名，topic=''）。 */
+export function fallbackItemsFromSlots(rows: MemoryRow[], ignored: (slotKey: string) => boolean): ProfileItem[] {
+  const profile = aggregateProfile(rows, ignored)
+  return profile.user.map((slot) => ({
+    topic: '',
+    value: slot.value,
+    group: slot.slot_key as ItemGroup,
+    evidence_ids: slot.evidence,
+    confidence: slot.confidence,
+    updated_at: slot.latestAt,
+  }))
+}
+
+/** 空态判定（§2.14.4②）。 */
+export function profileItemsEmptyState(totalMemories: number, items: ProfileItem[]): string | null {
+  if (items.length) return null
+  if (totalMemories < 3) return '还没有形成画像（记忆满 3 条后开始归纳）'
+  return '暂无画像项'
+}

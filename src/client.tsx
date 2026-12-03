@@ -455,6 +455,8 @@ function DetailDrawer() {
           <dt>可提取概率</dt><dd>R {currentR(item!)}%</dd>
           <dt>稳定性</dt><dd>{(item?.stability ?? 0).toFixed(1)} 天</dd>
           <dt>价值分</dt><dd>{(item?.value_score ?? 0).toFixed(2)}</dd>
+          {/* T91（§2.14.2）：难度未评估时不显示数字 */}
+          <dt>难度</dt><dd>{(item as any)?.difficulty == null ? <span style={{ color: '#868d98' }}>未评估</span> : (item as any).difficulty}</dd>
         </dl></div>
       <div className="dsh-memory__sec"><h4>锚点</h4>
         {(['file', 'topic'] as const).map((field) => {
@@ -868,6 +870,34 @@ function ProfileView() {
   const [projDesc, setProjDesc] = useState<Record<string, string>>({})
   // T76（DSH-18 §2.11.2）：AI 模型设置——两个来源（手动指定 > DSH 默认），不跟随会话
   const [projOpen, setProjOpen] = useState(false) // #77: 最近 2 个项目默认展开，>2 可展开全部
+  // T89/T90：LLM 归纳的画像项（分组展示）
+  const [items, setItems] = useState<any | null>(null)
+  const [itemEdit, setItemEdit] = useState<{ group: string; topic: string; value: string } | null>(null)
+  const [itemsExpanded, setItemsExpanded] = useState(false)
+  const [ignoredOpen, setIgnoredOpen] = useState(false)
+  const [ignoredList, setIgnoredList] = useState<{ group_key: string; topic: string }[]>([])
+  async function loadItems() {
+    const r = await rpc('getProfileItems', { kind: 'user' })
+    if (r.ok && r.value) setItems(r.value)
+  }
+  async function loadIgnored() {
+    const r = await rpc('getIgnoredProfileItems', {})
+    if (r.ok && r.value) setIgnoredList((r.value as any).items ?? [])
+  }
+  async function saveItem(group: string, topic: string, value: string) {
+    const r = await rpc('profileEdit', { slotKey: group, value })
+    if (r.ok && (r.value as any)?.ok) { setItemEdit(null); await loadItems(); await loadProfile(); toast('画像项已更新') }
+    else setState({ actionError: (r.value as any)?.error?.message ?? r.error?.message ?? '保存画像项失败' })
+  }
+  async function ignoreItem(group: string, topic: string) {
+    await rpc('ignoreProfileItem', { group, topic })
+    await loadItems(); await loadIgnored()
+  }
+  async function restoreItem(group: string, topic: string) {
+    await rpc('restoreProfileItem', { group, topic })
+    await loadItems(); await loadIgnored()
+  }
+  useEffect(() => { void loadItems(); void loadIgnored() }, [])
   const [llm, setLlm] = useState<any | null>(null)
   const [llmOpen, setLlmOpen] = useState(false)
   const [llmManual, setLlmManual] = useState<{ provider: string; model: string } | null>(null)
@@ -952,29 +982,41 @@ function ProfileView() {
               {p.confidence === 'weak' ? <span className="dsh-memory__wt" onClick={() => setOpenWeakSlot(openWeakSlot === p.slot_key ? null : p.slot_key)}>待确定</span> : null}
             </span>)}
         </div>
-        <div className="dsh-memory__slotlist">
-          {slots.length === 0 ? <div className="dsh-memory__note">还没有足够证据形成画像</div> : slots.map((p: any) =>
-            <div key={p.slot_key} className="dsh-memory__slotrow">
-              <span className="dsh-memory__sk">{p.name}</span>
-              <span className={`dsh-memory__sv${p.confidence === 'weak' ? ' dsh-memory__sv-weak' : ''}`}>{p.value}</span>
-              <span className={`dsh-memory__cst ${p.confidence}`}>{p.confidence === 'strong' ? '高可信' : '待确定'}</span>
-              <span className="dsh-memory__ev" onClick={() => setOpenWeakSlot(openWeakSlot === p.slot_key ? null : p.slot_key)}>证据 {p.evidence.length} 条</span>
-              {editing === p.slot_key ? <>
-                <input type="text" value={editValue} onChange={(e) => setEditValue(e.target.value)} placeholder="新值" />
-                <button type="button" className="dsh-memory__link" onClick={() => void editSlot(p.slot_key, editValue)}>确认</button>
-                <button type="button" className="dsh-memory__link" onClick={() => setEditing(null)}>取消</button>
-              </> : <button type="button" className="dsh-memory__link" onClick={() => { setEditing(p.slot_key); setEditValue(p.value) }}>修改</button>}
-              {openWeakSlot === p.slot_key ? <div className="dsh-memory__cfbar dsh-memory__cfbar-amber">
-                证据：{p.evidence.map((e: number) => `#${e}`).join(' ')}
-                {p.conflicts.length ? <> 矛盾：{p.conflicts.join('、')}</> : null}
-                <div className="dsh-memory__acts">
-                  <button type="button" className="dsh-memory__link" onClick={() => void confirmSlot(p.slot_key, 'keep')}>这是对的</button>
-                  {p.conflicts.map((c: string) => <button key={c} type="button" className="dsh-memory__link" onClick={() => void confirmSlot(p.slot_key, 'switch', c)}>改用 {c}</button>)}
-                  <button type="button" className="dsh-memory__link" onClick={() => void confirmSlot(p.slot_key, 'ignore')}>都不对，忽略此画像</button>
-                </div>
-              </div> : null}
-            </div>)}
-        </div>
+        {/* T89/T90：画像项按分组展示（LLM 归纳；降级为正则槽位） */}
+        {items ? <div className="dsh-memory__slotlist">
+          {(items as any).emptyState ? <div className="dsh-memory__note">{(items as any).emptyState}</div> : null}
+          {(() => {
+            const all = ((items as any).items as any[]).filter((p) => !ignoredList.some((ig) => (p.topic === '' ? p.group : p.topic) === ig.topic && p.group === ig.group_key))
+            const shown = itemsExpanded ? all : all.slice(0, 8)
+            const groups = ['lang', 'pkg_mgr', 'test_fw', 'formatter', 'style', 'avoid', 'other']
+            const GN: Record<string, string> = { lang: '语言偏好', pkg_mgr: '包管理器', test_fw: '测试框架', formatter: '格式化工具', style: '回答风格', avoid: '禁忌项', other: '其他重要认知' }
+            return groups.map((g) => {
+              const rows = shown.filter((p) => p.group === g)
+              if (!rows.length) return null
+              return <div key={g}>
+                {g === 'other' ? <div className="dsh-memory__note" style={{ margin: '6px 0 2px', borderTop: '1px solid #e4e6eb', paddingTop: 6 }}>{GN[g]}</div>
+                  : rows[0].topic === '' ? null : <div className="dsh-memory__note" style={{ margin: '6px 0 2px' }}>{GN[g]}</div>}
+                {rows.map((p) => <div key={`${p.group}:${p.topic}:${p.value}`} className="dsh-memory__slotrow">
+                  <span className="dsh-memory__sk">{p.topic || GN[p.group] || '画像项'}</span>
+                  {itemEdit && itemEdit.group === p.group && itemEdit.topic === p.topic
+                    ? <><input type="text" value={itemEdit.value} onChange={(e) => setItemEdit({ ...itemEdit, value: e.target.value })} />
+                      <button type="button" className="dsh-memory__link" onClick={() => void saveItem(p.group, p.topic, itemEdit.value)}>确认</button>
+                      <button type="button" className="dsh-memory__link" onClick={() => setItemEdit(null)}>取消</button></>
+                    : <><span className={`dsh-memory__sv${p.confidence === 'weak' ? ' dsh-memory__sv-weak' : ''}`}>{p.value}</span>
+                      <span className={`dsh-memory__cst ${p.confidence}`}>{p.confidence === 'strong' ? '高可信' : '待确认'}</span>
+                      <span className="dsh-memory__ev">证据 {(p.evidence_ids ?? []).length} 条</span>
+                      <button type="button" className="dsh-memory__link" onClick={() => setItemEdit({ group: p.group, topic: p.topic, value: p.value })}>修改</button>
+                      <button type="button" className="dsh-memory__link" onClick={() => void ignoreItem(p.group, p.topic)}>忽略</button></>}
+                </div>)}
+              </div>
+            })
+          })()}
+          {(() => { const all = ((items as any).items as any[]).filter((p) => !ignoredList.some((ig) => (p.topic === '' ? p.group : p.topic) === ig.topic && ig.group_key === p.group))
+            return all.length > 8 ? <p style={{ margin: '6px 0' }}><button type="button" className="dsh-memory__link" onClick={() => setItemsExpanded(!itemsExpanded)}>{itemsExpanded ? '收起' : `还有 ${all.length - 8} 项 ▸`}</button></p> : null })()}
+          {ignoredList.length ? <p style={{ margin: '6px 0' }}><button type="button" className="dsh-memory__link" onClick={() => setIgnoredOpen(!ignoredOpen)}>已忽略 {ignoredList.length} 项 {ignoredOpen ? '收起' : '恢复'}</button>
+            {ignoredOpen ? ignoredList.map((ig) => <span key={`${ig.group_key}:${ig.topic}`} style={{ marginLeft: 8 }}>
+              <button type="button" className="dsh-memory__link" onClick={() => void restoreItem(ig.group_key, ig.topic)}>恢复 {ig.topic || ig.group_key}</button></span>) : null}</p> : null}
+        </div> : <div className="dsh-memory__note">正在归纳画像…</div>}
       </div>
     </div>
     {/* #142B：其他重要认知——未被 6 槽位覆盖的高价值记忆，让用户感知画像随记忆更新 */}

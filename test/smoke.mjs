@@ -12,6 +12,7 @@ import { profileDigest, validateProfileParagraph, profileDescCacheValid, buildUs
 import { TYPERT } from '../dist/typert-host.mjs'
 import { noiseGate } from '../dist/index.mjs'
 import { EXTRACT_SYSTEM, validateExtraction, shouldExtractWithLlm, buildExtractInput, extractTurnMemories, toCandidates } from '../dist/index.mjs'
+import { selectProfileItemInput, validateProfileItems, mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots, profileItemsEmptyState, ITEM_GROUPS } from '../dist/index.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
 rmSync(DB, { force: true })
@@ -762,7 +763,7 @@ const info = { descriptors: TYPERT.invocations }
 assert.equal(TYPERT.package, 'dsh-memory')
 assert.equal(TYPERT.face, 'host')
 assert.ok(reflectProvides.memoryRemote, 'memoryRemote service provided via reflect.provide')
-assert.equal(info.descriptors.length, 32) // +5 T78/T81 import endpoints +consolidate +applyConsolidate +generateProfileParagraph +getLlmOptions +setLlmRoute +setLlmConsolidate +setMemoryAnchor +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
+assert.equal(info.descriptors.length, 36) // +getProfileItems/ignoreProfileItem/restoreProfileItem/getIgnoredProfileItems // +5 T78/T81 import endpoints +consolidate +applyConsolidate +generateProfileParagraph +getLlmOptions +setLlmRoute +setLlmConsolidate +setMemoryAnchor +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
 // endpoint coverage asserted via allDescriptors above
 const remote = new MemoryRemote(svc.ctx ?? { reflect: { provide: () => () => {} } }, svc.store)
 const listed = remote.listMemories({ page: 1, pageSize: 10 })
@@ -829,15 +830,15 @@ assert.ok('anchor_file' in listed0 && 'anchor_topic' in listed0,
   'anchor fields survive strict codec (bug #116/story#51)')
 const allDescriptors = TYPERT.invocations.map(d => `${d.namespace}/${d.method}`).sort()
 assert.deepEqual(allDescriptors, [
-    'dsh-memory/applyConsolidate', 'dsh-memory/cleanupLegacyMemories', 'dsh-memory/consolidate', 'dsh-memory/dismissImport', 'dsh-memory/generateProfileParagraph',
-    'dsh-memory/getAudit', 'dsh-memory/getConsolidationConfig', 'dsh-memory/getDiagnostics',
-    'dsh-memory/getHitHistory', 'dsh-memory/getHitTrend', 'dsh-memory/getImportStatus', 'dsh-memory/getLlmOptions', 'dsh-memory/getMemory',
-    'dsh-memory/getProfile', 'dsh-memory/getRecentSnippets', 'dsh-memory/getStats',
-    'dsh-memory/getVersion', 'dsh-memory/listMemories', 'dsh-memory/mutateMemory',
-    'dsh-memory/previewImport', 'dsh-memory/previewRecall', 'dsh-memory/profileConfirmSlot', 'dsh-memory/profileEdit',
-    'dsh-memory/profileIgnoreSlot', 'dsh-memory/rollback', 'dsh-memory/runImport', 'dsh-memory/setConsolidationConfig',
-    'dsh-memory/setExtractMode', 'dsh-memory/setLlmConsolidate', 'dsh-memory/setLlmRoute', 'dsh-memory/setMemoryAnchor', 'dsh-memory/undoImport',
-], 'all 32 endpoints claimed by Typert descriptors (gateway dispatch)')
+    'dsh-memory/applyConsolidate', 'dsh-memory/cleanupLegacyMemories', 'dsh-memory/consolidate', 'dsh-memory/dismissImport',
+    'dsh-memory/generateProfileParagraph', 'dsh-memory/getAudit', 'dsh-memory/getConsolidationConfig', 'dsh-memory/getDiagnostics',
+    'dsh-memory/getHitHistory', 'dsh-memory/getHitTrend', 'dsh-memory/getIgnoredProfileItems', 'dsh-memory/getImportStatus', 'dsh-memory/getLlmOptions', 'dsh-memory/getMemory',
+    'dsh-memory/getProfile', 'dsh-memory/getProfileItems', 'dsh-memory/getRecentSnippets', 'dsh-memory/getStats', 'dsh-memory/getVersion',
+    'dsh-memory/ignoreProfileItem', 'dsh-memory/listMemories', 'dsh-memory/mutateMemory', 'dsh-memory/previewImport', 'dsh-memory/previewRecall',
+    'dsh-memory/profileConfirmSlot', 'dsh-memory/profileEdit', 'dsh-memory/profileIgnoreSlot', 'dsh-memory/restoreProfileItem', 'dsh-memory/rollback',
+    'dsh-memory/runImport', 'dsh-memory/setConsolidationConfig', 'dsh-memory/setExtractMode', 'dsh-memory/setLlmConsolidate', 'dsh-memory/setLlmRoute',
+    'dsh-memory/setMemoryAnchor', 'dsh-memory/undoImport',
+], 'all 36 endpoints claimed by Typert descriptors (gateway dispatch)')
 // BUG #76: single source of truth — client routing sets must equal descriptors.
 assert.deepEqual([...GATEWAY_METHODS].sort(), TYPERT.invocations.map(d => d.method).sort(), 'GATEWAY_METHODS === typert descriptors')
 assert.deepEqual([...NO_ARG_METHODS].sort(), TYPERT.invocations.filter(d => d.parameters.length === 0).map(d => d.method).sort(), 'NO_ARG_METHODS === zero-param descriptors')
@@ -1236,8 +1237,14 @@ assert.equal((await emRemote.getLlmOptions()).extractMode, 'regex', 'bug#134: ge
 const manualAdd = noLlmRemote.mutateMemory({ op: 'add', text: '手动添加来源追溯测试记忆' })
 const manualRow = svc.store.get(manualAdd.id)
 assert.equal(manualRow.source_session, 'manual', '#145: 手动 add source_session=manual')
+// T90/#162：画像修正不再写 memories（只写 override），非法输入拒绝
 const pe = noLlmRemote.profileEdit('pkg_mgr', 'npm')
-assert.equal(svc.store.get(pe.newEvidenceId).source_session, 'manual', '#145: profileEdit 来源标记')
+assert.equal(pe.ok, true, 'T90/#162: 合法画像编辑成功')
+assert.equal(pe.newEvidenceId, undefined, 'T90/#162: 画像编辑不再产生 memories 行')
+const peBad = noLlmRemote.profileEdit('[object Object]', 'undefined')
+assert.equal(peBad.ok, false, '#162: 非法主题/值被拒绝')
+assert.ok(peBad.error?.message?.includes('不合法') || peBad.error?.message?.includes('不能为空') || peBad.error?.message?.includes('无效'), '#162: 拒绝时返回中文提示')
+assert.ok(!svc.store.activeMemories().some((m) => m.text.includes('[object Object]')), '#162: 不产生 [object Object] 垃圾记忆')
 
 // #144：层2 噪声判定游标覆盖（库 > CAP 时多轮覆盖，不永远只判前 20）
 svc.store.setConsolidationConfig({ switches: { verify: false, merge: false, anchor: false, noise: true } })
@@ -1313,5 +1320,48 @@ assert.equal(svc.store.get(rewriteMem).noise_checked_at, null, '#148: rewrite �
 const rw2 = await runConsolidation(svc.store, verifySess, Date.now(), true, { route: { provider: 'fake', model: 'fake' }, json: async (req) => req.purpose === 'memory-noise' ? { isInstruction: true, reason: '改写后为指令' } : null })
 assert.ok(rw2.noiseMarked.includes(rewriteMem), '#148: 改写后重新判定并标噪声')
 svc.store.setConsolidationConfig({ switches: { verify: true, merge: true, anchor: true, noise: true } })
+// T89：画像项 LLM 归纳（校验/合并/上限/降级/空态）
+const pRows = [
+  ...svc.store.activeMemories(),
+  svc.store.add({ text: '生产环境主数据库决定采用 PostgreSQL 作为主库', kind: 'semantic', value_score: 0.9, source_session: 's9a' }),
+  svc.store.add({ text: '团队约定：所有接口必须写单元测试，覆盖率不低于 80%', kind: 'preference', value_score: 0.85, source_session: 's9b' }),
+]
+const pInput = selectProfileItemInput(pRows)
+const pIds = new Set(pInput.map((r) => r.id))
+assert.ok(pInput.length <= 50, 'T89: 输入最多 50 条')
+const pv = validateProfileItems({ items: [
+  { topic: '主数据库', value: 'PostgreSQL', group: 'other', evidence_ids: [pInput[pInput.length - 2].id], confidence: 'strong' },
+  { topic: '覆盖率要求', value: '≥80%', group: 'db', evidence_ids: [pInput[pInput.length - 1].id], confidence: 'weak' },
+  { topic: '编造记忆项', value: '不存在的证据', group: 'other', evidence_ids: [999999], confidence: 'strong' },
+] }, pIds)
+assert.ok(pv && pv.length === 2, 'T89: 非法项单项丢弃（编造 evidence）')
+// topic 实际长度校验（'过短' 是 2 字，合法；用 1 字构造非法项）
+const pv2 = validateProfileItems({ items: [{ topic: '短', value: 'x', group: 'other', evidence_ids: [pInput[0].id], confidence: 'weak' }] }, pIds)
+assert.equal((pv2 ?? []).length, 0, 'T89: topic<2 字丢弃')
+assert.equal(pv[1].group, 'other', 'T89: 非法 group 强制归 other')
+const merged = mergeProfileItems([...pv, { ...pv[0], evidence_ids: [...pv[0].evidence_ids] }])
+assert.equal(merged.length, 2, 'T89: 同 group+topic 合并')
+const conf = computeConfidence(merged, pInput)
+assert.ok(conf.every((c) => c.confidence === 'weak' || c.confidence === 'strong'), 'T89: confidence 由系统计算')
+const many = Array.from({ length: 12 }, (_, i) => ({ topic: `主题${i}`, value: `值${i}`, group: 'other', evidence_ids: [pInput[i % pInput.length].id], confidence: 'weak', updated_at: Date.now() - i }))
+assert.equal(rankAndCapProfileItems(many).length, 8, 'T49: 上限 8 项截断')
+const fb = fallbackItemsFromSlots(pRows, () => false)
+assert.ok(Array.isArray(fb), 'T49: 降级路径产出结构完整')
+assert.ok(ITEM_GROUPS.includes('other'), 'T89: 分组枚举含 other')
+assert.equal(profileItemsEmptyState(2, []), '还没有形成画像（记忆满 3 条后开始归纳）', 'T89: 空态（记忆不足）')
+assert.equal(profileItemsEmptyState(5, []), '暂无画像项', 'T89: 空态（有记忆无项）')
+// getProfileItems 契约 + 降级（无 LLM）
+const itemsRes = await noLlmRemote.getProfileItems({ kind: 'user' })
+assert.equal(itemsRes.source, 'regex-fallback', 'T89: LLM 不可用 → 正则降级')
+const itemsDesc = TYPERT.invocations.find((d) => d.method === 'getProfileItems')
+assert.ok(itemsDesc?.result?.create().parse(itemsRes) != null, 'T89: getProfileItems 契约通过')
+// T90：忽略/恢复（按 group+topic）
+noLlmRemote.ignoreProfileItem({ group: 'other', topic: '主数据库' })
+assert.ok(svc.store.ignoredTopics().some((i) => i.group_key === 'other' && i.topic === '主数据库'), 'T90: 忽略写入')
+noLlmRemote.restoreProfileItem({ group: 'other', topic: '主数据库' })
+assert.ok(!svc.store.ignoredTopics().some((i) => i.topic === '主数据库'), 'T90: 恢复删除')
+// T91：difficulty 未评估（NULL）
+const dItem = svc.store.add({ text: 'T91 难度未评估测试记忆内容', kind: 'semantic' })
+assert.equal(svc.store.get(dItem).difficulty, null, 'T91: 新记忆 difficulty=NULL（未评估）')
 svc.store.close()
 console.log('smoke OK: tools, add/search/explain/pin/correct/forget/restore, anti-bias, 0600, capture/sanitize/extract/score')

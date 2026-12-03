@@ -170,9 +170,11 @@ export class MemoryService {
     const r = retrievability(daysSince(row.last_review_at, now), row.stability)
     let snapshot: string | undefined
     if (grade >= 2) {
-      const s = reinforceStability(row.stability, row.difficulty, r, grade)
+      // T91：difficulty NULL（未评估）→ 用中性值 5 参与本次计算，随后由真实 grade 写入
+      const dIn = row.difficulty ?? 5
+      const s = reinforceStability(row.stability, dIn, r, grade)
       snapshot = `${row.stability.toFixed(1)}d→${s.toFixed(1)}d`
-      const d = updateDifficulty(row.difficulty, grade)
+      const d = updateDifficulty(dIn, grade)
       this.store.db.prepare(
         `UPDATE memories SET stability = ?, difficulty = ?, last_review_at = ?,
          reinforcement_count = reinforcement_count + 1, updated_at = ? WHERE id = ?`
@@ -219,7 +221,7 @@ export class MemoryService {
   }
 
   /** Score breakdown for memory_explain (story #10). */
-  explain(id: number, query = ''): Record<string, number | string> | undefined {
+  explain(id: number, query = ''): Record<string, number | string | null> | undefined {
     const row = this.store.get(id)
     if (!row) return undefined
     const r = retrievability(daysSince(row.last_review_at), row.stability)
@@ -232,7 +234,7 @@ export class MemoryService {
       querySim: round(querySim),
       valueScore: row.value_score,
       stability: row.stability,
-      difficulty: row.difficulty,
+      difficulty: row.difficulty ?? null, // T91：未评估为 null
       reinforcementCount: row.reinforcement_count,
       total: round(querySim * r * (1 + 0.3 * row.value_score)),
     }

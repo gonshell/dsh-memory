@@ -11,7 +11,7 @@ const memorySchema = z.object({
   id: z.number(), text: z.string(), kind: z.string(), tier: z.string(),
   scope_type: z.string(), scope_key: z.string(),
   source_session: z.string().nullable(), source_event_seq: z.number().nullable(),
-  stability: z.number(), difficulty: z.number(), value_score: z.number(),
+  stability: z.number(), difficulty: z.number().nullable(), value_score: z.number(),
   state: z.string(), reinforcement_count: z.number(), lapse_count: z.number(),
   created_at: z.number(), updated_at: z.number(), origin: z.string(),
   valid_from: z.number(), valid_to: z.number().nullable(),
@@ -35,7 +35,7 @@ function summarize(row: MemoryRow) {
     source_session: row.source_session, source_event_seq: row.source_event_seq,
     stability: row.stability, value_score: row.value_score, state: row.state,
     reinforcement_count: row.reinforcement_count, lapse_count: row.lapse_count,
-    difficulty: row.difficulty, created_at: row.created_at, last_review_at: row.last_review_at,
+    difficulty: row.difficulty ?? null, created_at: row.created_at, last_review_at: row.last_review_at,
     updated_at: row.updated_at, origin: row.origin,
     valid_from: row.valid_from, valid_to: row.valid_to,
     // BUG #74: schema declares these as required — summarize must output them
@@ -84,7 +84,7 @@ export function createMemoryRemoteInfo() {
         result: { mode: 'strict', typeSymbol: 'dsh-memory/types#MemoryDetailResult', create: () => z.object({
           found: z.boolean(), memory: memorySchema.nullable(),
           detail: z.object({
-            difficulty: z.number(), lapse_count: z.number(), last_review_at: z.number(),
+            difficulty: z.number().nullable(), lapse_count: z.number(), last_review_at: z.number(),
             valid_from: z.number(), valid_to: z.number().nullable(), hit_sessions: z.string(),
             source_snippet: z.string(),
           }).nullable(),
@@ -206,6 +206,52 @@ export function createMemoryRemoteInfo() {
           paragraph: z.string(), source: z.enum(['llm', 'cache', 'template']),
         }) },
       },
+      'dsh-memory/getProfileItems': {
+        service: 'memoryRemote', description: 'T89 (DSH-18 §2.14): LLM-induced profile items (group/topic/value/evidence), regex fallback.',
+        implementation: 'getProfileItems', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional() }), 'dsh-memory/types#GetProfileItemsInput'),
+          strictCodec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional() }).strict(), 'dsh-memory/types#GetProfileItemsInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ProfileItemsResult', create: () => z.object({
+          kind: z.string(), scopeKey: z.string(),
+          items: z.array(z.object({
+            topic: z.string(), value: z.string(),
+            group: z.enum(['lang', 'pkg_mgr', 'test_fw', 'formatter', 'style', 'avoid', 'other']),
+            evidence_ids: z.array(z.number()), confidence: z.enum(['strong', 'weak']), updated_at: z.number(),
+          })),
+          source: z.enum(['llm', 'cache', 'regex-fallback']), digest: z.string(),
+          emptyState: z.string().nullable(), promptVersion: z.number(),
+        }) },
+      },
+      'dsh-memory/getIgnoredProfileItems': {
+        service: 'memoryRemote', description: 'T90: list ignored profile items (for restore).',
+        implementation: 'getIgnoredProfileItems', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional() }), 'dsh-memory/types#GetIgnoredInput'),
+          strictCodec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional() }).strict(), 'dsh-memory/types#GetIgnoredInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#IgnoredItemsResult', create: () => z.object({
+          items: z.array(z.object({ group_key: z.string(), topic: z.string() })),
+        }) },
+      },
+      'dsh-memory/ignoreProfileItem': {
+        service: 'memoryRemote', description: 'T90: ignore a profile item by (group, topic).',
+        implementation: 'ignoreProfileItem', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional(), group: z.string().optional(), topic: z.string().optional() }), 'dsh-memory/types#ProfileItemKeyInput'),
+          strictCodec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional(), group: z.string().optional(), topic: z.string().optional() }).strict(), 'dsh-memory/types#ProfileItemKeyInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ProfileItemOpResult', create: () => z.union([
+          z.object({ ok: z.literal(true) }),
+          z.object({ ok: z.literal(false), error: z.object({ message: z.string() }) }),
+        ]) },
+      },
+      'dsh-memory/restoreProfileItem': {
+        service: 'memoryRemote', description: 'T90: restore an ignored profile item.',
+        implementation: 'restoreProfileItem', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional(), group: z.string().optional(), topic: z.string().optional() }), 'dsh-memory/types#ProfileItemKeyInput2'),
+          strictCodec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional(), group: z.string().optional(), topic: z.string().optional() }).strict(), 'dsh-memory/types#ProfileItemKeyInput2Strict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ProfileItemOpResult2', create: () => z.object({ ok: z.boolean() }) },
+      },
       'dsh-memory/cleanupLegacyMemories': {
         service: 'memoryRemote', description: 'T88 (DSH-18 §2.13): archive legacy low-value memories (soft delete + audit + rollback).',
         implementation: 'cleanupLegacyMemories', invocation: { kind: 'direct' },
@@ -308,7 +354,10 @@ export function createMemoryRemoteInfo() {
         parameters: [{ name: 'input', wire: 'input', source: 'json',
           codec: codec(() => z.object({ slotKey: z.string(), action: z.enum(['keep', 'switch']), value: z.string().optional() }), 'dsh-memory/types#ConfirmInput'),
           strictCodec: codec(() => z.object({ slotKey: z.string(), action: z.enum(['keep', 'switch']), value: z.string().optional() }).strict(), 'dsh-memory/types#ConfirmInputStrict') }],
-        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ConfirmResult', create: () => z.object({ ok: z.boolean(), newEvidenceId: z.number().optional() }) },
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ConfirmResult', create: () => z.union([
+          z.object({ ok: z.literal(true), newEvidenceId: z.number().optional() }),
+          z.object({ ok: z.literal(false), error: z.object({ message: z.string() }) }),
+        ]) },
       },
       'dsh-memory/profileEdit': {
         service: 'memoryRemote', description: 'Edit a profile value by appending a human_edited memory (SPEC §2.6).',
@@ -316,7 +365,10 @@ export function createMemoryRemoteInfo() {
         parameters: [{ name: 'input', wire: 'input', source: 'json',
           codec: codec(() => z.object({ slotKey: z.string(), value: z.string() }), 'dsh-memory/types#EditInput'),
           strictCodec: codec(() => z.object({ slotKey: z.string(), value: z.string() }).strict(), 'dsh-memory/types#EditInputStrict') }],
-        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#EditResult', create: () => z.object({ newEvidenceId: z.number() }) },
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#EditResult', create: () => z.union([
+          z.object({ ok: z.literal(true), slotKey: z.string(), value: z.string() }),
+          z.object({ ok: z.literal(false), error: z.object({ message: z.string() }) }),
+        ]) },
       },
       'dsh-memory/profileIgnoreSlot': {
         service: 'memoryRemote', description: 'Ignore one profile slot (SPEC §2.5).',

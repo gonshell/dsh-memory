@@ -4,6 +4,16 @@
 
 ---
 
+## v0.14.54 (2026-12-03) — 批次 A：画像 LLM 归纳 + UI + difficulty
+
+- **T89（DSH-18 §2.14.1/§2.14.4①）** 画像项改由 LLM 归纳：`src/profile-items.ts` + RPC `getProfileItems`；purpose `memory-profile-items`；输入 active/noise=0/valid_to NULL，每条 200 字、最多 50 条（value 降序）；6s/400tok；校验（topic 2~12、value 1~60、evidence 必须在输入集合内防编造、非法 group→other、同 group+topic 合并）；confidence 由系统计算；上限 **8/8** + 预算 600；`source_digest` 缓存；失败→6 槽位正则降级。
+- **T90（§2.14.4③）** 认知页画像改分组展示（6 兼容槽位 + other 组）、每项「主题·值·置信度·证据N条·[修改][忽略]」、超 8 项就地展开、已忽略可恢复；`profile_ignored` 迁移为 `(scope,scope_key,group,topic)`；**#162 画像修正不再写 memories**（校验拒绝 `[object Object]`/`undefined`/空值）。
+- **T91（§2.14.2）** `difficulty REAL DEFAULT NULL`：迁移 `5→NULL`（不伪造），新写入 NULL；面板显示「未评估」；衰减/`retrievability` 不受影响；不做自动评估。
+- **T49** 单测改写：分组枚举确定性、降级路径可用、上限截断、校验/防编造、#162 不写库、忽略/恢复。
+- 端点 32→36；回归：双 tsc / build / smoke / noise-gate 5/5 / profile-aggregate / render-xss 全绿。
+
+---
+
 ## v0.14.53 (2026-12-03) — 约定规则精化（#157/#158）
 
 - **#157（P3）** trusted gate（LLM 路径）只拦 `NOISE_IMPERATIVE_RE`，未覆盖无前缀祈使短语。修复：trusted 模式增加 `NOISE_TRUSTED_IMPERATIVE_RE`（检查一下/确认下/确认一下/看一下/看看/复述/说出/核对/排查/试一下/处理一下/修复一下/改一下…）拦截；`toCandidates` 不再放入此类文本。
