@@ -448,9 +448,11 @@ export class MemoryRemote extends TypertRemoteService {
         const descSource = this.projectDescSource(scopeKey)
         const descCache = this.store.getProfileDesc('project', scopeKey)
         const descInput = { kind: 'project' as const, scopeKey, labels: descSource.labels, pits: descSource.pits }
-        const desc = descCache && descCache.digest === descSource.digest && profileDescCacheValid(descCache.text, descInput, descSource.template)
-          ? descCache.text
-          : descSource.template
+        // v0.14.63-P3-1：项目描述段缓存命中同样返回清洗/归一化后的文本（不只做 boolean 校验）
+        const descChecked = descCache && descCache.digest === descSource.digest && profileDescCacheValid(descCache.text, descInput, descSource.template)
+          ? validateProfileParagraph(descCache.text, descInput)
+          : null
+        const desc = descChecked && descChecked.ok ? descChecked.text : descSource.template
         return { scopeKey, name, slots: [slots], memories: list.length, anchoredFiles: anchored, desc }
       })
     // BUG #69: expose noise samples (layer-3 feedback loop — tuning source).

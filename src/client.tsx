@@ -24,10 +24,11 @@ interface MemoryItem {
 type View = 'profile' | 'library' | 'insights'
 /** BUG #85: 状态/类型/层级/审计操作中文标签。 */
 const STATE_CN: Record<string, string> = { active: '有效', archived: '已归档', tombstone: '已删除' }
-/** T92（§2.14.4⑤）：archived + valid_to → 「已归档·已被取代」；archived 无 valid_to → 「已归档」 */
-function stateLabel(row: any, detailValidTo?: number | null): string {
+/** T92（§2.14.4⑤）：archived + merged_into → 「已归档·已被取代」；其余 archived → 「已归档」。
+ * #181-5：不再用 valid_to 判「已被取代」——迁移 b) 疑问行 valid_to=created_at 是时间性失效，不是被取代。 */
+function stateLabel(row: any): string {
   if (!row) return '—'
-  if (row.state === 'archived') return (detailValidTo ?? row.valid_to) != null ? '已归档·已被取代' : '已归档'
+  if (row.state === 'archived') return row.merged_into != null ? '已归档·已被取代' : '已归档'
   return STATE_CN[row.state] ?? row.state
 }
 const KIND_CN: Record<string, string> = {
