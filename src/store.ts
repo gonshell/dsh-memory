@@ -241,6 +241,35 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
   if (!cols.some((c) => c.name === 'source_snippet')) {
     db.exec("ALTER TABLE memories ADD COLUMN source_snippet TEXT")
   }
+  // #182：旧库 memories.difficulty 为 NOT NULL DEFAULT 5（T91 前 schema）→ SQLite 不支持改列约束，需重建表
+  try {
+    const info = db.prepare("SELECT name, type, \"notnull\" AS nn, dflt_value AS dv FROM pragma_table_info('memories') WHERE name = 'difficulty'").get() as { nn?: number; dv?: string | null } | undefined
+    if (info && Number(info.nn) === 1) {
+      db.exec('PRAGMA foreign_keys=off')
+      db.exec(`CREATE TABLE memories_new (
+        id INTEGER PRIMARY KEY,
+        text TEXT NOT NULL, kind TEXT NOT NULL, tier TEXT NOT NULL,
+        scope_type TEXT NOT NULL DEFAULT 'user', scope_key TEXT NOT NULL DEFAULT '',
+        source_session TEXT, source_event_seq INTEGER,
+        anchor_file TEXT, anchor_topic TEXT, noise INTEGER NOT NULL DEFAULT 0,
+        noise_checked_at INTEGER, merged_from TEXT, merged_into INTEGER, source_snippet TEXT,
+        stability REAL NOT NULL, difficulty REAL DEFAULT NULL,
+        last_review_at INTEGER NOT NULL, reinforcement_count INTEGER DEFAULT 1, lapse_count INTEGER DEFAULT 0,
+        value_score REAL NOT NULL, valid_from INTEGER NOT NULL, valid_to INTEGER,
+        state TEXT NOT NULL DEFAULT 'active', hit_sessions TEXT NOT NULL DEFAULT '',
+        origin TEXT NOT NULL DEFAULT 'auto', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+      )`)
+      db.exec('INSERT INTO memories_new SELECT id, text, kind, tier, scope_type, scope_key, source_session, source_event_seq, anchor_file, anchor_topic, noise, noise_checked_at, merged_from, merged_into, source_snippet, stability, difficulty, last_review_at, reinforcement_count, lapse_count, value_score, valid_from, valid_to, state, hit_sessions, origin, created_at, updated_at FROM memories')
+      db.exec('DROP TABLE memories')
+      db.exec('ALTER TABLE memories_new RENAME TO memories')
+      db.exec('PRAGMA foreign_keys=on')
+      // FTS5 content=memories 需重建（系统会记 diag）
+      db.exec("INSERT INTO memories_fts(memories_fts) VALUES('rebuild')")
+      diag('migrate/a-difficulty-nullable', { rebuilt: true })
+    }
+  } catch (err) {
+    diag('migrate/a-difficulty-nullable-error', { message: err instanceof Error ? err.message : String(err) })
+  }
   // BUG #9 follow-up: rebuild the FTS index so existing memories get the
   // CJK-presegmented index text (older rows were indexed as whole sentences
   // and were unmatchable by Chinese queries).
@@ -253,7 +282,8 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
   try {
     const m = db.prepare("SELECT value FROM meta WHERE key = 'migrated_a_difficulty'").get() as { value: string } | undefined
     if (!m) {
-      db.exec('UPDATE memories SET difficulty = NULL WHERE difficulty = 5')
+      const touched = db.prepare('UPDATE memories SET difficulty = NULL WHERE difficulty = 5').run()
+      diag('migrate/a-difficulty', { nulled: Number(touched.changes ?? 0) })
       db.prepare("INSERT INTO meta (key, value, at) VALUES ('migrated_a_difficulty', 'true', ?) ON CONFLICT(key) DO UPDATE SET value='true'").run(Date.now())
     }
   } catch { /* fail-open */ }

@@ -4,6 +4,17 @@
 
 ---
 
+## v0.14.58 (2026-12-03) — 阻塞修复：旧库 difficulty NOT NULL（#182）
+
+- **#182（P1）** 旧库 `memories.difficulty REAL NOT NULL DEFAULT 5`（T91 前 schema）导致 `mutateMemory add` 报 `NOT NULL constraint failed`。修复：
+  - 启动迁移检测 `difficulty` 列 `notnull=1` → **重建表为 `difficulty REAL DEFAULT NULL`**（先于 FTS 重建，避免 content=memories 的 FTS5 在旧表上损坏），迁移全列拷贝，diag `migrate/a-difficulty-nullable`；
+  - difficulty 一次性迁移增加 diag `migrate/a-difficulty {nulled:N}`；
+  - 新增 `test/legacy-schema-migration.mjs`：构造旧 schema → 升级后列可空、旧 5→NULL、新写入 NULL 成功、FTS 重建可用；已加入 `pnpm test`。
+- 回归：双 tsc / build / smoke / noise-gate 5/5 / profile-aggregate / render-xss / migration-oneshot / **legacy-schema-migration** 全绿。
+- 说明：testtask#14 在 v0.14.57 上因该阻塞中断（case_194/191 fail，8 条 blocked）；本版修复后需**重建 build#33（v0.14.58）并全量重跑 testtask#14**。
+
+---
+
 ## v0.14.57 (2026-12-03) — 批次 A/B 二审修复（#175~#180）
 
 - **#175（P1）** 层2 疑问判定收窄：#168 的 `looksLikeQuestion` 从"任意位置疑问词"改为**整句疑问**（句末 ？/吗/呢 或以是否/怎么/为什么…开头），且**排除祈使/请求句**与含陈述证据（因为/由于/必须先/需要转义…）的教训；疑问判定位次移到指令规则之后。**恢复 smoke 的 T75 强断言**（正例必须 noise=1，不得归档）。
