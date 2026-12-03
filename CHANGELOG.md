@@ -10,7 +10,8 @@
   - 根因：`listMemories` 在 `includeNoise=true` 且无显式 state 时仍保留 `state IN ('active','archived')`；真机库 7 条 `noise=1` 行全部 tombstone → total=0（期望 7），且默认/已删除/噪声三口径均不可达，违反 story#30 verify「noise=1 仅在「噪声」筛选下可见」。
   - 修复：`includeNoise=true` 且无显式 state → 只按 `noise=1`（不按 state 收窄）；显式 `state` + `includeNoise` 仍按 state 过滤；其他口径（默认/已删除/已归档）继续隐藏噪声。
   - `docs/tech/TECH-T92-T60-noise-three-layer.md` 7 口径表同步；`test/smoke.mjs` 增 #187 断言（tombstone 噪声行在噪声筛选可见、默认/已删除口径不可见、显式 state 仍过滤）。
-- 回归：双 tsc / build / `npm test` / `test:all` 全绿；复审后建 build#34，testtask#14 复测 case_193 并回归。
+- 回归：双 tsc / build / `npm test` / `test:all` 全绿。
+- 复审：`docs/review/REVIEW-2026-12-03-v0.14.62.md` **通过**（无 P0/P1/P2；A/B 反例确认旧 artifact total=0→新 artifact total=7；真机库副本仅噪声=7、默认=107、已删除=475）；tag `v0.14.62`，build#34，testtask#14 复测 case_193。
 
 ---
 
