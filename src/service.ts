@@ -192,6 +192,7 @@ export class MemoryService {
         pinned: updated.tier === 'ltm' && updated.kind === 'preference',
         promoteAfter: this.options.promoteAfter,
         midHalfLifeDays: this.options.midHalfLifeDays,
+        valueScore: updated.value_score, // T91/#167
       })
       if (tier !== updated.tier) this.store.setTier(id, tier, now)
     } else {

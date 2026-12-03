@@ -105,12 +105,21 @@ const store = {
   getSnapshot: () => state,
 }
 
-async function loadList() {
+async function loadList(extra?: { state?: string; includeNoise?: boolean }) {
   setState({ loading: true, error: null })
-  const res = await rpc<{ items: MemoryItem[]; total: number }>('listMemories')
+  const payload: Record<string, unknown> = {}
+  if (extra?.state) payload.state = extra.state
+  if (extra?.includeNoise) payload.includeNoise = true
+  const res = await rpc<{ items: MemoryItem[]; total: number }>('listMemories', payload)
   if (!res.ok || !res.value) { setState({ loading: false, error: res.error?.message ?? '记忆服务暂不可用' }); return }
   setState({ loading: false, items: res.value.items ?? [], total: res.value.total ?? 0 })
 }
+/** T92/#171：筛选变化时按口径拉取（噪声=仅历史遗留；已取代/归档走默认列表） */
+async function refreshForFilter(v: string) {
+  if (v === 'noise') await loadList({ includeNoise: true })
+  else await loadList()
+}
+
 async function loadDetail(id: number) {
   setState({ selected: id, detail: null, detailLoading: true, detailError: null, actionError: null }) // bug#92-8: 就地开抽屉，不切视图
   const res = await rpc('getMemory', { id })
@@ -992,7 +1001,7 @@ function ProfileView() {
         {items ? <div className="dsh-memory__slotlist">
           {(items as any).emptyState ? <div className="dsh-memory__note">{(items as any).emptyState}</div> : null}
           {(() => {
-            const all = ((items as any).items as any[]).filter((p) => !ignoredList.some((ig) => (p.topic === '' ? p.group : p.topic) === ig.topic && p.group === ig.group_key))
+            const all = ((items as any).items as any[]).filter((p) => !ignoredList.some((ig) => ig.group_key === p.group && (ig.topic === '' || ig.topic === p.topic)))
             const shown = itemsExpanded ? all : all.slice(0, 8)
             const groups = ['lang', 'pkg_mgr', 'test_fw', 'formatter', 'style', 'avoid', 'other']
             const GN: Record<string, string> = { lang: '语言偏好', pkg_mgr: '包管理器', test_fw: '测试框架', formatter: '格式化工具', style: '回答风格', avoid: '禁忌项', other: '其他重要认知' }
@@ -1017,7 +1026,7 @@ function ProfileView() {
               </div>
             })
           })()}
-          {(() => { const all = ((items as any).items as any[]).filter((p) => !ignoredList.some((ig) => (p.topic === '' ? p.group : p.topic) === ig.topic && ig.group_key === p.group))
+          {(() => { const all = ((items as any).items as any[]).filter((p) => !ignoredList.some((ig) => ig.group_key === p.group && (ig.topic === '' || ig.topic === p.topic)))
             return all.length > 8 ? <p style={{ margin: '6px 0' }}><button type="button" className="dsh-memory__link" onClick={() => setItemsExpanded(!itemsExpanded)}>{itemsExpanded ? '收起' : `还有 ${all.length - 8} 项 ▸`}</button></p> : null })()}
           {ignoredList.length ? <p style={{ margin: '6px 0' }}><button type="button" className="dsh-memory__link" onClick={() => setIgnoredOpen(!ignoredOpen)}>已忽略 {ignoredList.length} 项 {ignoredOpen ? '收起' : '恢复'}</button>
             {ignoredOpen ? ignoredList.map((ig) => <span key={`${ig.group_key}:${ig.topic}`} style={{ marginLeft: 8 }}>

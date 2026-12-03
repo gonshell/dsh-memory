@@ -89,6 +89,13 @@ import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
  */
 /** T90/#162：画像编辑入参校验（拒绝 [object Object]/undefined/空/非白名单）。 */
 const PROFILE_EDIT_GROUPS = new Set(['lang', 'pkg_mgr', 'test_fw', 'formatter', 'style', 'avoid', 'other', 'db', 'convention', 'arch'])
+/** #172：项目画像降级项（来自 projectDescSource.labels：技术栈/团队约定/已知陷阱）。 */
+function projectFallbackItems(labels: { name: string; value: string; evidence: number; confidence: 'strong' | 'weak' }[], rows: { id: number; updated_at: number }[]): ProfileItem[] {
+  const latest = rows.reduce((n, r) => Math.max(n, r.updated_at), 0)
+  const groupFor = (name: string) => (name === '已知陷阱' ? 'other' : 'other') as ProfileItem['group']
+  return labels.map((l) => ({ topic: l.name, value: l.value, group: groupFor(l.name), evidence_ids: Array.from({ length: Math.max(1, l.evidence) }, (_, i) => rows[i]?.id ?? 0).filter((x) => x > 0), confidence: l.confidence, updated_at: latest }))
+}
+
 export function validateProfileEdit(slotKey: string, value: string): string | null {
   if (!slotKey) return '画像项不合法（缺少主题）'
   if (slotKey === '[object Object]' || slotKey === 'undefined' || slotKey.length > 20) return '画像项不合法（主题无效）'
@@ -292,7 +299,7 @@ export class MemoryRemote extends TypertRemoteService {
     return { name, path: scopeKey, labels, pits, template, digest }
   }
 
-  listMemories(input: { kind?: string; tier?: string; state?: string; query?: string; page?: number; pageSize?: number } = {}) {
+  listMemories(input: { kind?: string; tier?: string; state?: string; query?: string; page?: number; pageSize?: number; includeNoise?: boolean } = {}) {
     const { items, total, page, pageSize } = this.store.listMemories(input)
     return { items: items.map(summarize), total, page, pageSize }
   }
@@ -356,13 +363,14 @@ export class MemoryRemote extends TypertRemoteService {
     const value = typeof input.value === 'string' ? input.value.trim() : ''
     const invalid = validateProfileEdit(slotKey, value)
     if (invalid) return { ok: false, error: { message: invalid } }
-    this.store.setMeta(`profile_override:${slotKey}`, value)
-    diag('profile/confirm-switch', { slotKey })
+    const topic = String((input as { topic?: string }).topic ?? '').trim()
+    this.store.setMeta(`profile_override:${slotKey}|${topic}`, value)
+    diag('profile/confirm-switch', { slotKey, topic })
     return { ok: true }
   }
 
-  /** T52 (SPEC §2.6) + T90/#162：修改画像值——只写 override，不产生 memories 行。 */
-  profileEdit(slotKey: string, value: string) {
+  /** T52 (SPEC §2.6) + T90/#162/#166：修改画像值——写 override（group|topic 维度），不产生 memories 行。 */
+  profileEdit(slotKey: string, value: string, topic?: string) {
     const key = String(slotKey ?? '').trim()
     const val = typeof value === 'string' ? value.trim() : ''
     const invalid = validateProfileEdit(key, val)
@@ -370,9 +378,10 @@ export class MemoryRemote extends TypertRemoteService {
       diag('profile/edit-invalid', { reason: invalid })
       return { ok: false, error: { message: invalid } }
     }
-    this.store.setMeta(`profile_override:${key}`, val)
-    diag('profile/edit', { slotKey: key })
-    return { ok: true, slotKey: key, value: val }
+    const ovKey = `${key}|${String(topic ?? '').trim()}`
+    this.store.setMeta(`profile_override:${ovKey}`, val)
+    diag('profile/edit', { slotKey: key, topic: topic ?? '' })
+    return { ok: true, slotKey: key, topic: topic ?? '', value: val }
   }
 
   /** T52 (SPEC §2.5): ignore one profile slot (UI × → 确认). */
@@ -505,11 +514,19 @@ export class MemoryRemote extends TypertRemoteService {
       }
     }
     if (!items || !items.length) {
-      // 降级：6 槽位正则（或确实无可归纳项）
-      const fb = rankAndCapProfileItems(fallbackItemsFromSlots(rows, (k) => this.store.ignoredSlots().includes(k)))
+      // 降级：用户→6 槽位正则；项目→项目槽位（tech_stack/known_pit）（#172）
+      const fb = kind === 'project'
+        ? rankAndCapProfileItems(projectFallbackItems(this.projectDescSource(scopeKey).labels, rows))
+        : rankAndCapProfileItems(fallbackItemsFromSlots(rows, (k) => this.store.ignoredSlots().includes(k)))
       items = fb
       source = 'regex-fallback'
     }
+    // #166：应用手改 override（按 group|topic 维度；fallback 项以 group 为键）
+    items = items.map((it) => {
+      const key = `${it.group}|${it.topic}`
+      const ov = this.store.getMeta(`profile_override:${key}`)
+      return typeof ov === 'string' && ov ? { ...it, value: ov, confidence: 'strong' as const } : it
+    })
     this.store.setProfileItemsCache(kind, scopeKey, digest, JSON.stringify(items))
     return { kind, scopeKey, items, source, digest, emptyState: profileItemsEmptyState(rows.length, items), promptVersion: PROFILE_ITEMS_PROMPT_VERSION }
   }
@@ -1023,8 +1040,8 @@ export class MemoryRemote extends TypertRemoteService {
    * Origin isolation: rewrite marks human_edited; auto capture never overwrites.
    */
   mutateMemory(input: {
-    op: 'add' | 'correct' | 'pin' | 'archive' | 'restore' | 'forget' | 'rewrite'
-    id?: number; text?: string; kind?: string; value_score?: number
+    op: 'add' | 'correct' | 'pin' | 'archive' | 'restore' | 'forget' | 'rewrite' | 'setDifficulty'
+    id?: number; text?: string; kind?: string; value_score?: number; difficulty?: number | null
     expected_updated_at?: number; origin?: string
   }) {
     const op = String(input.op ?? '')
@@ -1039,6 +1056,18 @@ export class MemoryRemote extends TypertRemoteService {
       if (version !== Number(input.expected_updated_at)) return fail('conflict: memory changed since load (optimistic lock)')
     }
 
+    // T91/#167（§2.14.4④预留）：人工/未来反馈写入 difficulty（null=未评估）
+    if (op === 'setDifficulty') {
+      if (input.id == null) return fail('setDifficulty requires id')
+      const row = this.store.get(Number(input.id))
+      if (!row) return fail('not found')
+      const before = { ...row }
+      const d = input.difficulty == null ? null : Math.min(10, Math.max(1, Number(input.difficulty)))
+      if (d != null && !Number.isFinite(d)) return fail('difficulty must be 1~10 or null')
+      this.store.setDifficulty(Number(input.id), d, now)
+      this.store.logAudit(Number(input.id), 'setDifficulty', origin, before, this.store.get(Number(input.id)), now)
+      return { ok: true as const, id: Number(input.id), op }
+    }
     switch (op) {
       case 'add': {
         if (!input.text || !String(input.text).trim()) return fail('add requires non-empty text')

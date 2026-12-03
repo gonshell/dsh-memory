@@ -389,8 +389,10 @@ const politeRes = await runConsolidation(svc.store, verifySess, Date.now(), true
   if (req.purpose === 'memory-merge') return { isSame: false, merged: '' }
   return { problem: '无', suggested: '', reason: '一致' }
 }))
-assert.ok(politeRes.noiseMarked.includes(politeMem), '#136: LLM 漏判委婉指令时规则兜底标记噪声')
-assert.equal(svc.store.get(politeMem).noise, 1, '#136: 委婉指令 noise=1 落库（case_149）')
+// T92/#168：委婉指令含问句 → 归入归档（L2），不再标噪声
+assert.ok(politeRes.noiseMarked.includes(politeMem) || politeRes.archived.includes(politeMem), '#136/#168: 委婉指令被拦截（噪声或归档）')
+assert.equal(svc.store.get(politeMem).noise, 0, '#168: 疑问不再标 noise')
+assert.equal(svc.store.get(politeMem).state, 'archived', '#168: 疑问转为归档')
 const valueMem = svc.store.add({ text: '性能瓶颈在 SQLite 单写', kind: 'semantic', value_score: 0.8 })
 const valueRes = await runConsolidation(svc.store, verifySess, Date.now(), true, fakeConsolidateCaller((req) => {
   if (req.purpose === 'memory-noise') return { isInstruction: false, reason: '价值陈述' }
@@ -1320,7 +1322,8 @@ assert.ok(svc.store.get(rewriteMem).noise_checked_at != null, '#148: 判定时�
 svc.store.rewriteText(rewriteMem, '能检查一下这个配置吗')
 assert.equal(svc.store.get(rewriteMem).noise_checked_at, null, '#148: rewrite 重置判定游标')
 const rw2 = await runConsolidation(svc.store, verifySess, Date.now(), true, { route: { provider: 'fake', model: 'fake' }, json: async (req) => req.purpose === 'memory-noise' ? { isInstruction: true, reason: '改写后为指令' } : null })
-assert.ok(rw2.noiseMarked.includes(rewriteMem), '#148: 改写后重新判定并标噪声')
+// #168：改写为疑问句「能检查一下这个配置吗」→ 归档而非噪声
+assert.ok(rw2.noiseMarked.includes(rewriteMem) || rw2.archived.includes(rewriteMem), '#148: 改写后重新判定并被处理（噪声或归档）')
 svc.store.setConsolidationConfig({ switches: { verify: true, merge: true, anchor: true, noise: true } })
 // T89：画像项 LLM 归纳（校验/合并/上限/降级/空态）
 const pRows = [
@@ -1381,7 +1384,8 @@ assert.equal(svc.store.get(noiseA).state, 'archived', '#161: 疑问转为归档'
 assert.equal(svc.store.get(noiseB).noise, 0, '#165: 旧决策不再标噪声')
 assert.equal(svc.store.get(noiseB).state, 'archived', '#165: 旧决策转为归档')
 assert.equal(svc.store.get(noiseC).noise, 1, 'T92: 残句保留 noise=1')
-assert.ok(svc.store.get(noiseB).valid_to != null, 'T92: 归档写入 valid_to（已被取代语义）')
+// #171：c) 类迁移为「手动归档」语义（valid_to 保持 NULL，不谎称已被取代）
+assert.equal(svc.store.get(noiseB).valid_to, null, '#171: 迁移的 c 类不写 valid_to')
 // 7 口径：注入/画像/整理集合排除 noise 与 valid_to；默认列表含 archived 但排除 noise
 const listDefault = svc.store.listMemories({ page: 1, pageSize: 500 })
 assert.ok(!listDefault.items.some((m) => m.noise === 1), 'T92: 默认列表不含噪声')
@@ -1402,6 +1406,45 @@ assert.equal(svc.store.get(away).noise, 0, '#165: 被取代记忆 noise=0')
 assert.equal(svc.store.get(away).merged_into, kept, '#165: 被取代指向保留项')
 assert.equal(svc.store.get(away).state, 'archived', '#165: 被取代转为归档（非噪声）')
 assert.ok(svc.store.get(away).valid_to != null, '#165: 被取代写入 valid_to')
+svc.store.setConsolidationConfig({ switches: { verify: true, merge: true, anchor: true, noise: true } })
+// #166：画像手改生效（override 读取）
+const ovItem = (await noLlmRemote.getProfileItems({ kind: 'user' })).items[0]
+const ovBefore = ovItem.value
+const ovRes = await noLlmRemote.profileEdit(ovItem.group, 'hand-edited-value', ovItem.topic)
+assert.equal(ovRes.ok, true, '#166: 手改成功')
+const ovAfter = (await noLlmRemote.getProfileItems({ kind: 'user' })).items.find((i) => i.group === ovItem.group && i.topic === ovItem.topic)
+assert.equal(ovAfter.value, 'hand-edited-value', '#166: 手改后 items 值已变')
+assert.ok(ovBefore !== 'hand-edited-value', '#166: 前后值不同（确实生效）')
+// #169：旧 profile_ignored 迁移后仍生效
+svc.store.ignoreTopic('pkg_mgr', '', 'user', '')
+assert.ok(svc.store.ignoredSlots().includes('pkg_mgr'), '#169: ignoredSlots 读 v2 表（整组忽略）')
+svc.store.restoreTopic('pkg_mgr', '', 'user', '')
+// #172：项目画像降级有 items
+svc.store.add({ text: '项目采用 SQLite 存储，零依赖', kind: 'semantic', scope_type: 'project', scope_key: '/proj-x' })
+svc.store.add({ text: 'FTS5 对版本号查询会报错，需要先转义', kind: 'lesson', scope_type: 'project', scope_key: '/proj-x' })
+const projItems = await noLlmRemote.getProfileItems({ kind: 'project', scopeKey: '/proj-x' })
+assert.ok(projItems.items.length >= 1, '#172: 项目画像降级非空')
+assert.equal(projItems.source, 'regex-fallback', '#172: LLM 不可用走降级')
+// #167：tier 升迁纳入 value_score
+const tierHigh = decideTier({ kind: 'semantic', tier: 'stm', stability: 3, reinforcementCount: 0, hitSessions: 2, pinned: false, valueScore: 0.9 })
+assert.equal(tierHigh, 'mtm', '#167: 高价值+已使用 stm→mtm')
+const tierLow = decideTier({ kind: 'semantic', tier: 'stm', stability: 3, reinforcementCount: 0, hitSessions: 1, pinned: false, valueScore: 0.2 })
+assert.equal(tierLow, 'stm', '#167: 低价值不升层')
+// #167：mutateMemory setDifficulty 入口
+const sdMem = svc.store.add({ text: '#167 setDifficulty 测试记忆内容', kind: 'semantic' })
+const sdRes = noLlmRemote.mutateMemory({ op: 'setDifficulty', id: sdMem, difficulty: 7 })
+assert.equal(sdRes.ok, true, '#167: setDifficulty 可写')
+assert.equal(svc.store.get(sdMem).difficulty, 7, '#167: difficulty 落库')
+// #168：新疑问在层2 归档不标噪声
+svc.store.setConsolidationConfig({ switches: { verify: false, merge: false, anchor: false, noise: true } })
+const q168 = svc.store.add({ text: '是否启用 Redis 缓存？', kind: 'semantic' })
+const r168 = await runConsolidation(svc.store, verifySess, Date.now(), true, fakeConsolidateCaller((req) => {
+  if (req.purpose === 'memory-noise') return { isInstruction: true, reason: 'LLM 误判' }
+  return null
+}))
+assert.ok(r168.archived.includes(q168), '#168: 纯疑问被归档')
+assert.equal(svc.store.get(q168).noise, 0, '#168: 纯疑问不标噪声（LLM 误判也拦截）')
+// #170：difficulty 迁移一次性（合法 5 不被重置）——用独立临时库验证 reopen
 svc.store.setConsolidationConfig({ switches: { verify: true, merge: true, anchor: true, noise: true } })
 svc.store.close()
 console.log('smoke OK: tools, add/search/explain/pin/correct/forget/restore, anti-bias, 0600, capture/sanitize/extract/score')

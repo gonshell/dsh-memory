@@ -103,6 +103,14 @@ export function looksLikeInstruction(text: string): boolean {
  */
 const CAPABILITY_STATEMENT_RE = /^(?:能|可以|能够|可)(?:改造|改进|处理|修复|复用|确认|实现|修改|提升|支持|承载|满足)/
 const CONSTRAINT_STATEMENT_RE = /^(?:请注意|请勿|请确保|请记得|请不要|请务必|麻烦的是)/
+/** T92/#168：纯疑问句（已入库的）→ 不标噪声；应归档（L2）。 */
+export function looksLikeQuestion(text: string): boolean {
+  const t = (text ?? '').trim()
+  if (!t) return false
+  if (INTENT_RE.test(t) || isConventionStatement(t)) return false
+  return /[?？]\s*$|(?:吗|呢|吧)\s*$|如何|怎么|什么|为什么|对不对|是不是|行不行|可不可以|能不能|是否|要不要|有没有|该不该|怎样|何时/.test(t)
+}
+
 export function looksLikeStatement(text: string): boolean {
   const t = (text ?? '').trim()
   if (!t) return false

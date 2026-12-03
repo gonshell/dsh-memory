@@ -4,6 +4,20 @@
 
 ---
 
+## v0.14.56 (2026-12-03) — 批次 A/B 审查修复（#166~#172）
+
+- **#166（P1）** 画像手改生效：`getProfileItems` 应用 `profile_override:<group>|<topic>`；`profileEdit`/`profileConfirmSlot` 支持 topic 维度，同组多项互不覆盖。
+- **#167（P1）** tier 升迁纳入 `value_score`（高价值+已使用 stm→mtm）；`mutateMemory` 新增 `setDifficulty`（null=未评估）预留人工/反馈入口。
+- **#168（P1）** 层2 纯疑问 → **归档**（audit '疑问句归档（L2）'），不标 noise（LLM 误判也拦截）。
+- **#169（P2）** `ignoredSlots()` 改读 `profile_ignored_v2`（topic='' 表示整组忽略）；客户端整组过滤。
+- **#170（P2）** difficulty 迁移**一次性**（`meta.migrated_a_difficulty` 守卫，不重置合法 5）；noise 迁移前**备份 DB**、dryRun 写 diag 清单（id+前 40 字）、c) 类不写 valid_to（手动归档语义）。
+- **#171（P2）** `archive()` 不再写 `valid_to`（手动归档显示「已归档」）；被取代走 `supersede()`（archived+valid_to+merged_into）；`listMemories` 增 `includeNoise`，「噪声」筛选可见；状态列区分「已归档·已被取代 / 已归档」。
+- **#172（P2）** 项目画像降级产出项目项（技术栈/团队约定/已知陷阱），不再为空。
+- 测试：新增 `test/migration-oneshot.mjs`（130 行级验证），`pnpm test` 已含；smoke 增 #166/#167/#168/#169/#172 断言。
+- 回归：双 tsc / build / smoke / noise-gate 5/5 / profile-aggregate / render-xss / migration-oneshot 全绿。
+
+---
+
 ## v0.14.55 (2026-12-03) — 批次 B：噪声三层分离 + 整理报告口径
 
 - **T92（§2.14.3~§2.14.4⑤⑥⑦）**：

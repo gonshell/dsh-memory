@@ -20,6 +20,8 @@ export interface TierInput {
   /** BUG #20: configurable thresholds (defaults match the constants). */
   promoteAfter?: number
   midHalfLifeDays?: number
+  /** T91/#167（§2.14.2）：价值分纳入升迁——高价值记忆可提前升层。 */
+  valueScore?: number
 }
 
 /**
@@ -41,6 +43,9 @@ export function decideTier(input: TierInput): MemoryTier {
   // stability is still low (a freshly written mtm memory has small S by design).
   const rank: Record<MemoryTier, number> = { stm: 0, mtm: 1, ltm: 2 }
   let result: MemoryTier = input.tier
+  // T91/#167：value_score ≥0.8 且已被使用过（hitSessions≥1）→ 可升一档（stm→mtm→ltm 不越级）
+  const v = input.valueScore ?? 0
+  if (v >= 0.8 && input.hitSessions >= 1 && result === 'stm') result = 'mtm'
   if (input.stability >= LTM_THRESHOLD_DAYS) result = 'ltm'
   else if (input.stability >= (input.midHalfLifeDays ?? MTM_THRESHOLD_DAYS) && result === 'stm') result = 'mtm'
   return rank[result] > rank[input.tier] ? result : input.tier

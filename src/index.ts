@@ -426,7 +426,7 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
 // apply/name/inject on the namespace, so inject metadata stays intact).
 export { sanitizeText, blocksToText } from './capture.ts'
 export { extractCandidates, scoreValue, reconstructabilityReason } from './extract.ts'
-export { noiseGate, looksLikeInstruction, looksLikeStatement } from './noise.ts'
+export { noiseGate, looksLikeInstruction, looksLikeStatement, looksLikeQuestion } from './noise.ts'
 export { wrapUntrusted, wrapUntrustedIndex } from './service.ts'
 export { extractFileAnchors, deriveTopicAnchor } from './capture.ts'
 export { GATEWAY_METHODS, NO_ARG_METHODS } from './endpoints.ts'

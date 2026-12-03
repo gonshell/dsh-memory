@@ -15,7 +15,7 @@ import type { MemoryStore, MemoryRow } from './store.ts'
 import { extractFileAnchors } from './capture.ts'
 import type { LlmCaller } from './llm-call.ts'
 import { charLen, fabricatedTool } from './llm-guard.ts'
-import { looksLikeInstruction, looksLikeStatement } from './noise.ts'
+import { looksLikeInstruction, looksLikeStatement, looksLikeQuestion } from './noise.ts'
 import {
   VERIFY_SYSTEM, MERGE_SYSTEM, ANCHOR_SYSTEM, NOISE_SYSTEM,
   buildVerifyInput, buildMergeInput, buildAnchorInput, buildNoiseInput,
@@ -208,6 +208,18 @@ export async function runConsolidation(
         checked++
         continue
       }
+      // #168：纯疑问 → 归档（L2），不标噪声（§2.14.3②）
+      if (looksLikeQuestion(m.text)) {
+        const before = store.get(m.id)
+        const ok = writing ? store.archive(m.id, now) : true
+        if (ok) {
+          audit(m.id, 'archive', '疑问句归档（L2，不计入噪声）', before, store.get(m.id))
+          result.archived.push(m.id)
+          if (writing) store.markNoiseChecked(m.id, now)
+          checked++
+        }
+        continue
+      }
       // #136：委婉/口语化指令的规则兜底——LLM 漏判时仍按指令处理（如「能检查一下这个配置吗」）
       if (looksLikeInstruction(m.text)) {
         const before = store.get(m.id)
@@ -268,8 +280,7 @@ export async function runConsolidation(
         audit(keep.id, 'merge', reason, beforeKeep, { mergedFrom: away.id, text: away.text })
         // T92（§2.14.4⑥）：被取代 → archived + valid_to（不是 noise，也不是 tombstone）
         audit(away.id, 'merge-away', `已被 #${keep.id} 取代（归档，非噪声）`, beforeAway, { mergedInto: keep.id, supersededBy: keep.id })
-        if (writing) store.archive(away.id, now)
-        if (writing) { store.setMergedFrom(keep.id, [away.id], now); store.setMergedInto(away.id, keep.id, now) }
+        if (writing) { store.supersede(away.id, keep.id, now); store.setMergedFrom(keep.id, [away.id], now) }
         result.merged.push({ keptId: keep.id, mergedIds: [away.id], ...(mergedText ? { mergedText } : {}) })
         consumed.add(away.id)
       }
@@ -411,8 +422,7 @@ export function applyConsolidationSelection(
       if (!away || away.state !== 'active' || away.id === kept.id) continue
       const beforeAway = { ...away }
       // T92（§2.14.4⑥）：被取代 → archived + valid_to（不是 noise），并记 superseded-by
-      store.archive(away.id, now)
-      store.setMergedInto(away.id, kept.id, now)
+      store.supersede(away.id, kept.id, now)
       log(kept.id, 'merge', beforeKept, { mergedFrom: away.id, text: away.text })
       log(away.id, 'merge-away', beforeAway, { mergedInto: kept.id })
       fromIds.push(away.id)

@@ -6,7 +6,8 @@
  * Design source: DSH-04 §5.2 / §6.3, zenTao story #7.
  */
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
-import { chmodSync, mkdirSync, existsSync } from 'node:fs'
+import { chmodSync, mkdirSync, existsSync, copyFileSync } from 'node:fs'
+import { diag } from './diag.ts'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 
@@ -248,8 +249,14 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
   for (const r of rows) {
     db.prepare('INSERT INTO memories_fts(rowid, text) VALUES (?, ?)').run(r.id, ftsIndexText(r.text))
   }
-  // T91：difficulty 恒 5 → NULL（不伪造评估值）
-  try { db.exec('UPDATE memories SET difficulty = NULL WHERE difficulty = 5') } catch { /* fail-open */ }
+  // T91：difficulty 恒 5 → NULL（一次性；#170 加 meta 守卫，避免反复重置使用信号学到的合法值）
+  try {
+    const m = db.prepare("SELECT value FROM meta WHERE key = 'migrated_a_difficulty'").get() as { value: string } | undefined
+    if (!m) {
+      db.exec('UPDATE memories SET difficulty = NULL WHERE difficulty = 5')
+      db.prepare("INSERT INTO meta (key, value, at) VALUES ('migrated_a_difficulty', 'true', ?) ON CONFLICT(key) DO UPDATE SET value='true'").run(Date.now())
+    }
+  } catch { /* fail-open */ }
   // T90：profile_ignored(slot_key) → profile_ignored_v2(scope,group,topic)
   try {
     const old = db.prepare('SELECT slot_key, at FROM profile_ignored').all() as { slot_key: string; at: number }[]
@@ -278,9 +285,14 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
     try {
       const dry = store.migrateNoiseToArchive({ dryRun: true })
       if (dry.residual.length + dry.archivedQuestion.length + dry.archivedOther.length) {
-        console.log(`[dsh-memory] migrate/b-noise dryrun: residual=${dry.residual.length} question=${dry.archivedQuestion.length} other=${dry.archivedOther.length}`)
+        // #170：迁移前备份 DB 文件（best-effort）
+        try {
+          const path = store.dbLocation()
+          if (path) copyFileSync(path, `${path}.pre-batchB-${Date.now()}`)
+        } catch { /* best-effort */ }
+        diag('migrate/b-noise-dryrun', { residual: dry.residual.length, question: dry.archivedQuestion.length, other: dry.archivedOther.length, sample: store.noiseSampleText(dry.residual.concat(dry.archivedQuestion, dry.archivedOther), 40) })
         const applied = store.migrateNoiseToArchive({})
-        if (applied.applied) console.log(`[dsh-memory] migrate/b-noise applied: archived=${applied.archivedQuestion.length + applied.archivedOther.length} noise_kept=${applied.residual.length}`)
+        if (applied.applied) diag('migrate/b-noise', { archived: applied.archivedQuestion.length + applied.archivedOther.length, noiseKept: applied.residual.length })
       }
       return store
     } catch { /* fail-open：迁移失败不阻塞启动 */ }
@@ -404,10 +416,33 @@ export class MemoryStore {
     }
     if (options.dryRun === true || done) return { residual, archivedQuestion, archivedOther, applied: false }
     const now = Date.now()
-    const archive = this.db.prepare("UPDATE memories SET noise = 0, state = 'archived', valid_to = COALESCE(valid_to, created_at), updated_at = ? WHERE id = ?")
-    for (const id of [...archivedQuestion, ...archivedOther]) archive.run(now, id)
+    // b) 疑问：归档 + valid_to=created_at（时间性失效，非取代关系，但仍可标「已归档」）
+    const archiveQ = this.db.prepare("UPDATE memories SET noise = 0, state = 'archived', valid_to = COALESCE(valid_to, created_at), updated_at = ? WHERE id = ?")
+    for (const id of archivedQuestion) archiveQ.run(now, id)
+    // c) 其余：手动归档语义（valid_to 保持 NULL → 显示「已归档」，不谎称「已被取代」）
+    const archiveO = this.db.prepare("UPDATE memories SET noise = 0, state = 'archived', valid_to = NULL, updated_at = ? WHERE id = ?")
+    for (const id of archivedOther) archiveO.run(now, id)
     this.setMeta('migrated_b_noise', true)
     return { residual, archivedQuestion, archivedOther, applied: true }
+  }
+
+  /** #170：DB 文件路径（用于迁移前备份）。 */
+  dbLocation(): string | undefined { return (this as unknown as { db?: { filename?: string } }).db?.filename }
+
+  /** #170：迁移清单样本（id + 前 N 字），供 diag 审计。 */
+  noiseSampleText(ids: number[], maxLen = 40): { id: number; head: string }[] {
+    const out: { id: number; head: string }[] = []
+    for (const id of ids.slice(0, 20)) {
+      const row = this.get(id)
+      if (row) out.push({ id, head: [...row.text].slice(0, maxLen).join('') })
+    }
+    return out
+  }
+
+  /** T91/#167：写入难度（null=未评估）。 */
+  setDifficulty(id: number, difficulty: number | null, now = Date.now()): boolean {
+    const info = this.db.prepare('UPDATE memories SET difficulty = ?, updated_at = ? WHERE id = ?').run(difficulty, now, id)
+    return info.changes > 0
   }
 
   /** #144：标记一条记忆已做层2 噪声判定（NULL=未判定，多轮覆盖全库）。 */
@@ -462,11 +497,20 @@ export class MemoryStore {
 
   /** Archive a memory (soft delete, recoverable). */
   archive(id: number, now = Date.now()): boolean {
-    // BUG #27: archiving closes the bi-temporal validity (valid_to = now),
-    // consistent with task #6 "失效写 valid_to 不删行".
+    // T92/#171（§2.14.4⑤）：手动归档**不写 valid_to**（valid_to 仅表示"被取代/失效"）；
+    // 传入 supersededBy 时表示被取代。
+    const info = this.db.prepare(
+      "UPDATE memories SET state = 'archived', updated_at = ? WHERE id = ? AND state = 'active'"
+    ).run(now, id)
+    return info.changes > 0
+  }
+
+  /** T92：被取代 → archived + valid_to（+ merged_into 由调用方设置）。 */
+  supersede(id: number, supersededBy: number, now = Date.now()): boolean {
     const info = this.db.prepare(
       "UPDATE memories SET state = 'archived', valid_to = ?, updated_at = ? WHERE id = ? AND state = 'active'"
     ).run(now, now, id)
+    if (info.changes > 0) this.setMergedInto(id, supersededBy, now)
     return info.changes > 0
   }
 
@@ -530,14 +574,16 @@ export class MemoryStore {
 
   /** Paginated memory summaries, optionally filtered by kind/tier/state and text search. */
   listMemories(filter: {
-    kind?: string; tier?: string; state?: string; query?: string; page?: number; pageSize?: number
+    kind?: string; tier?: string; state?: string; query?: string; page?: number; pageSize?: number; includeNoise?: boolean
   } = {}): { items: MemoryRow[]; total: number; page: number; pageSize: number } {
     // T92（§2.14.4⑤）：默认列表 = active+archived 且 noise=0（归档可见、噪声隐藏）；显式 state 筛选覆盖
-    const where: string[] = filter.state ? ['1=1'] : ["state IN ('active','archived') AND noise = 0"]
+    const base = filter.includeNoise === true ? [] : ["noise = 0"]
+    const where: string[] = filter.state ? [...base] : [`state IN ('active','archived')`, ...base]
     const args: (string | number)[] = []
     if (filter.kind) { where.push('kind = ?'); args.push(filter.kind) }
     if (filter.tier) { where.push('tier = ?'); args.push(filter.tier) }
     if (filter.state) { where.push('state = ?'); args.push(filter.state) }
+    if (filter.includeNoise === true) { where.push('noise = 1') }
     if (filter.query) {
       where.push('id IN (SELECT rowid FROM memories_fts WHERE memories_fts MATCH ?)')
       const tokens = (filter.query.match(/[\p{L}\p{N}_]+/gu) ?? []).map(t => `"${t}"`).join(' OR ')
@@ -833,7 +879,9 @@ export class MemoryStore {
   }
 
   ignoredSlots(): string[] {
-    return (this.db.prepare('SELECT slot_key FROM profile_ignored').all() as { slot_key: string }[]).map((r) => r.slot_key)
+    // #169：迁移后以 v2 表为准（topic='' 表示整组忽略）
+    return (this.db.prepare("SELECT group_key FROM profile_ignored_v2 WHERE scope_type = 'user' AND scope_key = ''")
+      .all() as { group_key: string }[]).map((r) => r.group_key)
   }
 
   ignoreSlot(slotKey: string, now = Date.now()): void {
