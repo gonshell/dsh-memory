@@ -328,19 +328,25 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
     }
   } catch { /* fail-open: legacy meta malformed */ }
   // T92：noise=1 中非指令残句 → archived（§2.14.4⑦；先 dryRun 打印清单供审计，再执行；幂等）
+  // #185：真正一次性——已迁移（meta 标记）则不再 dryRun/备份/写 diag，
+  //       否则每次启动都会 copy 整个 DB 文件并追加日志（磁盘与启动 IO 无限增长）。
   {
     const store = new MemoryStore(db)
     try {
-      const dry = store.migrateNoiseToArchive({ dryRun: true })
-      if (dry.residual.length + dry.archivedQuestion.length + dry.archivedOther.length) {
-        // #170：迁移前备份 DB 文件（best-effort）
-        try {
-          const path = store.dbLocation()
-          if (path) copyFileSync(path, `${path}.pre-batchB-${Date.now()}`)
-        } catch { /* best-effort */ }
-        diag('migrate/b-noise-dryrun', { residual: dry.residual.length, question: dry.archivedQuestion.length, other: dry.archivedOther.length, sampleIds: store.noiseSampleIds(dry.residual.concat(dry.archivedQuestion, dry.archivedOther)) })
-        const applied = store.migrateNoiseToArchive({})
-        if (applied.applied) diag('migrate/b-noise', { archived: applied.archivedQuestion.length + applied.archivedOther.length, noiseKept: applied.residual.length })
+      if (store.getMeta('migrated_b_noise') !== true) {
+        const dry = store.migrateNoiseToArchive({ dryRun: true })
+        if (dry.residual.length + dry.archivedQuestion.length + dry.archivedOther.length) {
+          // #170：迁移前备份 DB 文件（best-effort，仅真正执行迁移时一次）
+          try {
+            const path = store.dbLocation()
+            if (path) copyFileSync(path, `${path}.pre-batchB-${Date.now()}`)
+          } catch { /* best-effort */ }
+          diag('migrate/b-noise-dryrun', { residual: dry.residual.length, question: dry.archivedQuestion.length, other: dry.archivedOther.length, sampleIds: store.noiseSampleIds(dry.residual.concat(dry.archivedQuestion, dry.archivedOther)) })
+          const applied = store.migrateNoiseToArchive({})
+          if (applied.applied) diag('migrate/b-noise', { archived: applied.archivedQuestion.length + applied.archivedOther.length, noiseKept: applied.residual.length })
+        } else {
+          store.migrateNoiseToArchive({}) // 无 noise 行：只落一次性标记，避免下次再 dryRun
+        }
       }
       return store
     } catch { /* fail-open：迁移失败不阻塞启动 */ }

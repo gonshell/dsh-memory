@@ -4,6 +4,20 @@
 
 ---
 
+## v0.14.61 (2026-12-03) — #185 批次B迁移真正一次性（真机库副本验证）
+
+- **#185（P2，自测发现）** 批次B（noise→archive）迁移的 `done` 守卫只拦住写库，没拦住 **备份/diag**：只要库中仍有 `noise=1` 短残句（残句按 §2.14.4⑦ 保留），每次 `openStore` 都会 `copyFileSync` 整个 DB（`.pre-batchB-<ts>`）并追加 `migrate/b-noise-dryrun`。修复：
+  - 先判 `meta.migrated_b_noise`，已迁移直接跳过（不 dryRun / 不备份 / 不写 diag）；
+  - 仅未迁移且确有分类结果时备份一次，再执行迁移；
+  - 无 `noise=1` 行时只落一次性标记，避免下次再 dryRun。
+- **真机库副本验证（测试机 589 行旧库，源：`~/.dsh/memory/memory.db`）**：
+  - 迁移后 `difficulty` 589 行全部 5→NULL，行数/状态分布（archived 107 / tombstone 482）/noise=7 与迁移前一致；FTS 589 行可 MATCH；
+  - 仅生成 1 个 `.pre-a-difficulty-<ts>` 备份（旧 schema NOT NULL=1 可回溯），**0 个 `.pre-batchB-` 备份**、diag 无 `b-noise-dryrun`；
+  - 连续 openStore 3 次不再新增备份（修复前每打开一次 +1 个整库副本）。
+- 测试：`test/migration-oneshot.mjs` 增 #185 用例（疑问句归档/短残句保留/备份恰好一次/重启不复制）；`pnpm test` 全绿（smoke/render-xss/migration-oneshot/legacy-schema-migration）。
+
+---
+
 ## v0.14.60 (2026-12-03) — 迁移健壮性（#183/#184）
 
 - **#183（P2）** 重建迁移加固：
