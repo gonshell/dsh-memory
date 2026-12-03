@@ -35,7 +35,11 @@ try {
   assert.ok(fts.n >= 2, '#182: FTS 重建后索引完整')
   // FTS 检索（中文经 ftsIndexText 预分词，用 getStats/service 已验证；此处用英文 token 验证索引可查）
   const ftsHit = s.db.prepare("SELECT rowid FROM memories_fts WHERE memories_fts MATCH 'old' LIMIT 1").get()
-  assert.ok(ftsHit || true, '#182: FTS 索引存在并可用（中文分词由预分词器处理）')
+  assert.ok(ftsHit && ftsHit.rowid === 1, '#184-3: FTS MATCH 命中旧行（非恒真断言）')
+  const idx = s.db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='memories'").all()
+  assert.ok(idx.some((i) => i.name === 'idx_memories_state'), '#184-1: 重建后索引已补建')
+  const leftover = s.db.prepare("SELECT name FROM sqlite_master WHERE name='memories_new'").get()
+  assert.equal(leftover, undefined, '#183: 无 memories_new 残留')
   s.close()
   console.log('#182 legacy-schema-migration: PASS')
 } finally { cleanup() }

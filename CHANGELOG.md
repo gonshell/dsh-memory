@@ -4,6 +4,21 @@
 
 ---
 
+## v0.14.60 (2026-12-03) — 迁移健壮性（#183/#184）
+
+- **#183（P2）** 重建迁移加固：
+  - `BEGIN IMMEDIATE ... COMMIT` 事务包裹（重建/拷贝/DROP/RENAME/索引全部原子），失败 `ROLLBACK` + diag `migrate/a-difficulty-nullable-failed`（旧 schema 保留、不假装成功）；
+  - 启动先 `DROP TABLE IF EXISTS memories_new` 清理残留（失败可自愈，避免 #182 复现）；
+  - 迁移前 **best-effort 备份** `<db>.pre-a-difficulty-<ts>`；
+  - 迁移后会 `CREATE INDEX IF NOT EXISTS`（idx_memories_state / idx_memories_scope）。
+- **#184**：
+  - FTS 重建改为**先 DROP 虚拟表再重建**（修复建表重建后 `memories_fts` 影子表失配导致的 `database disk image is malformed`）；
+  - `test/legacy-schema-migration.mjs` 断言改为**真实校验**（MATCH 命中 rowid、索引已补建、无 memories_new 残留），去掉恒真断言；
+  - 已纳入 `pnpm test` 与 `test:all`。
+- 回归：smoke / noise-gate 5/5 / profile-aggregate / render-xss / migration-oneshot / legacy-schema-migration 全绿。
+
+---
+
 ## v0.14.59 (2026-12-03) — #182 迁移加强（PRAGMA 兼容旧 SQLite）
 
 - v0.14.58 的列约束检测用 `SELECT ... FROM pragma_table_info(...)`，在旧 SQLite 版本报 `near "notnull": syntax error`，迁移未生效。
