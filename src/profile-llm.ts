@@ -79,8 +79,9 @@ function allowedText(input: ProfileDescInput): string {
   return parts.join('\n').toLowerCase()
 }
 
-/** #142：prompt 版本号——变更后 digest 自动失效旧缓存（防止模板风格文本永久命中）。 */
-export const PROFILE_DESC_PROMPT_VERSION = 2
+/** #142：prompt 版本号——变更后 digest 自动失效旧缓存（防止模板风格文本永久命中）。
+ * #188：升到 3，使旧缓存中「LLM 泄漏 think 标签/占位句」的文本失效重算。 */
+export const PROFILE_DESC_PROMPT_VERSION = 3
 
 /** source_digest（标签指纹）：槽位值/证据/可信度/陷阱排序后哈希，未变则复用缓存。 */
 export function profileDigest(input: ProfileDescInput): string {
@@ -132,6 +133,19 @@ export function isTemplateLikeProfileText(text: string, template: string): boole
   return templateSimilarity(text, template) > 0.8
 }
 
+/** #188：统一清洗 LLM 文本——剥离推理/控制标签（如 `</think:6124c78e>`、`<|im_end|>`）与残留 HTML 标签。
+ * 真机事实：workbuddy/hy4flash-free 等模型会把思考结束标签泄漏进可见输出，若不剥离会直接展示给用户。 */
+export function sanitizeLlmText(raw: string): string {
+  let s = String(raw ?? '')
+  s = s.replace(/<\/?think[^>]*>/gi, ' ') // </think:6124c78e>、</think>、<think ...>
+  s = s.replace(/<\|[^|>]*\|>/g, ' ') // <|im_end|> 等控制 token
+  s = s.replace(/<\/?[a-zA-Z][^>]*>/g, ' ') // 其余残留标签（HTML/XML 片段）
+  return s.replace(/\s+/g, ' ').trim()
+}
+
+/** #188：占位/无内容句黑名单（空画像或模型拒答时常见），不得缓存/展示。 */
+const LLM_PLACEHOLDER_RE = /(暂无可用画像|^暂无|^没有可用|^无可用|^无法生成|^无法归纳|^无画像|^N\/A)/i
+
 /** 归一化模型输出：去引号/空白/换行。 */
 export function normalizeDesc(text: string): string {
   let s = String(text ?? '').trim()
@@ -154,8 +168,10 @@ export interface DescValidation {
  * 4) 项目画像的已知陷阱必须保留（至少命中陷阱原文的一个特征词）。
  */
 export function validateProfileParagraph(raw: string, input: ProfileDescInput): DescValidation {
-  const text = normalizeDesc(raw)
+  // #188：先剥离 LLM 泄漏的 think/控制标签，再做长度/防编造/占位句校验
+  const text = normalizeDesc(sanitizeLlmText(raw))
   if (!text) return { ok: false, text: '', reason: 'empty' }
+  if (LLM_PLACEHOLDER_RE.test(text)) return { ok: false, text, reason: 'placeholder/no-content' }
   const [min, max] = descLengthBounds(input.kind)
   const len = [...text].length
   if (len < min || len > max) return { ok: false, text, reason: `length ${len} not in ${min}~${max}` }
@@ -183,6 +199,10 @@ export async function generateProfileDesc(opts: {
   streamFn: (options: GenerateOptions) => AsyncIterable<StreamChunk>
   timeoutMs?: number
 }): Promise<string> {
+  // #188：没有任何画像标签（也无项目已知陷阱）时不该调 LLM——模型只会回占位句并可能泄漏控制标签。
+  if (!opts.input.labels.length && !(opts.input.pits ?? []).length) {
+    throw new Error('no profile labels: skip llm')
+  }
   const timeoutMs = opts.timeoutMs ?? 5000
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)

@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto'
 import { aggregateProfile } from './profile.ts'
 import type { MemoryRow } from './store.ts'
+import { sanitizeLlmText } from './profile-llm.ts'
 
 export type ItemGroup = 'lang' | 'pkg_mgr' | 'test_fw' | 'formatter' | 'style' | 'avoid' | 'other'
 export const ITEM_GROUPS: readonly ItemGroup[] = ['lang', 'pkg_mgr', 'test_fw', 'formatter', 'style', 'avoid', 'other']
@@ -71,8 +72,9 @@ export function validateProfileItems(obj: Record<string, unknown>, inputIds: Rea
   for (const raw of list) {
     if (!raw || typeof raw !== 'object') continue
     const m = raw as Record<string, unknown>
-    const topic = typeof m.topic === 'string' ? m.topic.trim() : ''
-    const value = typeof m.value === 'string' ? m.value.trim() : ''
+    // #188：LLM 泄漏的 think/控制标签先剥离；清洗后仍含标签或为空则丢弃该项
+    const topic = sanitizeLlmText(typeof m.topic === 'string' ? m.topic : '').trim().replace(/\s+/g, ' ')
+    const value = sanitizeLlmText(typeof m.value === 'string' ? m.value : '').trim()
     if ([...topic].length < 2 || [...topic].length > 12) continue // topic 2~12 字
     if ([...value].length < 1 || [...value].length > 60) continue // value 1~60 字
     const idsRaw = Array.isArray(m.evidence_ids) ? m.evidence_ids : []

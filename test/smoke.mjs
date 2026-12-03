@@ -8,7 +8,7 @@ import { rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { apply, name, inject, sanitizeText, blocksToText, extractCandidates, scoreValue, decideTier, initialTier, firstTurnQuery, wrapUntrusted, wrapUntrustedIndex, reconstructabilityReason, reinforceStability, MemoryRemote } from '../dist/index.mjs'
 import { extractFileAnchors, deriveTopicAnchor } from '../dist/index.mjs'
 import { runConsolidation, applyConsolidationSelection, shouldRunAutoConsolidation, safeJsonArray, isUnparseableJsonArray, probeLlm, resolveConsolidateEnabled, GATEWAY_METHODS, NO_ARG_METHODS, resolveMemoryScope, decompressZstdFrames, resolveExtractMode, looksLikeInstruction, looksLikeStatement } from '../dist/index.mjs'
-import { profileDigest, validateProfileParagraph, profileDescCacheValid, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProfileParagraph, renderProjectParagraph, PROFILE_DESC_PROMPT_VERSION, templateSimilarity, isTemplateLikeProfileText } from '../dist/index.mjs'
+import { profileDigest, validateProfileParagraph, profileDescCacheValid, buildUserInput, buildProjectInput, normalizeDesc, USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, descLengthBounds, renderProfileParagraph, renderProjectParagraph, PROFILE_DESC_PROMPT_VERSION, templateSimilarity, isTemplateLikeProfileText, sanitizeLlmText, generateProfileDesc } from '../dist/index.mjs'
 import { TYPERT } from '../dist/typert-host.mjs'
 import { noiseGate } from '../dist/index.mjs'
 import { EXTRACT_SYSTEM, validateExtraction, shouldExtractWithLlm, buildExtractInput, extractTurnMemories, toCandidates } from '../dist/index.mjs'
@@ -520,6 +520,21 @@ assert.equal(normalizeDesc('  “偏好中文回答；测试用 Vitest。”  ')
 const weakInput = { kind: 'user', labels: [{ slot_key: 'pkg_mgr', name: '包管理器', value: 'pnpm', evidence: 2, confidence: 'weak' }] }
 assert.equal(profileDescCacheValid('偏好中文回答；包管理器用 pnpm 管理依赖。', weakInput), false, 'bug#113: 缓存缺待确认→判不合格（转重新生成/模板）')
 assert.equal(profileDescCacheValid('偏好中文回答；包管理器用 pnpm（待确认）。', weakInput), true, 'bug#113: 缓存含待确认→可复用')
+// #188：LLM 泄漏 think/控制标签 + 占位句（真机 workbuddy 输出 </think:6124c78e>暂无可用画像标签。）
+assert.equal(sanitizeLlmText('</think:6124c78e>暂无可用画像标签。'), '暂无可用画像标签。', '#188: 剥离 think 标签')
+assert.equal(sanitizeLlmText('<|im_end|>偏好中文回答。'), '偏好中文回答。', '#188: 剥离控制 token')
+const poisonedDesc = validateProfileParagraph('</think:6124c78e>暂无可用画像标签。', { kind: 'user', labels: [] })
+assert.equal(poisonedDesc.ok, false, '#188: 泄漏标签+占位句不通过校验')
+assert.equal(profileDescCacheValid('</think:6124c78e>暂无可用画像标签。', { kind: 'user', labels: [] }), false, '#188: 污染缓存不复用（旧库自愈）')
+const cleanedDesc = validateProfileParagraph('</think:6124c78e>偏好中文回答；格式化工具用 Biome（待确认）。', okUser)
+assert.equal(cleanedDesc.ok, true, '#188: 清洗后合法描述通过校验')
+assert.ok(!cleanedDesc.text.includes('<') && !cleanedDesc.text.includes('think'), '#188: 校验后的文本不含标签残留')
+// #188：没有任何画像标签时不调 LLM（只回退模板），避免模型回占位句并污染缓存
+let emptyLabelLlmCalls = 0
+await assert.rejects(
+  () => generateProfileDesc({ input: { kind: 'user', labels: [] }, route: { provider: 'p', model: 'm' }, streamFn: () => { emptyLabelLlmCalls++; return (async function* () {})() } }),
+  /no profile labels/, '#188: 空画像直接跳过 LLM')
+assert.equal(emptyLabelLlmCalls, 0, '#188: 空画像未调用 LLM')
 // 模板兜底：无 LLM 服务时 generateProfileParagraph 必须静默返回模板，不报错
 const noLlmRemote = new MemoryRemote({ reflect: { provide: () => () => {} }, get: () => undefined }, svc.store)
 // #142B：其他重要认知（未被槽位覆盖的高价值记忆）
@@ -1342,6 +1357,9 @@ assert.ok(pv && pv.length === 2, 'T89: 非法项单项丢弃（编造 evidence�
 // topic 实际长度校验（'过短' 是 2 字，合法；用 1 字构造非法项）
 const pv2 = validateProfileItems({ items: [{ topic: '短', value: 'x', group: 'other', evidence_ids: [pInput[0].id], confidence: 'weak' }] }, pIds)
 assert.equal((pv2 ?? []).length, 0, 'T89: topic<2 字丢弃')
+const pvClean = validateProfileItems({ items: [{ topic: '语言偏好', value: '</think:7>中文', group: 'lang', evidence_ids: [pInput[0].id], confidence: 'strong' }] }, pIds)
+assert.equal(pvClean.length, 1, '#188: 标签清洗后画像项保留')
+assert.equal(pvClean[0].value, '中文', '#188: 画像项值剥离 think 标签')
 assert.equal(pv[1].group, 'other', 'T89: 非法 group 强制归 other')
 const merged = mergeProfileItems([...pv, { ...pv[0], evidence_ids: [...pv[0].evidence_ids] }])
 assert.equal(merged.length, 2, 'T89: 同 group+topic 合并')
