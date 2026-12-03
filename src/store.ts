@@ -243,7 +243,10 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
   }
   // #182：旧库 memories.difficulty 为 NOT NULL DEFAULT 5（T91 前 schema）→ SQLite 不支持改列约束，需重建表
   try {
-    const info = db.prepare("SELECT name, type, \"notnull\" AS nn, dflt_value AS dv FROM pragma_table_info('memories') WHERE name = 'difficulty'").get() as { nn?: number; dv?: string | null } | undefined
+    // #182：用 PRAGMA 读列约束（pragma_table_info 的 notnull 列在部分 SQLite 版本无法直接 SELECT）
+    const diffCol = (db.prepare('PRAGMA table_info(memories)').all() as { name: string; notnull: number; dflt_value: string | null }[])
+      .find((c) => c.name === 'difficulty')
+    const info = diffCol ? { nn: Number(diffCol.notnull), dv: diffCol.dflt_value } : undefined
     if (info && Number(info.nn) === 1) {
       db.exec('PRAGMA foreign_keys=off')
       db.exec(`CREATE TABLE memories_new (

@@ -4,6 +4,14 @@
 
 ---
 
+## v0.14.59 (2026-12-03) — #182 迁移加强（PRAGMA 兼容旧 SQLite）
+
+- v0.14.58 的列约束检测用 `SELECT ... FROM pragma_table_info(...)`，在旧 SQLite 版本报 `near "notnull": syntax error`，迁移未生效。
+- 改为 `PRAGMA table_info(memories)` → 在内存中过滤 `difficulty` 列读取 `notnull`（全版本兼容）。
+- 验证：`test/legacy-schema-migration.mjs` PASS（旧 schema NOT NULL → 升级后可写 NULL、FTS 可重建）；smoke / noise-gate / profile-aggregate / render-xss / migration-oneshot 全绿。
+
+---
+
 ## v0.14.58 (2026-12-03) — 阻塞修复：旧库 difficulty NOT NULL（#182）
 
 - **#182（P1）** 旧库 `memories.difficulty REAL NOT NULL DEFAULT 5`（T91 前 schema）导致 `mutateMemory add` 报 `NOT NULL constraint failed`。修复：
