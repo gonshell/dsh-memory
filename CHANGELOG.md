@@ -4,6 +4,31 @@
 
 ---
 
+## v0.14.64 (2026-12-03) — P3 批次清理（#181 残余 / #184 残余 / #186 / v0.14.62·63 复审观察）
+
+- **迁移/数据安全**
+  - #186-1：旧热修（v0.14.58~60 无事务）崩溃残局「`memories` 空 + `memories_new` 持全部数据」不再被 `DROP` 丢弃 → 先恢复（DROP 空表 + RENAME），失败保留 `memories_new` 不删唯一数据（diag `migrate/a-rescue-memories-new`）。
+  - #186-2：迁移持久失败时**备份去重**（已存在 `.pre-a-difficulty-*` / `.pre-batchB-*` 则复用），不再每次启动复制整库；成功/失败语义不变。
+  - #186-3 / #184-4：legacy 测试清理 `.pre-*` 残留；补「迁移恰好 1 个备份、备份为旧 schema 可回溯、重开不新增」与「`memories_new` 残局恢复」自动断言。
+  - #184-6：`diag()` 写失败静默（fail-open），preflight stderr 不再出现 `[diag-FAIL ...]` 噪音（`/tmp` 镜像保留）。
+- **画像 LLM 硬化（v0.14.63 复审 P3）**
+  - 缓存命中返回**清洗/归一化后文本**（`validateProfileParagraph(...).text`），不再返回原文；
+  - `PROFILE_ITEMS_PROMPT_VERSION` 1→2 + 画像项缓存命中 `sanitizeProfileItems` 清洗（topic/value，空 topic 兼容 6 槽位）；
+  - `sanitizeLlmText` 清理**流截断的未闭合标签**；占位/拒答黑名单扩展（兼容 #115 空态模板）；保留换行让 `normalizeDesc` 正常转「；」。
+- **7 口径/查询**
+  - `listMemories({query})` 复用 `buildFtsExpression`（CJK 逐字），多字中文可命中（v0.14.62 复审 P3）；
+  - 客户端「仅噪声」清空状态筛选、状态筛选时退出噪声口径（避免视觉 0 行）；
+  - `TECH-T92 §2` 补「显式 state+includeNoise」组合语义。
+- **#181 残余**
+  - #181-2：项目降级画像项 `evidence_ids` 改为**真实来源行 id**（技术栈/团队约定/已知陷阱分别映射命中行），不再按证据数量启发式取前 N 行；
+  - #181-3：`ignoredSlots()` 只返回 `topic=''` 的整组忽略（topic 级忽略不再隐藏整槽位）；
+  - #181-4：旧 `ignoreSlot()` 改为写 v2 表（真正生效）；
+  - #181-5：客户端「已被取代」改用 `merged_into != null` 判定（不再把迁移 b) 疑问行的 `valid_to=created_at` 误标为「已被取代」）。
+- **未处理（记录）**：#181-6 tier mtm→ltm 阈值（需产品口径）；`sanitizeLlmText` 对合法尖括号内容（如 `<div>`）的剥离（画像描述为自然语言，风险低，记录为已知限制）。
+- 回归：双 tsc / build / `npm test` / `test:all` 全绿；新增 smoke P3 断言、legacy 残局/备份断言、migration 失败备份去重断言。
+
+---
+
 ## v0.14.63 (2026-12-03) — #188 画像描述段清洗 LLM 泄漏标签/占位句（用户真机发现）
 
 - **#188（P2，用户真机发现）** 「用户画像」描述段显示 `</think:6124c78e>暂无可用画像标签。`：

@@ -74,3 +74,40 @@ const countBackups = (prefix) => readdirSync(dir).filter((f) => f.startsWith(pre
     cleanupBackups(prefix)
   }
 }
+
+// ---- #186-2 迁移持久失败时备份去重（失败重试不重复复制整库） ----
+// 构造：旧 schema 且 stability 可空 + 一行 NULL stability → 重建 INSERT 违反 memories_new 的 NOT NULL → 迁移失败。
+{
+  const { DatabaseSync } = await import('node:sqlite')
+  const path = '/tmp/dsh-mem-migfail-' + Date.now() + '.db'
+  const prefix = path.slice(dir.length + 1)
+  const countA = () => readdirSync(dir).filter((f) => f.startsWith(prefix) && /\.pre-a-difficulty-\d+$/.test(f)).length
+  try {
+    const old = new DatabaseSync(path)
+    old.exec(`CREATE TABLE memories (
+      id INTEGER PRIMARY KEY, text TEXT NOT NULL, kind TEXT NOT NULL, tier TEXT NOT NULL,
+      scope_type TEXT NOT NULL DEFAULT 'user', scope_key TEXT NOT NULL DEFAULT '',
+      source_session TEXT, source_event_seq INTEGER, anchor_file TEXT, anchor_topic TEXT,
+      noise INTEGER NOT NULL DEFAULT 0, merged_from TEXT, merged_into INTEGER, source_snippet TEXT,
+      stability REAL, difficulty REAL NOT NULL DEFAULT 5,
+      last_review_at INTEGER NOT NULL, reinforcement_count INTEGER DEFAULT 1, lapse_count INTEGER DEFAULT 0,
+      value_score REAL NOT NULL, valid_from INTEGER NOT NULL, valid_to INTEGER,
+      state TEXT NOT NULL DEFAULT 'active', hit_sessions TEXT NOT NULL DEFAULT '',
+      origin TEXT NOT NULL DEFAULT 'auto', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`)
+    old.exec(`INSERT INTO memories (text,kind,tier,stability,last_review_at,value_score,valid_from,created_at,updated_at)
+              VALUES ('迁移失败测试 migfail','semantic','mtm',NULL,1,0.5,1,1,1)`)
+    old.close()
+    let s = openStore(path) // 第一次失败：备份 1 次，旧 schema 保留
+    const notnull1 = s.db.prepare("SELECT \"notnull\" AS nn FROM pragma_table_info('memories') WHERE name='difficulty'").get()
+    assert.equal(Number(notnull1.nn), 1, '#186-2: 迁移失败保留旧 schema（不假装成功）')
+    const backups1 = countA()
+    assert.equal(backups1, 1, '#186-2: 第一次失败生成 1 个备份')
+    s.close()
+    s = openStore(path) // 第二次仍失败：不得新增备份
+    const notnull2 = s.db.prepare("SELECT \"notnull\" AS nn FROM pragma_table_info('memories') WHERE name='difficulty'").get()
+    assert.equal(Number(notnull2.nn), 1, '#186-2: 重试仍失败且旧 schema 仍保留')
+    assert.equal(countA(), 1, '#186-2: 持久失败重试不重复复制整库备份')
+    s.close()
+    console.log('#186-2 migration-failure backup dedupe: PASS')
+  } finally { rmDb(path); cleanupBackups(prefix) }
+}

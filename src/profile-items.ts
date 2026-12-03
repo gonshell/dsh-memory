@@ -49,7 +49,7 @@ export function profileItemsDigest(rows: MemoryRow[], kind: string, scopeKey = '
     .digest('hex').slice(0, 16)
 }
 
-export const PROFILE_ITEMS_PROMPT_VERSION = 1
+export const PROFILE_ITEMS_PROMPT_VERSION = 2
 
 export const PROFILE_ITEMS_SYSTEM = `你负责从「记忆清单」归纳出用户/项目画像项，供 AI 助手在回答前阅读。
 
@@ -89,6 +89,20 @@ export function validateProfileItems(obj: Record<string, unknown>, inputIds: Rea
 }
 
 /** 合并同 (group, topic)：evidence 并集、confidence 取高、value 取更长（信息更多）。 */
+/** #188-P3-2 / v0.14.63-P3：缓存命中或读路径统一清洗（旧 items 缓存可能含 LLM 泄漏标签）。 */
+export function sanitizeProfileItems(items: ProfileItem[]): ProfileItem[] {
+  return items.map((it) => ({
+    ...it,
+    topic: sanitizeLlmText(it.topic ?? '').replace(/\s+/g, ' ').trim(),
+    value: sanitizeLlmText(it.value ?? '').replace(/\s+/g, ' ').trim(),
+  })).filter((it) => {
+    const topicLen = [...it.topic].length
+    const valueLen = [...it.value].length
+    // topic='' 是 6 槽位降级项的合法表示（旧兼容）；LLM 项 topic 2~12 字
+    return (topicLen === 0 || (topicLen >= 2 && topicLen <= 12)) && valueLen >= 1 && valueLen <= 60
+  })
+}
+
 export function mergeProfileItems(items: ProfileItem[]): ProfileItem[] {
   const map = new Map<string, ProfileItem>()
   for (const it of items) {

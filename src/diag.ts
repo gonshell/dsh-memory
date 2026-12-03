@@ -36,8 +36,9 @@ export function diag(event: string, detail?: unknown): void {
   }\n`
   try {
     appendFileSync(resolveSink(), line, { mode: 0o600 })
-  } catch (err) {
-    try { process.stderr.write(`[diag-FAIL ${event}] ${err instanceof Error ? err.message : err}\n`) } catch {}
+  } catch {
+    // #184-6：写失败静默（fail-open）——不向 stderr 打印噪音（preflight/无写权限 HOME 场景），
+    // 调试仍可看下面的 /tmp 固定镜像。
   }
   // Fixed /tmp mirror — immune to HOME/env path variables (field debugging)；0600（bug#107）。
   try { appendFileSync('/tmp/dsh-memory-diag.log', line, { mode: 0o600 }) } catch {}

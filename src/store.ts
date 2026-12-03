@@ -6,9 +6,9 @@
  * Design source: DSH-04 §5.2 / §6.3, zenTao story #7.
  */
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
-import { chmodSync, mkdirSync, existsSync, copyFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, existsSync, copyFileSync, readdirSync } from 'node:fs'
 import { diag } from './diag.ts'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 
 export type MemoryKind = 'episodic' | 'semantic' | 'procedural' | 'preference' | 'lesson' | 'summary'
@@ -189,6 +189,16 @@ export function defaultDbPath(): string {
  * Open (or create) the memory database with owner-only permissions.
  * Fail-open: callers may catch and continue without memory.
  */
+
+/** #186-2：迁移备份去重——同目录已有该迁移的备份时复用，避免持久失败每次启动复制整库。 */
+function hasMigrationBackup(dbPath: string, marker: 'pre-a-difficulty' | 'pre-batchB'): boolean {
+  try {
+    const dir = dirname(dbPath)
+    const base = basename(dbPath)
+    return readdirSync(dir).some((f) => f.startsWith(`${base}.${marker}-`))
+  } catch { return false }
+}
+
 export function openStore(path: string = defaultDbPath()): MemoryStore {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(path)
@@ -244,14 +254,38 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
   // #182/#183：旧库 memories.difficulty 为 NOT NULL DEFAULT 5（T91 前 schema）→ 重建表为可空
   // #183：事务包裹 + 残留清理 + 备份 + 索引重建；失败保留旧 schema（不假装成功）
   try {
-    db.exec('DROP TABLE IF EXISTS memories_new') // 上次失败残留 → 先清理，便于自愈
+    // #186-1：旧热修（v0.14.58~60，无事务）崩溃残局可能是「memories 空 + memories_new 持全部数据」。
+    // 此时不能直接 DROP 掉唯一数据：先恢复；只有 memories 非空或 memories_new 为空才清理残留。
+    const residualExists = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'memories_new'").get()
+    if (residualExists) {
+      let memoryRows = 0
+      let residualRows = 0
+      try { memoryRows = (db.prepare('SELECT COUNT(*) AS n FROM memories').get() as { n: number }).n } catch { /* memories 可能缺失 */ }
+      try { residualRows = (db.prepare('SELECT COUNT(*) AS n FROM memories_new').get() as { n: number }).n } catch { /* 结构异常 */ }
+      if (memoryRows === 0 && residualRows > 0) {
+        try {
+          db.exec('DROP TABLE memories')
+          db.exec('ALTER TABLE memories_new RENAME TO memories')
+          diag('migrate/a-rescue-memories-new', { rescued: residualRows })
+        } catch (err) {
+          // 恢复失败时保留 memories_new（不删唯一数据），留给人工/下轮处理
+          diag('migrate/a-rescue-failed', { message: err instanceof Error ? err.message : String(err) })
+        }
+      } else {
+        db.exec('DROP TABLE IF EXISTS memories_new')
+      }
+    }
     const diffCol = (db.prepare('PRAGMA table_info(memories)').all() as { name: string; notnull: number; dflt_value: string | null }[])
       .find((c) => c.name === 'difficulty')
     if (diffCol && Number(diffCol.notnull) === 1) {
       let backedUp = false
+      let backupReused = false
       try {
         const dbPath = db.location?.() ?? undefined
-        if (dbPath && dbPath !== ':memory:') { copyFileSync(dbPath, `${dbPath}.pre-a-difficulty-${Date.now()}`); backedUp = true }
+        if (dbPath && dbPath !== ':memory:') {
+          if (hasMigrationBackup(dbPath, 'pre-a-difficulty')) backupReused = true
+          else { copyFileSync(dbPath, `${dbPath}.pre-a-difficulty-${Date.now()}`); backedUp = true }
+        }
       } catch { /* best-effort */ }
       db.exec('BEGIN IMMEDIATE')
       try {
@@ -274,7 +308,7 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
         db.exec('CREATE INDEX IF NOT EXISTS idx_memories_state ON memories(state)')
         db.exec('CREATE INDEX IF NOT EXISTS idx_memories_scope ON memories(scope_type, scope_key)')
         db.exec('COMMIT')
-        diag('migrate/a-difficulty-nullable', { rebuilt: true, backedUp })
+        diag('migrate/a-difficulty-nullable', { rebuilt: true, backedUp, backupReused })
       } catch (err) {
         try { db.exec('ROLLBACK') } catch { /* already rolled back */ }
         diag('migrate/a-difficulty-nullable-failed', { message: err instanceof Error ? err.message : String(err) })
@@ -337,9 +371,10 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
         const dry = store.migrateNoiseToArchive({ dryRun: true })
         if (dry.residual.length + dry.archivedQuestion.length + dry.archivedOther.length) {
           // #170：迁移前备份 DB 文件（best-effort，仅真正执行迁移时一次）
+          // #186-2：若已有该迁移备份则复用，避免持久失败时每次启动复制整库
           try {
             const path = store.dbLocation()
-            if (path) copyFileSync(path, `${path}.pre-batchB-${Date.now()}`)
+            if (path && !hasMigrationBackup(path, 'pre-batchB')) copyFileSync(path, `${path}.pre-batchB-${Date.now()}`)
           } catch { /* best-effort */ }
           diag('migrate/b-noise-dryrun', { residual: dry.residual.length, question: dry.archivedQuestion.length, other: dry.archivedOther.length, sampleIds: store.noiseSampleIds(dry.residual.concat(dry.archivedQuestion, dry.archivedOther)) })
           const applied = store.migrateNoiseToArchive({})
@@ -643,9 +678,10 @@ export class MemoryStore {
     if (filter.kind) { where.push('kind = ?'); args.push(filter.kind) }
     if (filter.tier) { where.push('tier = ?'); args.push(filter.tier) }
     if (filter.query) {
-      where.push('id IN (SELECT rowid FROM memories_fts WHERE memories_fts MATCH ?)')
-      const tokens = (filter.query.match(/[\p{L}\p{N}_]+/gu) ?? []).map(t => `"${t}"`).join(' OR ')
-      args.push(tokens || filter.query)
+      // #181/v0.14.62-P3：与 searchByText 同源分词（CJK 逐字），否则多字中文 query 永远查不到。
+      const expr = buildFtsExpression(filter.query)
+      if (!expr) where.push('1 = 0')
+      else { where.push('id IN (SELECT rowid FROM memories_fts WHERE memories_fts MATCH ?)'); args.push(expr) }
     }
     const clause = where.join(' AND ')
     const total = (this.db.prepare(`SELECT COUNT(*) AS n FROM memories WHERE ${clause}`).get(...args) as { n: number }).n
@@ -937,13 +973,15 @@ export class MemoryStore {
   }
 
   ignoredSlots(): string[] {
-    // #169：迁移后以 v2 表为准（topic='' 表示整组忽略）
-    return (this.db.prepare("SELECT group_key FROM profile_ignored_v2 WHERE scope_type = 'user' AND scope_key = ''")
+    // #169：迁移后以 v2 表为准；#181-2：只有 topic=''（整组忽略）才隐藏整槽位，
+    // (group,topic) 级忽略只影响该项（画像项过滤在读取/客户端按 group+topic 处理）。
+    return (this.db.prepare("SELECT group_key FROM profile_ignored_v2 WHERE scope_type = 'user' AND scope_key = '' AND topic = ''")
       .all() as { group_key: string }[]).map((r) => r.group_key)
   }
 
+  /** #181-3：旧 API（按 slotKey 整组忽略）改为写 v2 表，使其真正生效；旧表仅保留给迁移读取。 */
   ignoreSlot(slotKey: string, now = Date.now()): void {
-    this.db.prepare('INSERT OR IGNORE INTO profile_ignored (slot_key, at) VALUES (?, ?)').run(slotKey, now)
+    this.ignoreTopic(slotKey, '', 'user', '', now)
   }
 
   /** T53 (SPEC §5.1): merge provenance setters. */

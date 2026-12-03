@@ -140,11 +140,14 @@ export function sanitizeLlmText(raw: string): string {
   s = s.replace(/<\/?think[^>]*>/gi, ' ') // </think:6124c78e>、</think>、<think ...>
   s = s.replace(/<\|[^|>]*\|>/g, ' ') // <|im_end|> 等控制 token
   s = s.replace(/<\/?[a-zA-Z][^>]*>/g, ' ') // 其余残留标签（HTML/XML 片段）
-  return s.replace(/\s+/g, ' ').trim()
+  // #188-P3-3：流被截断在标签中途（无 '>'）时清理尾缀
+  s = s.replace(/(<\/?think[^>]*|<\|[^|>]*)$/i, ' ')
+  // #188-P3-6：保留换行（normalizeDesc 会把换行转「；」），只压缩行内空白
+  return s.split(/\r?\n/).map((l) => l.replace(/[ \t]{2,}/g, ' ').trim()).join('\n').trim()
 }
 
 /** #188：占位/无内容句黑名单（空画像或模型拒答时常见），不得缓存/展示。 */
-const LLM_PLACEHOLDER_RE = /(暂无可用画像|^暂无|^没有可用|^无可用|^无法生成|^无法归纳|^无画像|^N\/A)/i
+const LLM_PLACEHOLDER_RE = /(暂无可用画像|没有足够的信息|暂无足够信息|建议继续使用后再生成|无法生成画像|暂时无法生成|^暂无|^没有可用|^无可用|^无法生成|^无法归纳|^无画像|^N\/A|^抱歉[，,]\s*(我)?(目前|当前)?\s*(无法|不能|没有|暂无))/i
 
 /** 归一化模型输出：去引号/空白/换行。 */
 export function normalizeDesc(text: string): string {

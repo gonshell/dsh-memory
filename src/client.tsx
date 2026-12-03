@@ -457,7 +457,7 @@ function DetailDrawer() {
           <dt>层级</dt><dd>{TIER_CN[item?.tier ?? ''] ?? item?.tier ?? '—'}</dd>
           <dt>记录方式</dt><dd>{ORIGIN_HELP[item?.origin ?? ''] ?? item?.origin ?? '—'}</dd>
           <dt>作用域</dt><dd>{item?.scope_type === 'user' ? '用户级（跨项目随身）' : item?.scope_type === 'project' ? `项目级（${item?.scope_key ?? ''}）` : (item?.scope_key || item?.scope_type)}</dd>
-          <dt>状态</dt><dd>{stateLabel(item, (d as any)?.valid_to)}</dd>
+          <dt>状态</dt><dd>{stateLabel(item)}</dd>
         </dl></div>
       <div className="dsh-memory__sec"><h4>来源</h4>
         <dl>
@@ -699,7 +699,12 @@ function LibraryView() {
         <option value="">全部类型</option>
         <option value="preference">偏好</option><option value="semantic">语义</option><option value="lesson">教训</option>
       </select>
-      <select aria-label="状态筛选" value={f.state} onChange={(e) => { const v = e.target.value; setState({ filter: { ...f, state: v }, page: 1 }); void loadList({ state: v }) }}>
+      <select aria-label="状态筛选" value={f.state} onChange={(e) => {
+        const v = e.target.value
+        // v0.14.62-P3：在「仅噪声」口径下切状态 → 退出仅噪声（避免服务端返回 7 行但客户端再按 state 过滤成 0 行）
+        if (s.filterExtra === 'noise') { setState({ filter: { ...f, state: v }, filterExtra: '', page: 1 }); void loadList({ state: v }) }
+        else { setState({ filter: { ...f, state: v }, page: 1 }); void loadList({ state: v }) }
+      }}>
         <option value="">全部状态</option><option value="active">有效</option><option value="archived">已归档</option><option value="tombstone">已删除</option>
       </select>
       <select aria-label="锚点筛选" value={s.filterExtra.startsWith('anchor:') ? s.filterExtra : ''}
@@ -708,7 +713,12 @@ function LibraryView() {
         {anchors.map((a) => <option key={a} value={`anchor:${a}`}>{a}</option>)}
       </select>
       <select aria-label="整理筛选" value={s.filterExtra.startsWith('anchor:') ? '' : s.filterExtra}
-        onChange={(e) => { const v = e.target.value; setState({ filterExtra: v, page: 1 }); void refreshForFilter(v) }}>
+        onChange={(e) => {
+          const v = e.target.value
+          // v0.14.62-P3：「仅噪声」不得叠加非空状态筛选（服务端已返回全部 noise=1，含 tombstone）
+          if (v === 'noise') { setState({ filterExtra: v, filter: { ...f, state: '' }, page: 1 }); void loadList({ includeNoise: true }) }
+          else { setState({ filterExtra: v, page: 1 }); void refreshForFilter(v) }
+        }}>
         <option value="">全部记忆</option><option value="noise">仅噪声</option><option value="merged">已合并</option><option value="clean">隐藏噪声</option>
       </select>
       <input type="text" aria-label="搜索记忆" placeholder="搜索…" value={f.query} onChange={(e) => setState({ filter: { ...f, query: e.target.value }, page: 1 })} />

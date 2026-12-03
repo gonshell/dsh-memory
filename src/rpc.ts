@@ -64,9 +64,9 @@ import { aggregateProfile, renderProfileParagraph, renderProjectParagraph, type 
 import {
   selectProfileItemInput, buildProfileItemsInput, profileItemsDigest, validateProfileItems,
   mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots,
-  profileItemsEmptyState, PROFILE_ITEMS_SYSTEM, PROFILE_ITEMS_PROMPT_VERSION, type ProfileItem,
+  profileItemsEmptyState, PROFILE_ITEMS_SYSTEM, PROFILE_ITEMS_PROMPT_VERSION, sanitizeProfileItems, type ProfileItem,
 } from './profile-items.ts'
-import { generateProfileDesc, profileDigest, profileDescCacheValid, isTemplateLikeProfileText, type ProfileLabel } from './profile-llm.ts'
+import { generateProfileDesc, profileDigest, profileDescCacheValid, isTemplateLikeProfileText, validateProfileParagraph, type ProfileLabel } from './profile-llm.ts'
 import { readFileSync } from 'node:fs'
 
 /** T72/T76：LLM 调用选项（volatile 配置每次读取）。 */
@@ -90,10 +90,17 @@ import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 /** T90/#162：画像编辑入参校验（拒绝 [object Object]/undefined/空/非白名单）。 */
 const PROFILE_EDIT_GROUPS = new Set(['lang', 'pkg_mgr', 'test_fw', 'formatter', 'style', 'avoid', 'other', 'db', 'convention', 'arch'])
 /** #172：项目画像降级项（来自 projectDescSource.labels：技术栈/团队约定/已知陷阱）。 */
-function projectFallbackItems(labels: { name: string; value: string; evidence: number; confidence: 'strong' | 'weak' }[], rows: { id: number; updated_at: number }[]): ProfileItem[] {
+function projectFallbackItems(labels: { name: string; value: string; evidence: number; confidence: 'strong' | 'weak' }[], rows: { id: number; updated_at: number }[], labelEvidence: Record<string, number[]> = {}): ProfileItem[] {
   const latest = rows.reduce((n, r) => Math.max(n, r.updated_at), 0)
-  const groupFor = (name: string) => (name === '已知陷阱' ? 'other' : 'other') as ProfileItem['group']
-  return labels.map((l) => ({ topic: l.name, value: l.value, group: groupFor(l.name), evidence_ids: Array.from({ length: Math.max(1, l.evidence) }, (_, i) => rows[i]?.id ?? 0).filter((x) => x > 0), confidence: l.confidence, updated_at: latest }))
+  return labels.map((l) => ({
+    topic: l.name,
+    value: l.value,
+    group: 'other' as ProfileItem['group'],
+    // #181-2：用项目聚合时记录的真实匹配行 id，不再按「证据数量」启发式取前 N 行
+    evidence_ids: (labelEvidence[l.name] ?? []).slice(0, Math.max(1, l.evidence)).filter((id) => rows.some((r) => r.id === id)),
+    confidence: l.confidence,
+    updated_at: latest,
+  }))
 }
 
 export function validateProfileEdit(slotKey: string, value: string): string | null {
@@ -277,12 +284,23 @@ export class MemoryRemote extends TypertRemoteService {
     const tests = new Map<string, number>()
     const fmts = new Map<string, number>()
     const pits: string[] = []
+    // #181-2：记录每个 label 的真实来源行，供降级画像项 evidence_ids 使用
+    const techIds = new Map<string, Set<number>>()
+    const convIds = new Set<number>()
+    const pitIds: number[] = []
+    const pushTech = (token: string, id: number) => {
+      const key = token.toLowerCase()
+      const set = techIds.get(key) ?? new Set<number>()
+      set.add(id); techIds.set(key, set)
+      const canonical = [...tech.keys()].find((k) => k.toLowerCase() === key) ?? token
+      tech.set(canonical, (tech.get(canonical) ?? 0) + 1)
+    }
     for (const r of rows) {
-      for (const m of r.text.matchAll(/(SQLite|FTS5|Node(?:\.js)?|React|Vite|TypeScript|esbuild|Cordis)/gi)) tech.set(m[1], (tech.get(m[1]) ?? 0) + 1)
-      const pkg = r.text.match(/(pnpm|yarn|npm|cargo|pip|poetry)/i); if (pkg) pkgs.set(pkg[1], (pkgs.get(pkg[1]) ?? 0) + 1)
-      const tf = r.text.match(/(vitest|jest|pytest|mocha)/i); if (tf) tests.set(tf[1], (tests.get(tf[1]) ?? 0) + 1)
-      const fmt = r.text.match(/(biome|prettier|eslint|ruff|black)/i); if (fmt) fmts.set(fmt[1], (fmts.get(fmt[1]) ?? 0) + 1)
-      if (r.kind === 'lesson') pits.push(r.text.slice(0, 120))
+      for (const m of r.text.matchAll(/(SQLite|FTS5|Node(?:\.js)?|React|Vite|TypeScript|esbuild|Cordis)/gi)) pushTech(m[1], r.id)
+      const pkg = r.text.match(/(pnpm|yarn|npm|cargo|pip|poetry)/i); if (pkg) { pkgs.set(pkg[1], (pkgs.get(pkg[1]) ?? 0) + 1); convIds.add(r.id) }
+      const tf = r.text.match(/(vitest|jest|pytest|mocha)/i); if (tf) { tests.set(tf[1], (tests.get(tf[1]) ?? 0) + 1); convIds.add(r.id) }
+      const fmt = r.text.match(/(biome|prettier|eslint|ruff|black)/i); if (fmt) { fmts.set(fmt[1], (fmts.get(fmt[1]) ?? 0) + 1); convIds.add(r.id) }
+      if (r.kind === 'lesson') { pits.push(r.text.slice(0, 120)); pitIds.push(r.id) }
     }
     const sum = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0)
     const labels: ProfileLabel[] = []
@@ -294,9 +312,15 @@ export class MemoryRemote extends TypertRemoteService {
     if (conv.length) labels.push({ name: '团队约定', value: conv.join('、'), evidence: sum(pkgs) + sum(tests) + sum(fmts), confidence: 'strong' })
     // #123：known_pit 作为独立槽位展示（此前只进描述段，项目卡片看不到「已知陷阱」）
     if (pits.length) labels.push({ name: '已知陷阱', value: pits[0], evidence: pits.length, confidence: 'strong' })
+    // #181-2：label → 真实行 id（技术栈按命中的 token 并集；团队约定=包/测试/格式化命中行；已知陷阱=lesson 行）
+    const labelEvidence: Record<string, number[]> = {}
+    const techTokens = [...tech.keys()].map((k) => k.toLowerCase())
+    labelEvidence['技术栈'] = [...new Set(techTokens.flatMap((t) => [...(techIds.get(t) ?? [])]))]
+    labelEvidence['团队约定'] = [...convIds]
+    labelEvidence['已知陷阱'] = [...new Set(pitIds)]
     const template = renderProjectParagraph(labels, pits)
     const digest = profileDigest({ kind: 'project', scopeKey, labels, pits })
-    return { name, path: scopeKey, labels, pits, template, digest }
+    return { name, path: scopeKey, labels, pits, template, digest, labelEvidence }
   }
 
   listMemories(input: { kind?: string; tier?: string; state?: string; query?: string; page?: number; pageSize?: number; includeNoise?: boolean } = {}) {
@@ -454,9 +478,12 @@ export class MemoryRemote extends TypertRemoteService {
     const userCache = this.store.getProfileDesc('user')
     // #114：缓存与模板都必须能过当前标签校验（weak 含「待确认」/长度/防编造）
     const userTpl = renderProfileParagraph(profile.user)
-    const paragraph = userCache && userCache.digest === digest && profileDescCacheValid(userCache.text, { kind: 'user', labels }, userTpl)
-      ? userCache.text
-      : userTpl
+    // #188-P3-1：命中缓存也必须返回清洗/归一化后的文本（不能返回原文，防旧缓存带 think 标签）
+    const userInput = { kind: 'user' as const, labels }
+    const userChecked = userCache && userCache.digest === digest && profileDescCacheValid(userCache.text, userInput, userTpl)
+      ? validateProfileParagraph(userCache.text, userInput)
+      : null
+    const paragraph = userChecked && userChecked.ok ? userChecked.text : userTpl
     // #142B：其他重要认知——未被 6 固定槽位覆盖的高价值记忆（用户感知「画像有更新」）
     const covered = profile.user.flatMap((p) => [p.value]).filter((v) => v && [...v].length >= 2)
     const other = this.store.activeMemories()
@@ -483,6 +510,7 @@ export class MemoryRemote extends TypertRemoteService {
     if (cached && cached.digest === digest) {
       try {
         let items = JSON.parse(cached.items_json) as ProfileItem[]
+        items = sanitizeProfileItems(items) // #188-P3-2：旧缓存可能含泄漏标签，读时统一清洗
         items = this.applyProfileOverrides(items)  // #180：缓存命中同样应用手改
         diag('profile-items/cache', { kind, scopeKey, count: items.length })
         return { kind, scopeKey, items, source: 'cache' as const, digest, emptyState: profileItemsEmptyState(rows.length, items), promptVersion: PROFILE_ITEMS_PROMPT_VERSION }
@@ -517,7 +545,7 @@ export class MemoryRemote extends TypertRemoteService {
     if (!items || !items.length) {
       // 降级：用户→6 槽位正则；项目→项目槽位（tech_stack/known_pit）（#172）
       const fb = kind === 'project'
-        ? rankAndCapProfileItems(projectFallbackItems(this.projectDescSource(scopeKey).labels, rows))
+        ? rankAndCapProfileItems(projectFallbackItems(this.projectDescSource(scopeKey).labels, rows, this.projectDescSource(scopeKey).labelEvidence))
         : rankAndCapProfileItems(fallbackItemsFromSlots(rows, (k) => this.store.ignoredSlots().includes(k)))
       items = fb
       source = 'regex-fallback'
@@ -587,8 +615,12 @@ export class MemoryRemote extends TypertRemoteService {
       // 不合格则视为 miss，重新生成/退回模板，避免旧缓存绕过校验。
       const input = kind === 'user' ? { kind, labels } : { kind, scopeKey, labels, pits }
       if (profileDescCacheValid(cached.text, input, template)) {
-        diag('profile-llm/cache', { kind, scopeKey, at: cached.at })
-        return { paragraph: cached.text, source: 'cache' as const }
+        // #188-P3-1：返回清洗/归一化后的文本（profileDescCacheValid 只给 boolean）
+        const checked = validateProfileParagraph(cached.text, input)
+        if (checked.ok) {
+          diag('profile-llm/cache', { kind, scopeKey, at: cached.at })
+          return { paragraph: checked.text, source: 'cache' as const }
+        }
       }
       diag('profile-llm/cache-invalid', { kind, scopeKey, at: cached.at })
     }

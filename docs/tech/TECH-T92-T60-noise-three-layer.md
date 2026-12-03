@@ -29,6 +29,8 @@ owner: AI-开发者
 | 「已归档（手动）」 | `state='archived' AND valid_to IS NULL` | 列表状态列 → 「已归档」 |
 | 噪声（历史遗留） | `noise=1`（**不按 state 收窄**，#187） | 仅「噪声」筛选可见，不参与自动流程；即使该行已 tombstone，也只在「噪声」口径出现（默认/已删除口径均隐藏） |
 
+> 组合语义（v0.14.62-P3）：RPC 同时传显式 `state` 与 `includeNoise=true` 时，**显式 state 优先**（只按该 state 过滤，includeNoise 不再叠加 noise=1）；无显式 state 时「仅噪声」= 全部 `noise=1`。客户端「仅噪声」会清空状态筛选，避免「服务端返回 7 行、客户端再按 state 过滤成 0 行」。
+
 ## 3. LLM 层2 边界（§2.14.4⑥）
 - 保留 `memory-noise` LLM 判定，但**只判「是否向助手下的指令」**；
 - 明确禁止判"是否过时"；过时/取代由**整理语义合并**判定：旧条 `state='archived' + valid_to=now + merged_into=新id`，audit `superseded-by:<newId>`；

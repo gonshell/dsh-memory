@@ -12,7 +12,7 @@ import { profileDigest, validateProfileParagraph, profileDescCacheValid, buildUs
 import { TYPERT } from '../dist/typert-host.mjs'
 import { noiseGate } from '../dist/index.mjs'
 import { EXTRACT_SYSTEM, validateExtraction, shouldExtractWithLlm, buildExtractInput, extractTurnMemories, toCandidates } from '../dist/index.mjs'
-import { selectProfileItemInput, validateProfileItems, mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots, profileItemsEmptyState, ITEM_GROUPS } from '../dist/index.mjs'
+import { selectProfileItemInput, validateProfileItems, mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots, profileItemsEmptyState, ITEM_GROUPS, sanitizeProfileItems } from '../dist/index.mjs'
 
 const DB = process.env.DSH_MEMORY_DB || '/tmp/dsh-memory-smoke/memory.db'
 rmSync(DB, { force: true })
@@ -535,6 +535,19 @@ await assert.rejects(
   () => generateProfileDesc({ input: { kind: 'user', labels: [] }, route: { provider: 'p', model: 'm' }, streamFn: () => { emptyLabelLlmCalls++; return (async function* () {})() } }),
   /no profile labels/, '#188: 空画像直接跳过 LLM')
 assert.equal(emptyLabelLlmCalls, 0, '#188: 空画像未调用 LLM')
+// v0.14.63-P3：P3 批次硬化断言
+const okStrong = { kind: 'user', labels: [lblStrong] }
+assert.equal(validateProfileParagraph('偏好中文回答；希望回答保持简洁清晰，直接给出结论。', okStrong).ok, true, 'P3-B4: 正常描述仍通过（黑名单不误伤）')
+assert.equal(validateProfileParagraph('抱歉，当前没有足够的信息来生成画像描述。', okStrong).ok, false, 'P3-B4: 拒答/占位句被拒绝')
+assert.equal(validateProfileParagraph('目前暂无足够信息，建议继续使用后再生成画像。', okStrong).ok, false, 'P3-B4: 另一种占位句被拒绝')
+const unclosed = validateProfileParagraph('偏好中文回答；格式化工具用 Biome（待确认）</think:6124', okUser)
+assert.equal(unclosed.ok, true, 'P3-B3: 截断的未闭合 think 标签被清理后通过')
+assert.ok(!unclosed.text.includes('<') && !unclosed.text.includes('think'), 'P3-B3: 文本不含未闭合标签残留')
+const multiline = validateProfileParagraph('偏好中文回答\n希望回答保持简洁清晰，直接给出结论', okStrong)
+assert.equal(multiline.ok, true, 'P3-B5: 多行输出通过')
+assert.ok(multiline.text.includes('；') && !multiline.text.includes('\n'), 'P3-B5: 换行转「；」而非空格连接')
+const sanitizedCache = validateProfileParagraph('</think:abc>偏好中文回答；格式化工具用 Biome（待确认）。', okUser)
+assert.equal(sanitizedCache.text, '偏好中文回答；格式化工具用 Biome（待确认）。', 'P3-B1: 校验返回清洗后的文本（缓存命中应返回它）')
 // 模板兜底：无 LLM 服务时 generateProfileParagraph 必须静默返回模板，不报错
 const noLlmRemote = new MemoryRemote({ reflect: { provide: () => () => {} }, get: () => undefined }, svc.store)
 // #142B：其他重要认知（未被槽位覆盖的高价值记忆）
@@ -1360,6 +1373,13 @@ assert.equal((pv2 ?? []).length, 0, 'T89: topic<2 字丢弃')
 const pvClean = validateProfileItems({ items: [{ topic: '语言偏好', value: '</think:7>中文', group: 'lang', evidence_ids: [pInput[0].id], confidence: 'strong' }] }, pIds)
 assert.equal(pvClean.length, 1, '#188: 标签清洗后画像项保留')
 assert.equal(pvClean[0].value, '中文', '#188: 画像项值剥离 think 标签')
+const psCleaned = sanitizeProfileItems([
+  { topic: '', value: '</think:7>pnpm', group: 'pkg_mgr', evidence_ids: [pInput[0].id], confidence: 'strong', updated_at: 1 },
+  { topic: '语言偏好', value: '  </think:9>中文  ', group: 'lang', evidence_ids: [pInput[0].id], confidence: 'weak', updated_at: 2 },
+])
+assert.equal(psCleaned.length, 2, 'P3-B2: 清洗后 6 槽位空 topic 项与普通项都保留')
+assert.equal(psCleaned[0].value, 'pnpm', 'P3-B2: 缓存项值剥离标签（空 topic 兼容槽位）')
+assert.equal(psCleaned[1].value, '中文', 'P3-B2: 缓存项值去空白并剥离标签')
 assert.equal(pv[1].group, 'other', 'T89: 非法 group 强制归 other')
 const merged = mergeProfileItems([...pv, { ...pv[0], evidence_ids: [...pv[0].evidence_ids] }])
 assert.equal(merged.length, 2, 'T89: 同 group+topic 合并')
@@ -1406,22 +1426,53 @@ assert.equal(svc.store.get(noiseB).valid_to, null, '#171: 迁移的 c 类不写 
 // 7 口径：注入/画像/整理集合排除 noise 与 valid_to；默认列表含 archived 但排除 noise
 const listDefault = svc.store.listMemories({ page: 1, pageSize: 500 })
 assert.ok(!listDefault.items.some((m) => m.noise === 1), 'T92: 默认列表不含噪声')
-// #187（story#30 verify）：noise=1 只在「噪声」筛选下可见——即使该行已被 tombstone，
+// #187（story#30 verify）：noise=1 只在「噪声」筛选下可见——即使该行已被 tombstone/archived，
 // 噪声筛选也不得按 state 收窄（否则默认/已删除/噪声三口径全部不可达）。
-const noiseTombId = svc.store.add({ text: '看下这个配置', kind: 'semantic' })
-svc.store.db.prepare("UPDATE memories SET noise = 1, state = 'tombstone', valid_to = created_at WHERE id = ?").run(noiseTombId)
-const noiseFiltered = svc.store.listMemories({ includeNoise: true, page: 1, pageSize: 500 })
-assert.ok(noiseFiltered.items.some((m) => m.id === noiseTombId),
-  '#187: 噪声筛选包含 state=tombstone 的 noise=1 行（不得被 state 收窄）')
-assert.ok(noiseFiltered.items.every((m) => m.noise === 1), '#187: 噪声筛选只返回 noise=1')
-assert.ok(!svc.store.listMemories({ page: 1, pageSize: 500 }).items.some((m) => m.id === noiseTombId),
-  '#187: 默认列表不出现噪声行')
-assert.ok(!svc.store.listMemories({ state: 'tombstone', page: 1, pageSize: 500 }).items.some((m) => m.id === noiseTombId),
-  '#187: 已删除口径不出现噪声行（噪声只在噪声筛选可见）')
-assert.ok(svc.store.listMemories({ state: 'active', includeNoise: true, page: 1, pageSize: 500 }).items.every((m) => m.state !== 'tombstone'),
-  '#187: 显式 state + includeNoise 时仍按 state 过滤（不得混入 tombstone）')
-svc.store.db.prepare('DELETE FROM memories_fts WHERE rowid = ?').run(noiseTombId)
-svc.store.db.prepare('DELETE FROM memories WHERE id = ?').run(noiseTombId)
+// v0.14.62-P3：覆盖 tombstone/active/archived 三种状态变体，且用 try/finally 保证清理。
+const noiseProbeIds = []
+const addNoiseProbe = (text, state, validTo) => {
+  const id = svc.store.add({ text, kind: 'semantic' })
+  svc.store.db.prepare('UPDATE memories SET noise = 1, state = ?, valid_to = ? WHERE id = ?').run(state, validTo, id)
+  noiseProbeIds.push(id)
+  return id
+}
+try {
+  const noiseTombId = addNoiseProbe('看下这个配置', 'tombstone', Date.now())
+  const noiseActiveId = addNoiseProbe('检查一下这段代码', 'active', null)
+  const noiseArchivedId = addNoiseProbe('确认下这个返回值', 'archived', null)
+  const noiseFiltered = svc.store.listMemories({ includeNoise: true, page: 1, pageSize: 500 })
+  for (const id of noiseProbeIds) assert.ok(noiseFiltered.items.some((m) => m.id === id),
+    `#187: 噪声筛选包含 noise=1 行（id=${id}，不按 state 收窄）`)
+  assert.ok(noiseFiltered.items.every((m) => m.noise === 1), '#187: 噪声筛选只返回 noise=1')
+  const defaultList = svc.store.listMemories({ page: 1, pageSize: 500 })
+  assert.ok(!defaultList.items.some((m) => noiseProbeIds.includes(m.id)), '#187: 默认列表不出现噪声行')
+  assert.ok(!svc.store.listMemories({ state: 'tombstone', page: 1, pageSize: 500 }).items.some((m) => m.id === noiseTombId),
+    '#187: 已删除口径不出现噪声行（噪声只在噪声筛选可见）')
+  assert.ok(!svc.store.listMemories({ state: 'archived', page: 1, pageSize: 500 }).items.some((m) => m.id === noiseArchivedId),
+    '#187: 已归档口径不出现噪声行')
+  const archivedNoise = svc.store.listMemories({ state: 'archived', includeNoise: true, page: 1, pageSize: 500 })
+  assert.ok(archivedNoise.items.some((m) => m.id === noiseArchivedId), '#187: 显式 state+includeNoise 返回该 state 的噪声行')
+  assert.ok(!archivedNoise.items.some((m) => m.id === noiseTombId || m.id === noiseActiveId),
+    '#187: 显式 state+includeNoise 仍按 state 过滤（不混入其它状态）')
+} finally {
+  for (const id of noiseProbeIds) {
+    try { svc.store.db.prepare('DELETE FROM memories_fts WHERE rowid = ?').run(id) } catch {}
+    try { svc.store.db.prepare('DELETE FROM memories WHERE id = ?').run(id) } catch {}
+  }
+}
+// v0.14.62-P3：RPC listMemories 的 query 分词须与 FTS 索引同源（CJK 逐字），多字中文可命中
+const cjkQueryId = svc.store.add({ text: '团队约定使用 pnpm 管理依赖包', kind: 'preference' })
+try {
+  assert.ok(svc.store.listMemories({ query: '团队', page: 1, pageSize: 500 }).items.some((m) => m.id === cjkQueryId),
+    'C1: 多字中文 query「团队」可命中（CJK 逐字分词）')
+  assert.ok(svc.store.listMemories({ query: '团队约定', page: 1, pageSize: 500 }).items.some((m) => m.id === cjkQueryId),
+    'C1: 多字中文 query「团队约定」可命中')
+  assert.ok(!svc.store.listMemories({ query: '不存在的词', page: 1, pageSize: 500 }).items.some((m) => m.id === cjkQueryId),
+    'C1: 不相关信息不被命中')
+} finally {
+  try { svc.store.db.prepare('DELETE FROM memories_fts WHERE rowid = ?').run(cjkQueryId) } catch {}
+  try { svc.store.db.prepare('DELETE FROM memories WHERE id = ?').run(cjkQueryId) } catch {}
+}
 const activeSet = svc.store.activeMemories()
 assert.ok(!activeSet.some((m) => m.id === noiseB), 'T92: 注入/画像/整理集合不含已归档')
 // T92 取代：合并旧条 → archived + valid_to（不是 noise）
@@ -1449,6 +1500,14 @@ const ovAfter = (await noLlmRemote.getProfileItems({ kind: 'user' })).items.find
 assert.equal(ovAfter.value, 'hand-edited-value', '#166: 手改后 items 值已变')
 assert.ok(ovBefore !== 'hand-edited-value', '#166: 前后值不同（确实生效）')
 // #169：旧 profile_ignored 迁移后仍生效
+// #181-2：topic 级忽略只影响该项，不再把整组当忽略
+svc.store.ignoreTopic('pkg_mgr', '某个topic', 'user', '')
+assert.ok(!svc.store.ignoredSlots().includes('pkg_mgr'), '#181-2: topic 级忽略不隐藏整槽位')
+svc.store.restoreTopic('pkg_mgr', '某个topic', 'user', '')
+// #181-3：旧 ignoreSlot API 写 v2，真正生效
+svc.store.ignoreSlot('test_fw')
+assert.ok(svc.store.ignoredSlots().includes('test_fw'), '#181-3: ignoreSlot 写 v2 表生效')
+svc.store.restoreTopic('test_fw', '', 'user', '')
 svc.store.ignoreTopic('pkg_mgr', '', 'user', '')
 assert.ok(svc.store.ignoredSlots().includes('pkg_mgr'), '#169: ignoredSlots 读 v2 表（整组忽略）')
 svc.store.restoreTopic('pkg_mgr', '', 'user', '')
@@ -1458,6 +1517,17 @@ svc.store.add({ text: 'FTS5 对版本号查询会报错，需要先转义', kind
 const projItems = await noLlmRemote.getProfileItems({ kind: 'project', scopeKey: '/proj-x' })
 assert.ok(projItems.items.length >= 1, '#172: 项目画像降级非空')
 assert.equal(projItems.source, 'regex-fallback', '#172: LLM 不可用走降级')
+// #181-2：项目降级画像项的 evidence_ids 必须是真实来源行，而非按数量取前 N 行
+assert.ok(projItems.items.length >= 1, '#181-2: 项目降级项非空')
+for (const it of projItems.items) {
+  assert.ok((it.evidence_ids ?? []).length >= 1, `#181-2: 项目降级项有真实证据（${it.topic}）`)
+  for (const id of it.evidence_ids) {
+    const row = svc.store.get(id)
+    assert.ok(row, `#181-2: evidence id ${id} 指向真实记忆`)
+    const tokens = String(it.value).split(/[、；,，]/).map((x) => x.trim()).filter(Boolean)
+    assert.ok(tokens.some((t) => row.text.includes(t.slice(0, 4))), `#181-2: evidence 行确实支撑该项（${it.topic}）`)
+  }
+}
 // #167：tier 升迁纳入 value_score
 const tierHigh = decideTier({ kind: 'semantic', tier: 'stm', stability: 3, reinforcementCount: 0, hitSessions: 2, pinned: false, valueScore: 0.9 })
 assert.equal(tierHigh, 'mtm', '#167: 高价值+已使用 stm→mtm')
