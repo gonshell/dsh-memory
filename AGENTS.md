@@ -172,6 +172,11 @@ dsh-memory/
 
 **已知 CLI 坑（实战）**：
 - `story list` **不返回 verify**，必须 `story get <id>` 或 REST API 读。
-- CLI `story update` **不支持 `--verify`**；写 verify 走 REST：`PUT http://zentao:80/api.php/v1/stories/<id>`，头 `Token: $(zentao token)`，体 `{"verify":"..."}`。
+- **`spec` 与 `verify` 只在 create 时能写，update 时不可写**（2026-12-05 实测）：
+  - CLI `story update --data '{"verify":...}'` → `Error(E2009): 选项 data.verify 的值无效，不是此操作的请求体字段`（spec 同样被拒）。
+  - REST `PUT http://zentao:80/api.php/v1/stories/<id>` 体 `{"verify":"..."}` → 返回 200 但**字段被静默忽略**（回读仍为空）；`spec` 同。
+  - **唯一可行**：`story create --product-id 1 --data @payload.json`，payload 内含 `title/parent/pri/source/assignedTo/spec/verify`。要改已建 story 的 spec/verify，只能**新建后删除旧 story**（并用 `story delete <id> --yes`）。
+- `story create --category` **必须传数字**（1=feature/2=interface/3=performance...），传 `feature` 报 `必须为有限数字`（help 文本里的 `feature 功能` 只作说明，不可直接传）。
+- `story delete` **必须显式 `--yes`**，否则报"非交互或机器可读模式下删除必须显式传入 --yes"。
 - `testcase` 只有 CRUD，**无"执行用例"命令**；执行结果需 GUI 或 API。
 - `testreport` 无独立命令：测试报告由 testtask 在 GUI 生成。
