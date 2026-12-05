@@ -11,6 +11,7 @@ A standalone [Cordis](https://github.com/cordiverse/cordis) plugin for **DeepSee
 - **Recall**: first-turn index injection with byte budget, keyword search (FTS5), explain/why-this-memory diagnostics.
 - **Profile**: user & project profiles aggregated into slots, with optional LLM-written descriptions and template fallback.
 - **Profile injection**: first-turn untrusted profile snapshot (≤120 user + ≤120 current-project chars; whole-sentence truncation; digest-based updates; no LLM in the hook).
+- **Rules (R5.2)**: repeated cross-session conventions become rule proposals (deterministic trigger/evidence gate; optional validated LLM phrasing with template fallback); adopt writes only the `dsh-memory` marker section of a whitelisted `AGENTS.md` after explicit confirmation, with audit + rollback + denylist.
 - **Consolidation**: verify / merge / anchor / archive pipeline; optional LLM for verify, merge, topic anchor and noise (5s timeout, JSON validation, anti-fabrication, graceful fallback).
 - **Anchor navigation**: file/topic anchors, inline editing with optimistic lock + audit + rollback.
 - **History import (R7)**: scan historical DSH sessions (platform `sessionPersistence` first, `node:zlib` zstd fallback), preview → import → progress → undo.
@@ -50,6 +51,10 @@ Add to the `dsh-memory` entry in `~/.dsh/profiles/web/cordis.patch.yml`:
     profileInjection: first-turn   # first-turn | off
     userProfileBudgetChars: 120    # 20~120（用户+项目合计 ≤240）
     projectProfileBudgetChars: 120
+    ruleMinEvidence: 3             # 规则提议：证据数下限
+    ruleMinSessions: 2             # 规则提议：跨会话数下限
+    ruleCooldownDays: 7            # 同 hash 冷却期
+    ruleLlm: true                  # 允许 LLM 参与规则措辞（失败回退模板）
     forgetThreshold: 0.2
 ```
 

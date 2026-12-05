@@ -33,6 +33,11 @@ export const Config = z.object({
   /** T93/T94（AC2/AC4/AC5）：画像注入字符预算，默认 120/120（合计 ≤240）。 */
   userProfileBudgetChars: z.number().default(120),
   projectProfileBudgetChars: z.number().default(120),
+  /** T97~T99（story#39 R5.2）：规则提议阈值/LLM 参与开关。 */
+  ruleMinEvidence: z.number().default(3),
+  ruleMinSessions: z.number().default(2),
+  ruleCooldownDays: z.number().default(7),
+  ruleLlm: z.boolean().default(true),
 })
 
 /** 读取 volatile 布尔字段（T76/#109）。 */
@@ -93,6 +98,10 @@ export interface MemoryConfig {
   /** T93/T94：用户/项目画像注入字符预算（默认 120/120）。 */
   userProfileBudgetChars?: number
   projectProfileBudgetChars?: number
+  ruleMinEvidence?: number
+  ruleMinSessions?: number
+  ruleCooldownDays?: number
+  ruleLlm?: boolean
 }
 
 export interface MemoryOptions {
@@ -120,6 +129,10 @@ export interface MemoryOptions {
   /** T93/T94：画像注入字符预算（AC2/AC4/AC5）。 */
   userProfileBudgetChars: number
   projectProfileBudgetChars: number
+  ruleMinEvidence: number
+  ruleMinSessions: number
+  ruleCooldownDays: number
+  ruleLlm: boolean
 }
 
 export const DEFAULT_OPTIONS: MemoryOptions = {
@@ -142,6 +155,10 @@ export const DEFAULT_OPTIONS: MemoryOptions = {
   profileInjection: 'first-turn',
   userProfileBudgetChars: 120,
   projectProfileBudgetChars: 120,
+  ruleMinEvidence: 3,
+  ruleMinSessions: 2,
+  ruleCooldownDays: 7,
+  ruleLlm: true,
 }
 
 /** T93/T94：单画像预算 clamp（非法值回退 120；范围 20~120——AC5 要求用户+项目合计 ≤240，单侧不可超过 120）。 */
@@ -173,5 +190,9 @@ export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {
     profileInjection: config.profileInjection === 'off' ? 'off' : DEFAULT_OPTIONS.profileInjection,
     userProfileBudgetChars: clampProfileBudget(config.userProfileBudgetChars),
     projectProfileBudgetChars: clampProfileBudget(config.projectProfileBudgetChars),
+    ruleMinEvidence: Math.min(20, Math.max(1, Math.round(Number(config.ruleMinEvidence ?? 3) || 3))),
+    ruleMinSessions: Math.min(20, Math.max(1, Math.round(Number(config.ruleMinSessions ?? 2) || 2))),
+    ruleCooldownDays: Math.min(365, Math.max(0, Math.round(Number(config.ruleCooldownDays ?? 7) || 7))),
+    ruleLlm: config.ruleLlm !== false,
   }
 }

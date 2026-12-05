@@ -910,6 +910,9 @@ function ProfileView() {
   const [ignoredList, setIgnoredList] = useState<{ group_key: string; topic: string }[]>([])
   // #196：按 memoryId 忽略的 L2 候选（其他重要认知）
   const [ignoredMemories, setIgnoredMemories] = useState<{ id: number; text: string }[]>([])
+  // T97~T100：规则提议（story#39 R5.2）
+  const [rules, setRules] = useState<any | null>(null)
+  const [rulesOpen, setRulesOpen] = useState(false)
   async function loadItems() {
     const r = await rpc('getProfileItems', { kind: 'user' })
     if (r.ok && r.value) setItems(r.value)
@@ -943,7 +946,34 @@ function ProfileView() {
     await rpc('restoreProfileItem', { memoryId: id })
     await loadItems(); await loadProfile(); await loadIgnored()
   }
+  // T97~T100：规则提议加载/采纳/忽略/不再提议/回滚（写文件前必须用户确认）
+  async function loadRules() {
+    const path = (s.profile as any)?.currentWorkspace?.path as string | undefined
+    if (!path) { setRules(null); return }
+    const r = await rpc('getRuleProposals', { projectRoot: path })
+    if (r.ok && r.value) setRules(r.value)
+  }
+  async function adoptRule(id: number) {
+    if (!window.confirm('采纳后会写入 AGENTS.md 的 dsh-memory 标记段（段外不动，可回滚）。继续？')) return
+    const r = await rpc('adoptRuleProposal', { id })
+    const v = (r.value ?? {}) as any
+    if (r.ok && v.ok) { toast('规则已采纳，可在「已采纳」中回滚'); await loadRules(); await loadProfile() }
+    else setState({ actionError: v.message ?? (r.error?.message ?? '采纳失败') })
+  }
+  async function rejectRule(id: number, deny: boolean) {
+    if (!window.confirm(deny ? '忽略并「不再提议」同类规则？' : '忽略这条规则提议？')) return
+    const r = await rpc('rejectRuleProposal', { id, deny })
+    if (r.ok) { await loadRules() } else setState({ actionError: '忽略失败' })
+  }
+  async function rollbackRule(batchId: string) {
+    if (!window.confirm('回滚只会还原标记段内内容，段外不变。继续？')) return
+    const r = await rpc('rollbackRuleAdopt', { batchId })
+    if (r.ok) { toast('已回滚该规则采纳'); await loadRules(); await loadProfile() }
+    else setState({ actionError: '回滚失败' })
+  }
   useEffect(() => { void loadItems(); void loadIgnored() }, [])
+  const workspacePath = (s.profile as any)?.currentWorkspace?.path as string | undefined
+  useEffect(() => { void loadRules() }, [workspacePath])
   const [llm, setLlm] = useState<any | null>(null)
   const [llmOpen, setLlmOpen] = useState(false)
   const [llmManual, setLlmManual] = useState<{ provider: string; model: string } | null>(null)
@@ -1078,6 +1108,32 @@ function ProfileView() {
           <button type="button" className="dsh-memory__link" onClick={() => { setState({ selected: o.id }); void loadDetail(o.id) }}>详情</button>
           <button type="button" className="dsh-memory__link" onClick={() => void ignoreCandidate(o.id)}>忽略</button>
         </div>)}
+      </div>
+    </div> : null}
+    {/* T97~T100（story#39 R5.2）：规则提议——人确认才写 AGENTS.md 标记段 */}
+    {rules && (((rules.proposals ?? []).length) || ((rules.adopted ?? []).length)) ? <div className="dsh-memory__card">
+      <div className="dsh-memory__card-h">规则提议
+        <span className="dsh-memory__meta">反复出现的约定可沉淀为可复用规则（只写 AGENTS.md 标记段，需确认）</span></div>
+      <div className="dsh-memory__card-b">
+        {(rules.proposals ?? []).map((p: any) => <div key={p.id} style={{ marginBottom: 8 }}>
+          <div className="dsh-memory__slotrow">
+            <span className="dsh-memory__sk">{p.target_file}</span>
+            <span className="dsh-memory__cst">{p.op === 'rule_modify' ? '修改' : '新增'}</span>
+            <span className="dsh-memory__ev">证据 {p.evidence_count} 条 / {p.session_count} 会话{p.source === 'llm' ? ' · LLM' : ''}</span>
+            <button type="button" className="dsh-memory__link" onClick={() => void adoptRule(p.id)}>采纳</button>
+            <button type="button" className="dsh-memory__link" onClick={() => void rejectRule(p.id, false)}>忽略</button>
+            <button type="button" className="dsh-memory__link" onClick={() => void rejectRule(p.id, true)}>不再提议</button>
+          </div>
+          <pre className="dsh-memory__note" style={{ whiteSpace: 'pre-wrap', margin: '2px 0' }}>{p.diff}</pre>
+          <div className="dsh-memory__note">理由：{p.reason} · 证据 #{((p.evidence ?? []) as number[]).join(' #')}</div>
+        </div>)}
+        {(rules.adopted ?? []).length ? <div>
+          <button type="button" className="dsh-memory__link" onClick={() => setRulesOpen(!rulesOpen)}>已采纳 {rules.adopted.length} 条 {rulesOpen ? '收起' : '展开/回滚'}</button>
+          {rulesOpen ? (rules.adopted ?? []).map((p: any) => <div key={p.id} className="dsh-memory__slotrow">
+            <span className="dsh-memory__sv" style={{ flex: 1 }}>{p.rule_line}</span>
+            <button type="button" className="dsh-memory__link" onClick={() => void rollbackRule(p.batch_id)}>回滚</button>
+          </div>) : null}
+        </div> : null}
       </div>
     </div> : null}
     <div className="dsh-memory__cogv">

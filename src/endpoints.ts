@@ -47,6 +47,13 @@ export const ENDPOINTS: EndpointDef[] = [
   { method: 'dismissImport', noArgs: true }, // R7: 以后再说
   { method: 'getConsolidationConfig', noArgs: true },
   { method: 'setConsolidationConfig', noArgs: false },
+  // T97~T99（story#39 R5.2）：规则提议/采纳/回滚/denylist
+  { method: 'getRuleProposals', noArgs: false },
+  { method: 'adoptRuleProposal', noArgs: false },
+  { method: 'rollbackRuleAdopt', noArgs: false },
+  { method: 'rejectRuleProposal', noArgs: false },
+  { method: 'getRuleDenylist', noArgs: true },
+  { method: 'revokeRuleDenylist', noArgs: false },
 ]
 
 export const GATEWAY_METHODS = ENDPOINTS.map((e) => e.method)

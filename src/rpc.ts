@@ -67,6 +67,7 @@ import {
   mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots,
   profileItemsEmptyState, PROFILE_ITEMS_SYSTEM, PROFILE_ITEMS_PROMPT_VERSION, sanitizeProfileItems, selectOtherCandidates, type ProfileItem,
 } from './profile-items.ts'
+import { adoptRuleProposal, generateRuleProposals, listRuleDenylist, rejectRuleProposal, revokeRuleDenylist, rollbackRuleAdopt } from './rule.ts'
 import { generateProfileDesc, profileDigest, profileDescCacheValid, isTemplateLikeProfileText, validateProfileParagraph, type ProfileLabel } from './profile-llm.ts'
 import { readFileSync } from 'node:fs'
 
@@ -325,6 +326,26 @@ export class MemoryRemote extends TypertRemoteService {
       })),
     }
   }
+
+  /** T97~T99（story#39 R5.2）：规则提议（LLM 参与受现有 LLM 开关控制，失败回退模板）。 */
+  async getRuleProposals(input: { projectRoot?: string } = {}) {
+    const llm = this.currentLlm()
+    const rule = this.service?.options
+    const route = llm.enabled ? this.resolveLlmRoute() : null
+    return generateRuleProposals(this.store, {
+      projectRoot: String(input.projectRoot ?? ''),
+      minEvidence: rule?.ruleMinEvidence,
+      minSessions: rule?.ruleMinSessions,
+      cooldownDays: rule?.ruleCooldownDays,
+      llm: llm.enabled && rule?.ruleLlm !== false ? { enabled: true, ctx: this.ctx, route } : undefined,
+    })
+  }
+
+  adoptRuleProposal(input: { id: number }) { return adoptRuleProposal(this.store, Number(input.id)) }
+  rollbackRuleAdopt(input: { batchId: string }) { return rollbackRuleAdopt(this.store, String(input.batchId ?? '')) }
+  rejectRuleProposal(input: { id: number; deny?: boolean }) { return rejectRuleProposal(this.store, Number(input.id), !!input.deny) }
+  getRuleDenylist() { return listRuleDenylist(this.store) }
+  revokeRuleDenylist(input: { hash: string }) { return revokeRuleDenylist(this.store, String(input.hash ?? '')) }
 
   getStats() {
     return { ...this.store.stats(), ...this.store.injectionMetrics() }

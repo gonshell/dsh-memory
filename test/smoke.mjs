@@ -795,7 +795,7 @@ const info = { descriptors: TYPERT.invocations }
 assert.equal(TYPERT.package, 'dsh-memory')
 assert.equal(TYPERT.face, 'host')
 assert.ok(reflectProvides.memoryRemote, 'memoryRemote service provided via reflect.provide')
-assert.equal(info.descriptors.length, 36) // +getProfileItems/ignoreProfileItem/restoreProfileItem/getIgnoredProfileItems // +5 T78/T81 import endpoints +consolidate +applyConsolidate +generateProfileParagraph +getLlmOptions +setLlmRoute +setLlmConsolidate +setMemoryAnchor +getProfile +profileIgnoreSlot +profileConfirmSlot +profileEdit +2 config
+assert.equal(info.descriptors.length, 42) // v0.15.1 前 36 + T97~T99 规则端点 6
 // endpoint coverage asserted via allDescriptors above
 const remote = new MemoryRemote(svc.ctx ?? { reflect: { provide: () => () => {} } }, svc.store)
 const listed = remote.listMemories({ page: 1, pageSize: 10 })
@@ -870,7 +870,9 @@ assert.deepEqual(allDescriptors, [
     'dsh-memory/profileConfirmSlot', 'dsh-memory/profileEdit', 'dsh-memory/profileIgnoreSlot', 'dsh-memory/restoreProfileItem', 'dsh-memory/rollback',
     'dsh-memory/runImport', 'dsh-memory/setConsolidationConfig', 'dsh-memory/setExtractMode', 'dsh-memory/setLlmConsolidate', 'dsh-memory/setLlmRoute',
     'dsh-memory/setMemoryAnchor', 'dsh-memory/undoImport',
-], 'all 36 endpoints claimed by Typert descriptors (gateway dispatch)')
+    'dsh-memory/adoptRuleProposal', 'dsh-memory/getRuleDenylist', 'dsh-memory/getRuleProposals',
+    'dsh-memory/rejectRuleProposal', 'dsh-memory/revokeRuleDenylist', 'dsh-memory/rollbackRuleAdopt',
+].sort(), 'all 42 endpoints claimed by Typert descriptors (gateway dispatch)')
 // BUG #76: single source of truth — client routing sets must equal descriptors.
 assert.deepEqual([...GATEWAY_METHODS].sort(), TYPERT.invocations.map(d => d.method).sort(), 'GATEWAY_METHODS === typert descriptors')
 assert.deepEqual([...NO_ARG_METHODS].sort(), TYPERT.invocations.filter(d => d.parameters.length === 0).map(d => d.method).sort(), 'NO_ARG_METHODS === zero-param descriptors')

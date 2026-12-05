@@ -4,6 +4,16 @@
 
 ---
 
+## v0.16.0 (2026-12-05) — story#39 R5.2 画像→规则沉淀（T97~T100）
+
+- **规则提议（AC39-1/2/7）**：从 active 记忆中确定性聚簇（kind∈preference/lesson/semantic、Jaccard≥0.7），硬门=证据≥`ruleMinEvidence(3)`、跨≥`ruleMinSessions(2)` 会话、`reconstructabilityReason()===null`、denylist/rejected/冷却（`ruleCooldownDays=7`）抑制；**用户决策允许 LLM 参与提议**：只对已过硬门的簇调用 `memory-rule-propose` 生成规则行/理由，输出必须过 JSON 校验（证据 id ⊆ 簇且真实、target 白名单、单行 4~120、无 `<`/换行），失败/超时/关闭 LLM → 回退确定性模板；触发与证据始终确定性。提案含 target_file/anchor_section/op/diff(+/- 行)/reason/evidence ids；`rule_hash` 幂等。
+- **采纳写标记段（AC39-3/4/5）**：`adoptRuleProposal` 只在 `<!-- dsh-memory:begin rules -->…<!-- dsh-memory:end rules -->` 段内写入，段外前后缀字节级断言（不满足不写），临时文件+fsync+rename 原子替换；标记段不存在返回 `NO_MARKER`，**绝不自动创建**；采纳必须由 RPC/面板显式确认，写 `audit_log(op='rule_adopt', before/after 段快照, batch_id)`；目标文件白名单 `<root>/AGENTS.md → docs/AGENTS.md → docs/CONVENTIONS.md`（存在、非软链、`.md`、realpath 在 root 下）。
+- **回滚/denylist（AC39-6/7）**：`rollbackRuleAdopt({batchId})` 按 audit.before 只还原段内、段外不变、幂等（`alreadyRolledBack`）；`rejectRuleProposal({deny:true})` 写 `rule_denylist`（自身 audit）且可 `revokeRuleDenylist` 撤销；同一 hash 不重复提议。
+- **UI/契约**：认知页「规则提议」卡片（diff/理由/证据 + 采纳/忽略/不再提议；已采纳可回滚）；新增 6 个 RPC（endpoints 36→42）与 strict codec；`audit_log` 增 `batch_id`（纯追加 ALTER）；配置 `ruleMinEvidence/ruleMinSessions/ruleCooldownDays/ruleLlm`。
+- **TDD**：`test/rule-proposals.mjs` 先红后绿，覆盖触发反例、LLM 合法/编造证据/越界 target/失败回退、采纳段外字节不变、无标记 NO_MARKER、回滚幂等、denylist 撤销、白名单安全、strict codec 42 端点；`npm test`/`test:all` 全绿。
+
+---
+
 ## v0.15.1 (2026-12-05) — 画像 scope 归并 + ignored 一致性 + getProfile 画像项契约（#194/#195/#196）
 
 - **#194（P2）cwd/repo 团队约定不进画像**：项目画像统一按 `scope_key` 归并 `project+cwd+repo`（`PROFILE_PROJECT_SCOPES`/`projectRowsForKey`/`isProjectRow`，尾斜杠归一化）——`getProfile.projects` 分组、项目描述段、项目画像项、项目注入块全部共享该口径；异 key 仍隔离。用户画像 6 槽位聚合行为不变。

@@ -263,6 +263,75 @@ export function createMemoryRemoteInfo() {
           strictCodec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional(), group: z.string().optional(), topic: z.string().optional(), memoryId: z.number().optional() }).strict(), 'dsh-memory/types#ProfileItemKeyInput2Strict') }],
         result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ProfileItemOpResult2', create: () => z.object({ ok: z.boolean() }) },
       },
+      // T97~T99（story#39 R5.2）：规则提议 / 采纳 / 回滚 / denylist
+      'dsh-memory/getRuleProposals': {
+        service: 'memoryRemote', description: 'T97 (story#39): rule proposals from repeated cross-session memories (deterministic gate + validated LLM phrasing with template fallback).',
+        implementation: 'getRuleProposals', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ projectRoot: z.string().optional() }), 'dsh-memory/types#RuleProposalsInput'),
+          strictCodec: codec(() => z.object({ projectRoot: z.string().optional() }).strict(), 'dsh-memory/types#RuleProposalsInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#RuleProposalsResult', create: () => z.object({
+          proposals: z.array(z.object({
+            id: z.number(), target_file: z.string(), anchor_section: z.string(), op: z.string(), diff: z.string(),
+            reason: z.string(), evidence: z.array(z.number()), evidence_count: z.number(), session_count: z.number(),
+            rule_line: z.string(), rule_hash: z.string(), source: z.string(), status: z.string(),
+            batch_id: z.string(), created_at: z.number(),
+          })),
+          adopted: z.array(z.object({
+            id: z.number(), target_file: z.string(), anchor_section: z.string(), op: z.string(), diff: z.string(),
+            reason: z.string(), evidence: z.array(z.number()), evidence_count: z.number(), session_count: z.number(),
+            rule_line: z.string(), rule_hash: z.string(), source: z.string(), status: z.string(),
+            batch_id: z.string(), created_at: z.number(),
+          })),
+        }) },
+      },
+      'dsh-memory/adoptRuleProposal': {
+        service: 'memoryRemote', description: 'T98 (story#39): adopt a rule proposal — write ONLY inside dsh-memory marker section + audit(rule_adopt, batch_id); no marker => NO_MARKER (never auto-create).',
+        implementation: 'adoptRuleProposal', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ id: z.number() }), 'dsh-memory/types#RuleAdoptInput'),
+          strictCodec: codec(() => z.object({ id: z.number() }).strict(), 'dsh-memory/types#RuleAdoptInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#RuleAdoptResult', create: () => z.object({
+          ok: z.boolean(), code: z.string().optional(), message: z.string().optional(),
+          batchId: z.string().optional(), beforeSection: z.string().optional(), afterSection: z.string().optional(),
+        }) },
+      },
+      'dsh-memory/rollbackRuleAdopt': {
+        service: 'memoryRemote', description: 'T99 (story#39): rollback a rule adoption batch by restoring the section snapshot (outside bytes unchanged; idempotent).',
+        implementation: 'rollbackRuleAdopt', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ batchId: z.string() }), 'dsh-memory/types#RuleRollbackInput'),
+          strictCodec: codec(() => z.object({ batchId: z.string() }).strict(), 'dsh-memory/types#RuleRollbackInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#RuleRollbackResult', create: () => z.object({
+          ok: z.boolean(), code: z.string().optional(), message: z.string().optional(),
+          batchId: z.string().optional(), alreadyRolledBack: z.boolean().optional(),
+        }) },
+      },
+      'dsh-memory/rejectRuleProposal': {
+        service: 'memoryRemote', description: 'T99 (story#39): reject a rule proposal; deny=true also adds rule_hash to denylist (audited).',
+        implementation: 'rejectRuleProposal', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ id: z.number(), deny: z.boolean().optional() }), 'dsh-memory/types#RuleRejectInput'),
+          strictCodec: codec(() => z.object({ id: z.number(), deny: z.boolean().optional() }).strict(), 'dsh-memory/types#RuleRejectInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#RuleOpResult', create: () => z.object({
+          ok: z.boolean(), code: z.string().optional(), message: z.string().optional(),
+        }) },
+      },
+      'dsh-memory/getRuleDenylist': {
+        service: 'memoryRemote', description: 'T99 (story#39): list rule denylist entries (revocable).',
+        implementation: 'getRuleDenylist', invocation: { kind: 'direct' }, parameters: [],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#RuleDenylistResult', create: () => z.object({
+          items: z.array(z.object({ rule_hash: z.string(), target_file: z.string(), reason: z.string(), at: z.number() })),
+        }) },
+      },
+      'dsh-memory/revokeRuleDenylist': {
+        service: 'memoryRemote', description: 'T99 (story#39): revoke a rule denylist entry (audited).',
+        implementation: 'revokeRuleDenylist', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ hash: z.string() }), 'dsh-memory/types#RuleRevokeInput'),
+          strictCodec: codec(() => z.object({ hash: z.string() }).strict(), 'dsh-memory/types#RuleRevokeInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#RuleOpResult2', create: () => z.object({ ok: z.boolean() }) },
+      },
       'dsh-memory/cleanupLegacyMemories': {
         service: 'memoryRemote', description: 'T88 (DSH-18 §2.13): archive legacy low-value memories (soft delete + audit + rollback).',
         implementation: 'cleanupLegacyMemories', invocation: { kind: 'direct' },

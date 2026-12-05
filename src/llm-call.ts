@@ -17,10 +17,11 @@ declare module '@deepseek-ai/dsh-llm/types' {
     'memory-noise': true
     'memory-extract': true
     'memory-profile-items': true
+    'memory-rule-propose': true
   }
 }
 
-export type LlmPurpose = 'memory-profile' | 'memory-verify' | 'memory-merge' | 'memory-anchor' | 'memory-noise' | 'memory-extract' | 'memory-profile-items'
+export type LlmPurpose = 'memory-profile' | 'memory-verify' | 'memory-merge' | 'memory-anchor' | 'memory-noise' | 'memory-extract' | 'memory-profile-items' | 'memory-rule-propose'
 
 type LlmLike = {
   stream?: (options: GenerateOptions) => AsyncIterable<StreamChunk>

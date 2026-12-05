@@ -75,6 +75,26 @@ export interface NewMemory {
   origin?: MemoryOrigin
 }
 
+export interface RuleProposalRow {
+  id: number
+  target_file: string
+  project_root: string
+  anchor_section: string
+  op: string
+  diff: string
+  reason: string
+  evidence: string
+  evidence_count: number
+  session_count: number
+  status: string
+  rule_hash: string
+  rule_line: string
+  source: string
+  batch_id: string
+  created_at: number
+  decided_at: number | null
+}
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS memories (
   id INTEGER PRIMARY KEY,
@@ -153,6 +173,34 @@ CREATE TABLE IF NOT EXISTS profile_desc_cache (
   at INTEGER NOT NULL,
   PRIMARY KEY (kind, scope_key)
 );
+-- T97~T99（story#39 R5.2）：规则提议 + 不再提议 denylist
+CREATE TABLE IF NOT EXISTS rule_proposals (
+  id             INTEGER PRIMARY KEY,
+  target_file    TEXT NOT NULL,
+  project_root   TEXT NOT NULL DEFAULT '',
+  anchor_section TEXT NOT NULL DEFAULT 'AGENTS.md › dsh-memory 标记段',
+  op             TEXT NOT NULL,
+  diff           TEXT NOT NULL,
+  reason         TEXT NOT NULL,
+  evidence       TEXT NOT NULL,
+  evidence_count INTEGER NOT NULL,
+  session_count  INTEGER NOT NULL,
+  status         TEXT NOT NULL DEFAULT 'pending',
+  rule_hash      TEXT NOT NULL,
+  rule_line      TEXT NOT NULL DEFAULT '',
+  source         TEXT NOT NULL DEFAULT 'template',
+  batch_id       TEXT NOT NULL DEFAULT '',
+  created_at     INTEGER NOT NULL,
+  decided_at     INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_rule_proposal_hash ON rule_proposals(rule_hash) WHERE status != 'rejected';
+CREATE INDEX IF NOT EXISTS idx_rule_proposal_status ON rule_proposals(status);
+CREATE TABLE IF NOT EXISTS rule_denylist (
+  rule_hash   TEXT PRIMARY KEY,
+  target_file TEXT NOT NULL,
+  reason      TEXT NOT NULL DEFAULT '',
+  at          INTEGER NOT NULL
+);
 -- Injection log for hit-rate / precision / staleness metrics (DSH-04 §2.3).
 CREATE TABLE IF NOT EXISTS injections (
   id INTEGER PRIMARY KEY,
@@ -171,6 +219,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
   origin TEXT NOT NULL DEFAULT 'manual',
   before TEXT,
   after TEXT,
+  batch_id TEXT,
   at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_audit_memory ON audit_log(memory_id);
@@ -352,6 +401,11 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
   try {
     const cleaned = db.prepare("DELETE FROM profile_ignored_v2 WHERE group_key = ''").run()
     if (Number(cleaned.changes ?? 0) > 0) diag('migrate/ignored-empty-cleaned', { n: Number(cleaned.changes) })
+  } catch { /* fail-open */ }
+  // T99（story#39）：audit_log 增 batch_id（规则采纳/回滚批次），存量库 ALTER 追加
+  try {
+    const cols = db.prepare("PRAGMA table_info(audit_log)").all() as { name: string }[]
+    if (!cols.some((c) => c.name === 'batch_id')) db.exec('ALTER TABLE audit_log ADD COLUMN batch_id TEXT')
   } catch { /* fail-open */ }
   // #125：v0.14.30 及以前 imported_sessions 存 meta JSON 数组 → 迁移到独立表（一次性）
   try {
@@ -790,6 +844,65 @@ export class MemoryStore {
   /** All audit entries (newest first) — used to resolve a global audit id for rollback. */
   allAudits(limit = 1000): { id: number; memory_id: number; op: string; origin: string; before: string | null; after: string | null; at: number }[] {
     return this.db.prepare('SELECT * FROM audit_log ORDER BY at DESC LIMIT ?').all(limit) as never
+  }
+
+  /** T99：带 batch 的审计（规则采纳/回滚批次）；memory_id 存代表证据 id。 */
+  logAuditBatch(memoryId: number, op: string, origin: MemoryOrigin, before: unknown, after: unknown, batchId: string, now = Date.now()): void {
+    this.db.prepare(
+      'INSERT INTO audit_log (memory_id, op, origin, before, after, batch_id, at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(memoryId, op, origin, before == null ? null : JSON.stringify(before), after == null ? null : JSON.stringify(after), batchId, now)
+  }
+
+  auditsByBatch(batchId: string): { id: number; memory_id: number; op: string; origin: string; before: string | null; after: string | null; batch_id: string | null; at: number }[] {
+    return this.db.prepare('SELECT * FROM audit_log WHERE batch_id = ? ORDER BY id DESC').all(batchId) as never
+  }
+
+  // ---- T97~T99（story#39 R5.2）：规则提议 / denylist ----
+
+  insertRuleProposal(p: {
+    target_file: string; project_root: string; anchor_section: string; op: string; diff: string; reason: string
+    evidence: number[]; evidence_count: number; session_count: number; rule_hash: string; rule_line: string; source: string
+  }, now = Date.now()): number | undefined {
+    try {
+      const info = this.db.prepare(
+        'INSERT INTO rule_proposals (target_file, project_root, anchor_section, op, diff, reason, evidence, evidence_count, session_count, status, rule_hash, rule_line, source, created_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, \'pending\', ?, ?, ?, ?)'
+      ).run(p.target_file, p.project_root, p.anchor_section, p.op, p.diff, p.reason, JSON.stringify(p.evidence), p.evidence_count, p.session_count, p.rule_hash, p.rule_line, p.source, now)
+      return Number(info.lastInsertRowid)
+    } catch { return undefined } // 唯一索引兜底：同 hash 并发/重复不重复插入
+  }
+
+  ruleProposalById(id: number): RuleProposalRow | undefined {
+    return this.db.prepare('SELECT * FROM rule_proposals WHERE id = ?').get(id) as RuleProposalRow | undefined
+  }
+
+  ruleProposalsByStatus(status = 'pending'): RuleProposalRow[] {
+    return this.db.prepare('SELECT * FROM rule_proposals WHERE status = ? ORDER BY created_at DESC, id DESC').all(status) as never
+  }
+
+  ruleProposalByHash(hash: string): RuleProposalRow | undefined {
+    return this.db.prepare('SELECT * FROM rule_proposals WHERE rule_hash = ? ORDER BY id DESC LIMIT 1').get(hash) as RuleProposalRow | undefined
+  }
+
+  resolveRuleProposal(id: number, status: string, batchId = '', now = Date.now()): boolean {
+    return this.db.prepare('UPDATE rule_proposals SET status = ?, batch_id = ?, decided_at = ? WHERE id = ?').run(status, batchId, now, id).changes > 0
+  }
+
+  denylistRule(ruleHash: string, targetFile: string, reason: string, now = Date.now()): void {
+    this.db.prepare('INSERT OR REPLACE INTO rule_denylist (rule_hash, target_file, reason, at) VALUES (?, ?, ?, ?)').run(ruleHash, targetFile, reason, now)
+  }
+
+  isRuleDenylisted(ruleHash: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM rule_denylist WHERE rule_hash = ?').get(ruleHash)
+  }
+
+  removeRuleDenylist(ruleHash: string): void {
+    this.db.prepare('DELETE FROM rule_denylist WHERE rule_hash = ?').run(ruleHash)
+    this.db.prepare("DELETE FROM rule_proposals WHERE rule_hash = ? AND status = 'rejected'").run(ruleHash)
+  }
+
+  ruleDenylist(): { rule_hash: string; target_file: string; reason: string; at: number }[] {
+    return this.db.prepare('SELECT rule_hash, target_file, reason, at FROM rule_denylist ORDER BY at DESC').all() as never
   }
 
   /** Snapshot of all mutable fields, used for optimistic-lock comparison. */
