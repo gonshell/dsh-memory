@@ -61,7 +61,7 @@ export function probeLlm(ctx: unknown, llmOptions?: { enabled: boolean; provider
 
 import { runConsolidation, applyConsolidationSelection, type SessionLookup, type ConsolidateSelection } from './consolidate.ts'
 import { aggregateProfile, applySlotOverrides, renderProfileParagraph, renderProjectParagraph, type Profile, type ProfileSlot } from './profile.ts'
-import { computeProjectProfile } from './profile-source.ts'
+import { computeProjectProfile, isProjectRow, normalizeWorkspaceKey, PROFILE_PROJECT_SCOPES } from './profile-source.ts'
 import {
   selectProfileItemInput, buildProfileItemsInput, profileItemsDigest, validateProfileItems,
   mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots,
@@ -284,11 +284,13 @@ export class MemoryRemote extends TypertRemoteService {
 
   /** T72/T93: 项目画像描述段输入（共享 profile-source；技术栈/团队约定/已知陷阱 + 真实证据）。 */
   private projectDescSource(scopeKey: string) {
-    const rows = this.store.activeMemories().filter((m) => !m.noise && m.scope_type === 'project' && m.scope_key === scopeKey)
-    const name = scopeKey.split('/').filter(Boolean).pop() ?? scopeKey
+    // #194：同 scope_key 的 project/cwd/repo 归并为同一项目
+    const key = normalizeWorkspaceKey(scopeKey) ?? scopeKey
+    const rows = this.store.activeMemories().filter((m) => !m.noise && isProjectRow(m, key))
+    const name = key.split('/').filter(Boolean).pop() ?? key
     const computed = computeProjectProfile(rows, this.store.profileOverrides())
-    const digest = profileDigest({ kind: 'project', scopeKey, labels: computed.labels, pits: computed.pits })
-    return { name, path: scopeKey, ...computed, digest }
+    const digest = profileDigest({ kind: 'project', scopeKey: key, labels: computed.labels, pits: computed.pits })
+    return { name, path: key, ...computed, digest }
   }
 
   listMemories(input: { kind?: string; tier?: string; state?: string; query?: string; page?: number; pageSize?: number; includeNoise?: boolean } = {}) {
@@ -401,17 +403,25 @@ export class MemoryRemote extends TypertRemoteService {
   }
 
   /** T48 (SPEC §2.2~2.5): aggregate user+project profile from active memories. */
-  getProfile(): Profile & { paragraph: string; noiseSamples: { id: number; text: string; at: number }[]; currentWorkspace: { path: string; name: string } | null; other: { id: number; text: string; kind: string; value_score: number; updated_at: number }[] } {
+  getProfile(): Profile & {
+    paragraph: string; noiseSamples: { id: number; text: string; at: number }[]
+    currentWorkspace: { path: string; name: string } | null
+    other: { id: number; text: string; kind: string; value_score: number; updated_at: number }[]
+    /** #195：同步画像项视图（命中 LLM items 缓存 or 6 槽位降级；零 LLM） */
+    items: ProfileItem[]; itemsSource: 'cache' | 'regex-fallback' | 'none'; itemsDigest: string
+  } {
     const rows = this.store.activeMemories().filter((m) => !m.noise) // 约束②
     const profile = aggregateProfile(rows, (slotKey) => this.store.ignoredSlots().includes(slotKey))
     // BUG #66 (SPEC §3.3): project profile from scope_type='project' memories,
     // grouped by workspace root (scope_key), latest first.
-    const projRows = rows.filter((m) => m.scope_type === 'project' && m.scope_key)
+    // #194：project+cwd+repo 同 scope_key 归并为同一项目
+    const projRows = rows.filter((m) => m.scope_key && PROFILE_PROJECT_SCOPES.includes(String(m.scope_type ?? '')))
     const byWs = new Map<string, typeof projRows>()
     for (const r of projRows) {
-      const list = byWs.get(r.scope_key) ?? []
+      const key = normalizeWorkspaceKey(r.scope_key) ?? String(r.scope_key)
+      const list = byWs.get(key) ?? []
       list.push(r)
-      byWs.set(r.scope_key, list)
+      byWs.set(key, list)
     }
     const projects = [...byWs.entries()]
       .sort((a, b) => Math.max(...b[1].map((x) => x.updated_at)) - Math.max(...a[1].map((x) => x.updated_at)))
@@ -468,9 +478,18 @@ export class MemoryRemote extends TypertRemoteService {
     const paragraph = userChecked && userChecked.ok ? userChecked.text : userTpl
     // #142B/T95：其他重要认知（L2 候选池）——与 profile-items.selectOtherCandidates 同口径
     const covered = userSlots.flatMap((p) => [p.value]).filter((v) => v && [...v].length >= 2)
-    const other = selectOtherCandidates(this.store.activeMemories(), covered, 5)
+    // #196：按 memoryId 忽略 + 兼容旧 group='other', topic=候选文本精确匹配
+    const ignoredMemIds = new Set(this.store.ignoredMemoryIds())
+    const ignoredOtherTexts = new Set(this.store.ignoredTopics('user', '').filter((g) => g.group_key === 'other').map((g) => g.topic))
+    const otherRows = this.store.activeMemories()
+      .filter((m) => !ignoredMemIds.has(m.id) && !ignoredOtherTexts.has(m.text))
+    const other = selectOtherCandidates(otherRows, covered, 5)
       .map((m) => ({ id: m.id, text: m.text, kind: m.kind, value_score: m.value_score, updated_at: m.updated_at }))
-    return { ...profile, user: userSlots, projects, paragraph, noiseSamples, currentWorkspace, other }
+    const syncItems = this.buildSyncProfileItems()
+    return {
+      ...profile, user: userSlots, projects, paragraph, noiseSamples, currentWorkspace, other,
+      items: syncItems.items, itemsSource: syncItems.source, itemsDigest: syncItems.digest,
+    }
   }
 
   /**
@@ -479,8 +498,11 @@ export class MemoryRemote extends TypertRemoteService {
    */
   async getProfileItems(input: { kind?: string; scopeKey?: string } = {}) {
     const kind: 'user' | 'project' = input.kind === 'project' ? 'project' : 'user'
-    const scopeKey = kind === 'project' ? String(input.scopeKey ?? '') : ''
-    const rows = this.store.activeMemories().filter((m) => !m.noise && !m.valid_to && (kind === 'user' || m.scope_type === 'project' && m.scope_key === scopeKey))
+    const scopeKey = kind === 'project' ? (normalizeWorkspaceKey(input.scopeKey) ?? '') : ''
+    // #194：项目画像行按 project+cwd+repo 同 scope_key 归并；#196：排除按 memoryId 忽略的候选
+    const ignoredIds = new Set(this.store.ignoredMemoryIds())
+    const rows = this.store.activeMemories()
+      .filter((m) => !m.noise && !m.valid_to && !ignoredIds.has(m.id) && (kind === 'user' || isProjectRow(m, scopeKey)))
     // T95（AC8）：把 L2 候选池送入归纳输入；coveredValues 与 UI 同口径（user=6槽位/项目=项目槽位）
     const profileForCover = aggregateProfile(rows, (slotKey) => this.store.ignoredSlots().includes(slotKey))
     const coveredValues = kind === 'user'
@@ -495,6 +517,7 @@ export class MemoryRemote extends TypertRemoteService {
         let items = JSON.parse(cached.items_json) as ProfileItem[]
         items = sanitizeProfileItems(items) // #188-P3-2：旧缓存可能含泄漏标签，读时统一清洗
         items = this.applyProfileOverrides(items)  // #180：缓存命中同样应用手改
+        items = this.filterIgnoredItems(items, kind, scopeKey) // #196：服务端也应用 ignored
         diag('profile-items/cache', { kind, scopeKey, count: items.length })
         return { kind, scopeKey, items, source: 'cache' as const, digest, emptyState: profileItemsEmptyState(rows.length, items), promptVersion: PROFILE_ITEMS_PROMPT_VERSION }
       } catch { /* fall through */ }
@@ -534,15 +557,57 @@ export class MemoryRemote extends TypertRemoteService {
       source = 'regex-fallback'
     }
     // #166：应用手改 override（按 group|topic 维度；fallback 项以 group 为键）
-    items = this.applyProfileOverrides(items)
+    items = this.applyProfileOverrides(items ?? [])
+    items = this.filterIgnoredItems(items, kind, scopeKey) // #196：服务端过滤 ignored
     this.store.setProfileItemsCache(kind, scopeKey, digest, JSON.stringify(items))
     return { kind, scopeKey, items, source, digest, emptyState: profileItemsEmptyState(rows.length, items), promptVersion: PROFILE_ITEMS_PROMPT_VERSION }
   }
 
-  /** T90：忽略/恢复画像项（按 group+topic）。 */
-  ignoreProfileItem(input: { kind?: string; scopeKey?: string; group?: string; topic?: string } = {}) {
+  /** #196：服务端应用 ignored（topic=='' 整组；否则精确匹配 group+topic）。 */
+  private filterIgnoredItems(items: ProfileItem[], kind: 'user' | 'project', scopeKey: string): ProfileItem[] {
+    const scopeType = kind === 'project' ? 'project' : 'user'
+    const key = kind === 'project' ? (normalizeWorkspaceKey(scopeKey) ?? '') : ''
+    const ignored = this.store.ignoredTopics(scopeType, key)
+    if (!ignored.length) return items
+    return items.filter((it) => !ignored.some((g) => g.group_key === it.group && (g.topic === '' || g.topic === it.topic)))
+  }
+
+  /** #195：同步画像项视图（getProfile 用）——缓存 LLM 项 or 6 槽位降级；零 LLM。 */
+  private buildSyncProfileItems(): { items: ProfileItem[]; source: 'cache' | 'regex-fallback' | 'none'; digest: string } {
+    try {
+      const ignoredIds = new Set(this.store.ignoredMemoryIds())
+      const rows = this.store.activeMemories().filter((m) => !m.noise && !m.valid_to && !ignoredIds.has(m.id))
+      const ignored = (k: string) => this.store.ignoredSlots().includes(k)
+      const profileForCover = aggregateProfile(rows, ignored)
+      const covered = this.applySlotOverrides(profileForCover.user).map((p) => p.value).filter((v) => v && [...v].length >= 2)
+      const inputRows = selectProfileItemInput(rows, undefined, covered)
+      const digest = profileItemsDigest(inputRows, 'user', '')
+      const cached = this.store.getProfileItemsCache('user', '')
+      let items: ProfileItem[]
+      let source: 'cache' | 'regex-fallback'
+      if (cached && cached.digest === digest) {
+        items = sanitizeProfileItems(JSON.parse(cached.items_json) as ProfileItem[])
+        source = 'cache'
+      } else {
+        items = rankAndCapProfileItems(fallbackItemsFromSlots(rows, ignored))
+        source = 'regex-fallback'
+      }
+      items = this.filterIgnoredItems(this.applyProfileOverrides(items), 'user', '')
+      return { items, source, digest }
+    } catch {
+      return { items: [], source: 'none', digest: '' }
+    }
+  }
+
+  /** T90：忽略/恢复画像项（按 group+topic；#196 支持 memoryId 忽略 L2 候选）。 */
+  ignoreProfileItem(input: { kind?: string; scopeKey?: string; group?: string; topic?: string; memoryId?: number } = {}) {
     const scopeType = input.kind === 'project' ? 'project' : 'user'
     const scopeKey = scopeType === 'project' ? String(input.scopeKey ?? '') : ''
+    // #196：按 memory id 忽略 L2 候选（其他重要认知），优先于 group/topic
+    if (input.memoryId != null) {
+      this.store.ignoreMemory(Number(input.memoryId))
+      return { ok: true }
+    }
     const group = String(input.group ?? '').trim()
     const topic = String(input.topic ?? '').trim()
     if (!group || (!topic && group.length > 20)) return { ok: false, error: { message: '参数不合法' } }
@@ -562,10 +627,17 @@ export class MemoryRemote extends TypertRemoteService {
   getIgnoredProfileItems(input: { kind?: string; scopeKey?: string } = {}) {
     const scopeType = input.kind === 'project' ? 'project' : 'user'
     const scopeKey = scopeType === 'project' ? String(input.scopeKey ?? '') : ''
-    return { items: this.store.ignoredTopics(scopeType, scopeKey) }
+    // #196：一并返回按 memory id 忽略的候选（供「已忽略 N 项」恢复）
+    const memories = this.store.ignoredMemoryIds().map((id) => ({ id, text: this.store.get(id)?.text ?? '' }))
+    return { items: this.store.ignoredTopics(scopeType, scopeKey), memories }
   }
 
-  restoreProfileItem(input: { kind?: string; scopeKey?: string; group?: string; topic?: string } = {}) {
+  restoreProfileItem(input: { kind?: string; scopeKey?: string; group?: string; topic?: string; memoryId?: number } = {}) {
+    // #196：恢复按 memory id 忽略的 L2 候选
+    if (input.memoryId != null) {
+      this.store.restoreMemory(Number(input.memoryId))
+      return { ok: true }
+    }
     const scopeType = input.kind === 'project' ? 'project' : 'user'
     const scopeKey = scopeType === 'project' ? String(input.scopeKey ?? '') : ''
     this.store.restoreTopic(String(input.group ?? ''), String(input.topic ?? ''), scopeType, scopeKey)

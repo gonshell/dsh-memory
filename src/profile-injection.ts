@@ -12,7 +12,8 @@ import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import type { MemoryStore } from './store.ts'
 import { aggregateProfile, applySlotOverrides, renderProfileParagraph, renderProjectParagraph } from './profile.ts'
-import { computeProjectProfile } from './profile-source.ts'
+import { computeProjectProfile, normalizeWorkspaceKey, projectRowsForKey } from './profile-source.ts'
+export { normalizeWorkspaceKey } from './profile-source.ts'
 import {
   profileDigest, profileDescCacheValid, validateProfileParagraph, type ProfileLabel,
 } from './profile-llm.ts'
@@ -44,15 +45,6 @@ export interface BuiltProfileInjection {
 
 function digestText(text: string): string {
   return createHash('sha256').update(text).digest('hex').slice(0, 16)
-}
-
-/** 归一化工作区路径（去尾 /，保留根）。 */
-export function normalizeWorkspaceKey(path: string | undefined | null): string | undefined {
-  if (!path) return undefined
-  const p = String(path).trim()
-  if (!p) return undefined
-  const trimmed = p.replace(/\/+$/, '')
-  return trimmed || '/'
 }
 
 /** 用户画像注入文本（与 UI paragraph 同源：6 槽位聚合 + 手改 override + 可选 LLM 缓存）。 */
@@ -87,7 +79,7 @@ export function buildProjectProfileText(
 ): (InjectedProfileBlock & { name: string }) | null {
   const key = normalizeWorkspaceKey(scopeKey)
   if (!key) return null
-  const rows = store.activeMemories().filter((m) => !m.noise && m.scope_type === 'project' && normalizeWorkspaceKey(m.scope_key) === key)
+  const rows = projectRowsForKey(store.activeMemories().filter((m) => !m.noise), key)
   if (!rows.length) return null
   const computed = computeProjectProfile(rows, store.profileOverrides())
   if (!computed.labels.length && !computed.pits.length) return null

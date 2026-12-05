@@ -908,13 +908,18 @@ function ProfileView() {
   const [itemsExpanded, setItemsExpanded] = useState(false)
   const [ignoredOpen, setIgnoredOpen] = useState(false)
   const [ignoredList, setIgnoredList] = useState<{ group_key: string; topic: string }[]>([])
+  // #196：按 memoryId 忽略的 L2 候选（其他重要认知）
+  const [ignoredMemories, setIgnoredMemories] = useState<{ id: number; text: string }[]>([])
   async function loadItems() {
     const r = await rpc('getProfileItems', { kind: 'user' })
     if (r.ok && r.value) setItems(r.value)
   }
   async function loadIgnored() {
     const r = await rpc('getIgnoredProfileItems', {})
-    if (r.ok && r.value) setIgnoredList((r.value as any).items ?? [])
+    if (r.ok && r.value) {
+      setIgnoredList((r.value as any).items ?? [])
+      setIgnoredMemories((r.value as any).memories ?? []) // #196
+    }
   }
   async function saveItem(group: string, topic: string, value: string) {
     const r = await rpc('profileEdit', { slotKey: group, value, topic })
@@ -928,6 +933,15 @@ function ProfileView() {
   async function restoreItem(group: string, topic: string) {
     await rpc('restoreProfileItem', { group, topic })
     await loadItems(); await loadIgnored()
+  }
+  // #196：按 memoryId 忽略/恢复「其他重要认知」候选
+  async function ignoreCandidate(memoryId: number) {
+    await rpc('ignoreProfileItem', { memoryId })
+    await loadItems(); await loadProfile(); await loadIgnored()
+  }
+  async function restoreMemory(id: number) {
+    await rpc('restoreProfileItem', { memoryId: id })
+    await loadItems(); await loadProfile(); await loadIgnored()
   }
   useEffect(() => { void loadItems(); void loadIgnored() }, [])
   const [llm, setLlm] = useState<any | null>(null)
@@ -1045,9 +1059,11 @@ function ProfileView() {
           })()}
           {(() => { const all = ((items as any).items as any[]).filter((p) => !ignoredList.some((ig) => ig.group_key === p.group && (ig.topic === '' || ig.topic === p.topic)))
             return all.length > 8 ? <p style={{ margin: '6px 0' }}><button type="button" className="dsh-memory__link" onClick={() => setItemsExpanded(!itemsExpanded)}>{itemsExpanded ? '收起' : `还有 ${all.length - 8} 项 ▸`}</button></p> : null })()}
-          {ignoredList.length ? <p style={{ margin: '6px 0' }}><button type="button" className="dsh-memory__link" onClick={() => setIgnoredOpen(!ignoredOpen)}>已忽略 {ignoredList.length} 项 {ignoredOpen ? '收起' : '恢复'}</button>
-            {ignoredOpen ? ignoredList.map((ig) => <span key={`${ig.group_key}:${ig.topic}`} style={{ marginLeft: 8 }}>
-              <button type="button" className="dsh-memory__link" onClick={() => void restoreItem(ig.group_key, ig.topic)}>恢复 {ig.topic || ig.group_key}</button></span>) : null}</p> : null}
+          {(ignoredList.length + ignoredMemories.length) ? <p style={{ margin: '6px 0' }}><button type="button" className="dsh-memory__link" onClick={() => setIgnoredOpen(!ignoredOpen)}>已忽略 {ignoredList.length + ignoredMemories.length} 项 {ignoredOpen ? '收起' : '恢复'}</button>
+            {ignoredOpen ? <>{ignoredList.map((ig) => <span key={`${ig.group_key}:${ig.topic}`} style={{ marginLeft: 8 }}>
+              <button type="button" className="dsh-memory__link" onClick={() => void restoreItem(ig.group_key, ig.topic)}>恢复 {ig.topic || ig.group_key}</button></span>)}
+              {ignoredMemories.map((im) => <span key={`mem:${im.id}`} style={{ marginLeft: 8 }}>
+                <button type="button" className="dsh-memory__link" onClick={() => void restoreMemory(im.id)}>恢复 {im.text ? [...im.text].slice(0, 12).join('') + (im.text.length > 12 ? '…' : '') : '#' + im.id}</button></span>)}</> : null}</p> : null}
         </div> : <div className="dsh-memory__note">正在归纳画像…</div>}
       </div>
     </div>
@@ -1060,6 +1076,7 @@ function ProfileView() {
           <span className="dsh-memory__sv" style={{ flex: 1 }}>{o.text}</span>
           <span className="dsh-memory__cst">{o.kind}</span>
           <button type="button" className="dsh-memory__link" onClick={() => { setState({ selected: o.id }); void loadDetail(o.id) }}>详情</button>
+          <button type="button" className="dsh-memory__link" onClick={() => void ignoreCandidate(o.id)}>忽略</button>
         </div>)}
       </div>
     </div> : null}

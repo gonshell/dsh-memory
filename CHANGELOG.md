@@ -4,6 +4,18 @@
 
 ---
 
+## v0.15.1 (2026-12-05) — 画像 scope 归并 + ignored 一致性 + getProfile 画像项契约（#194/#195/#196）
+
+- **#194（P2）cwd/repo 团队约定不进画像**：项目画像统一按 `scope_key` 归并 `project+cwd+repo`（`PROFILE_PROJECT_SCOPES`/`projectRowsForKey`/`isProjectRow`，尾斜杠归一化）——`getProfile.projects` 分组、项目描述段、项目画像项、项目注入块全部共享该口径；异 key 仍隔离。用户画像 6 槽位聚合行为不变。
+- **#196（P1）忽略不生效/脏数据/候选无忽略路径**：
+  - `getProfileItems` **服务端**应用 ignored（`topic=''` 整组、否则精确 group+topic；缓存路径同样过滤），不再只靠客户端；
+  - `profileIgnoreSlot('')` 拒绝空 key；`openStore` 清理历史空 group/topic 脏行（diag `migrate/ignored-empty-cleaned`）；
+  - 「其他重要认知」支持**按 memoryId 忽略/恢复**（meta `profile_ignored_memory:<id>`）：`getProfile.other` 与 LLM 归纳输入均排除；`getIgnoredProfileItems` 增加 `memories:[{id,text}]`；客户端「其他重要认知」行加「忽略」、已忽略区可恢复；兼容旧 `group='other',topic=候选文本` 精确匹配忽略。
+- **#195（P1，契约补齐）**：`getProfile` 增加同步 `items`/`itemsSource`/`itemsDigest`——命中 `getProfileItems` 缓存时返回 LLM 归纳项（source=cache），否则同步 6 槽位降级项（source=regex-fallback），字段完整（topic/value/group/evidence_ids/confidence）；`getProfile` 仍零 LLM、保持同步；完整 LLM 归纳入口仍是 `getProfileItems`（UI 认知页调用）。typert 契约同步（getProfile/ignoreProfileItem/restoreProfileItem/getIgnoredProfileItems）。
+- **测试（TDD）**：新增 `test/profile-scope-ignore.mjs`（先红后绿）：#194 同 key project+cwd+repo 归并/异 key 隔离/注入；#196 服务端过滤/整组/空 key/旧库清理/候选 memoryId 忽略与恢复/旧文本兼容；#195 items 字段/降级与缓存契约。纳入 `npm test`/`test:all`；`profile-injection` 等既有回归全绿。
+
+---
+
 ## v0.15.0 (2026-12-05) — 画像三层重构：注入链路 + 整句截断 + 候选池回流（story #63；#191/#192/#193）
 
 - **#191（P1）画像描述段从未注入上下文**：`agent/pre-step` 新增画像注入——首轮（turn1/step1）完整注入一次，压缩为独立 `memory-inject` user message（排在记忆索引快照之后）；此后仅**每轮首 step 且画像 digest 变化**时追加更新；注入内容为 L1 描述段（用户 ≤120 字 + 当前工作区项目 ≤120 字，合计 ≤240），只注入匹配 `workingDirectory` 的那一个项目；`profileInjection: first-turn|off`（默认 first-turn）可关；预算 `userProfileBudgetChars`/`projectProfileBudgetChars`（默认 120/120，单侧 20~120）。

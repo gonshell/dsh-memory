@@ -195,6 +195,14 @@ export function createMemoryRemoteInfo() {
             desc: z.string().optional() })),
           paragraph: z.string(),
           other: z.array(z.object({ id: z.number(), text: z.string(), kind: z.string(), value_score: z.number(), updated_at: z.number() })),
+          // #195：同步画像项视图（缓存 LLM 项 or 6 槽位降级；零 LLM）
+          items: z.array(z.object({
+            topic: z.string(), value: z.string(),
+            group: z.enum(['lang', 'pkg_mgr', 'test_fw', 'formatter', 'style', 'avoid', 'other']),
+            evidence_ids: z.array(z.number()), confidence: z.enum(['strong', 'weak']), updated_at: z.number(),
+          })),
+          itemsSource: z.enum(['cache', 'regex-fallback', 'none']),
+          itemsDigest: z.string(),
         }) },
       },
       'dsh-memory/generateProfileParagraph': {
@@ -232,14 +240,16 @@ export function createMemoryRemoteInfo() {
           strictCodec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional() }).strict(), 'dsh-memory/types#GetIgnoredInputStrict') }],
         result: { mode: 'strict', typeSymbol: 'dsh-memory/types#IgnoredItemsResult', create: () => z.object({
           items: z.array(z.object({ group_key: z.string(), topic: z.string() })),
+          // #196：按 memoryId 忽略的 L2 候选（供恢复）
+          memories: z.array(z.object({ id: z.number(), text: z.string() })),
         }) },
       },
       'dsh-memory/ignoreProfileItem': {
         service: 'memoryRemote', description: 'T90: ignore a profile item by (group, topic).',
         implementation: 'ignoreProfileItem', invocation: { kind: 'direct' },
         parameters: [{ name: 'input', wire: 'input', source: 'json',
-          codec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional(), group: z.string().optional(), topic: z.string().optional() }), 'dsh-memory/types#ProfileItemKeyInput'),
-          strictCodec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional(), group: z.string().optional(), topic: z.string().optional() }).strict(), 'dsh-memory/types#ProfileItemKeyInputStrict') }],
+          codec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional(), group: z.string().optional(), topic: z.string().optional(), memoryId: z.number().optional() }), 'dsh-memory/types#ProfileItemKeyInput'),
+          strictCodec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional(), group: z.string().optional(), topic: z.string().optional(), memoryId: z.number().optional() }).strict(), 'dsh-memory/types#ProfileItemKeyInputStrict') }],
         result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ProfileItemOpResult', create: () => z.union([
           z.object({ ok: z.literal(true) }),
           z.object({ ok: z.literal(false), error: z.object({ message: z.string() }) }),
@@ -249,8 +259,8 @@ export function createMemoryRemoteInfo() {
         service: 'memoryRemote', description: 'T90: restore an ignored profile item.',
         implementation: 'restoreProfileItem', invocation: { kind: 'direct' },
         parameters: [{ name: 'input', wire: 'input', source: 'json',
-          codec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional(), group: z.string().optional(), topic: z.string().optional() }), 'dsh-memory/types#ProfileItemKeyInput2'),
-          strictCodec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional(), group: z.string().optional(), topic: z.string().optional() }).strict(), 'dsh-memory/types#ProfileItemKeyInput2Strict') }],
+          codec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional(), group: z.string().optional(), topic: z.string().optional(), memoryId: z.number().optional() }), 'dsh-memory/types#ProfileItemKeyInput2'),
+          strictCodec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional(), group: z.string().optional(), topic: z.string().optional(), memoryId: z.number().optional() }).strict(), 'dsh-memory/types#ProfileItemKeyInput2Strict') }],
         result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ProfileItemOpResult2', create: () => z.object({ ok: z.boolean() }) },
       },
       'dsh-memory/cleanupLegacyMemories': {

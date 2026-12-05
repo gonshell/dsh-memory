@@ -339,6 +339,11 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
       db.prepare("INSERT INTO meta (key, value, at) VALUES ('migrated_a_difficulty', 'true', ?) ON CONFLICT(key) DO UPDATE SET value='true'").run(Date.now())
     }
   } catch { /* fail-open */ }
+  // v0.15.1（#196）：清理历史空 group/topic 脏记录（旧 profileIgnoreSlot('')/对象形状误写）
+  try {
+    const cleaned = db.prepare("DELETE FROM profile_ignored_v2 WHERE group_key = ''").run()
+    if (Number(cleaned.changes ?? 0) > 0) diag('migrate/ignored-empty-cleaned', { n: Number(cleaned.changes) })
+  } catch { /* fail-open */ }
   // T90：profile_ignored(slot_key) → profile_ignored_v2(scope,group,topic)
   try {
     const old = db.prepare('SELECT slot_key, at FROM profile_ignored').all() as { slot_key: string; at: number }[]
@@ -994,7 +999,28 @@ export class MemoryStore {
 
   /** #181-3：旧 API（按 slotKey 整组忽略）改为写 v2 表，使其真正生效；旧表仅保留给迁移读取。 */
   ignoreSlot(slotKey: string, now = Date.now()): void {
-    this.ignoreTopic(slotKey, '', 'user', '', now)
+    // #196：空 key 不得写空记录（历史脏数据由 openStore 清理）
+    if (!String(slotKey ?? '').trim()) return
+    this.ignoreTopic(String(slotKey).trim(), '', 'user', '', now)
+  }
+
+  /** #196：按 memory id 忽略 L2 候选（meta 形式，无需新表）。 */
+  ignoredMemoryIds(): number[] {
+    const rows = this.db.prepare("SELECT key FROM meta WHERE key LIKE 'profile_ignored_memory:%'").all() as { key: string }[]
+    return rows.map((r) => Number(r.key.slice('profile_ignored_memory:'.length)))
+      .filter((n) => Number.isInteger(n) && n > 0)
+  }
+
+  ignoreMemory(id: number, now = Date.now()): void {
+    const n = Number(id)
+    if (!Number.isInteger(n) || n <= 0) return
+    this.setMeta(`profile_ignored_memory:${n}`, true, now)
+  }
+
+  restoreMemory(id: number): void {
+    const n = Number(id)
+    if (!Number.isInteger(n) || n <= 0) return
+    this.db.prepare('DELETE FROM meta WHERE key = ?').run(`profile_ignored_memory:${n}`)
   }
 
   /** T53 (SPEC §5.1): merge provenance setters. */

@@ -11,6 +11,32 @@ import { renderProjectParagraph } from './profile.ts'
 
 export interface ProfileOverrideRow { group: string; topic: string; value: string }
 
+/** #194（用户 2026-12-05 决策）：同 scope_key 的 project/cwd/repo 视为同一项目。 */
+export const PROFILE_PROJECT_SCOPES: readonly string[] = ['project', 'cwd', 'repo']
+
+/** 归一化工作区路径（去尾 /，保留根）。 */
+export function normalizeWorkspaceKey(path: string | undefined | null): string | undefined {
+  if (!path) return undefined
+  const p = String(path).trim()
+  if (!p) return undefined
+  const trimmed = p.replace(/\/+$/, '')
+  return trimmed || '/'
+}
+
+/** 判断单行是否属于指定项目（同 scope_key 的 project/cwd/repo）。 */
+export function isProjectRow(row: { scope_type?: string; scope_key?: string | null }, scopeKey: string | undefined | null): boolean {
+  const key = normalizeWorkspaceKey(scopeKey)
+  if (!key || !row.scope_key) return false
+  return PROFILE_PROJECT_SCOPES.includes(String(row.scope_type ?? '')) && normalizeWorkspaceKey(row.scope_key) === key
+}
+
+/** 过滤出属于指定项目（同 scope_key 的 project/cwd/repo）的记忆行。 */
+export function projectRowsForKey<T extends { scope_type?: string; scope_key?: string | null }>(rows: T[], scopeKey: string | undefined | null): T[] {
+  const key = normalizeWorkspaceKey(scopeKey)
+  if (!key) return []
+  return rows.filter((r) => !!r.scope_key && PROFILE_PROJECT_SCOPES.includes(String(r.scope_type ?? '')) && normalizeWorkspaceKey(r.scope_key) === key)
+}
+
 export interface ProjectProfileSource {
   labels: ProfileLabel[]
   pits: string[]
