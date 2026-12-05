@@ -4,6 +4,17 @@
 
 ---
 
+## v0.16.1 (2026-12-05) — 画像描述段禁止 UI 注记（#203）
+
+- **#203（P1）「（待确认）」UI 标记被写进模型上下文**：按用户 2026-12-05 决策统一为**一套输出**（UI 与注入所见即所得），不再拆两条渲染路径：
+  - `profile-llm` 提示词第 4 条改为「weak 用『可能/倾向』语气表达，不要加任何注释性文字」；
+  - 校验器改为**禁止**文本含「待确认」「待确定」等注记（不再强制 weak 必须带注记），旧缓存/旧 LLM 输出自动失效回退；
+  - `profile.ts` 模板兜底 weak 槽位改用「可能/倾向」措辞（如「可能偏好…」「可能用 pnpm…」），不输出任何括号注记；
+  - 弱置信输入标签由「待确定」改为「可信度较低」，避免模型照抄。
+- 覆盖：`profile-injection` 增 weak 注入无注记/无括号/过校验器断言；smoke 的旧「必须带待确认」断言更新为新口径（禁注记 + 可能措辞 + 旧缓存不复用）。
+
+---
+
 ## v0.16.0 (2026-12-05) — story#39 R5.2 画像→规则沉淀（T97~T100）
 
 - **规则提议（AC39-1/2/7）**：从 active 记忆中确定性聚簇（kind∈preference/lesson/semantic、Jaccard≥0.7），硬门=证据≥`ruleMinEvidence(3)`、跨≥`ruleMinSessions(2)` 会话、`reconstructabilityReason()===null`、denylist/rejected/冷却（`ruleCooldownDays=7`）抑制；**用户决策允许 LLM 参与提议**：只对已过硬门的簇调用 `memory-rule-propose` 生成规则行/理由，输出必须过 JSON 校验（证据 id ⊆ 簇且真实、target 白名单、单行 4~120、无 `<`/换行），失败/超时/关闭 LLM → 回退确定性模板；触发与证据始终确定性。提案含 target_file/anchor_section/op/diff(+/- 行)/reason/evidence ids；`rule_hash` 幂等。

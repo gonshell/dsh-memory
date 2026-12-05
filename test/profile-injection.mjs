@@ -241,5 +241,20 @@ const slot = (slot_key, name, value, confidence = 'strong') => ({
   h.close()
 }
 
+// ── #203：weak 槽位注入文本禁止 UI 注记/括号，用「可能/倾向」；UI 与注入同一输出 ──
+{
+  const store = M.openStore(join(root, 'weak-203.db'))
+  store.add({ text: '统一使用 pnpm 管理依赖', kind: 'preference', value_score: 0.8, source_session: 's1' })
+  const userText = M.buildUserProfileText(store, 120)?.text ?? ''
+  assert.ok(!/待确认|待确定/.test(userText), '#203: 注入文本不含「待确认/待确定」注记')
+  assert.ok(!/[（）]/.test(userText), '#203: 注入文本不含括号注记')
+  assert.ok(userText.includes('可能'), '#203: weak 用「可能」自然措辞')
+  const slots = M.renderProfileParagraph([{ slot_key: 'pkg_mgr', name: '包管理器', value: 'pnpm', evidence: [1], sessionCount: 1, latestAt: 1, confidence: 'weak', conflicts: [] }])
+  assert.ok(!/待确认|待确定/.test(slots) && !/[（）]/.test(slots), '#203: 模板兜底同样无注记')
+  assert.equal(M.validateProfileParagraph(slots, { kind: 'user', labels: [{ slot_key: 'pkg_mgr', name: '包管理器', value: 'pnpm', evidence: 1, confidence: 'weak' }] }).ok, true, '#203: 模板兜底过校验器')
+  assert.equal(M.validateProfileParagraph('可能用 pnpm 管理依赖（待确认）。', { kind: 'user', labels: [] }).ok, false, '#203: 含注记文本判无效')
+  store.close()
+}
+
 rmSync(root, { recursive: true, force: true })
 console.log('profile-injection: PASS（AC1~AC11：注入/预算/整句截断/作用域/digest/候选池/fail-open）')

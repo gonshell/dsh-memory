@@ -141,18 +141,22 @@ export function renderProfileParagraph(profile: ProfileSlot[], budget = 120): st
   const byKey = new Map(profile.map((p) => [p.slot_key, p]))
   const pkg = byKey.get('pkg_mgr')
   const avoid = byKey.get('avoid')
-  const weak = (slot?: ProfileSlot) => slot?.confidence === 'weak' ? '（待确认）' : ''
-  if (byKey.get('lang')) parts.push(`偏好${byKey.get('lang')!.value}回答${weak(byKey.get('lang'))}`)
+  // bug #203：模板兜底与 LLM 输出同一规则——weak 用「可能/倾向」自然措辞，禁止注释/括号
+  const weak = (slot?: ProfileSlot) => slot?.confidence === 'weak'
+  if (byKey.get('lang')) {
+    const l = byKey.get('lang')!
+    parts.push(`${weak(l) ? '可能' : ''}偏好${l.value}回答`)
+  }
   if (pkg) {
     const avoidTxt = avoid?.value.match(/(npm|yarn|pnpm|cargo|pip)/i)?.[1]
     const pkgText = avoidTxt && pkg.value.toLowerCase() !== avoidTxt.toLowerCase()
       ? `用 ${pkg.value}，不要用 ${avoidTxt}`
       : `用 ${pkg.value} 管理依赖`
-    parts.push(`${pkgText}${weak(pkg)}`)
+    parts.push(`${weak(pkg) ? '可能' : ''}${pkgText}`)
   }
-  if (byKey.get('test_fw')) parts.push(`测试用 ${byKey.get('test_fw')!.value}${weak(byKey.get('test_fw'))}`)
-  if (byKey.get('formatter')) parts.push(`格式化用 ${byKey.get('formatter')!.value}${weak(byKey.get('formatter'))}`)
-  if (byKey.get('style')) parts.push(`回答风格：${byKey.get('style')!.value}${weak(byKey.get('style'))}`)
+  if (byKey.get('test_fw')) parts.push(`${weak(byKey.get('test_fw')) ? '可能' : ''}测试用 ${byKey.get('test_fw')!.value}`)
+  if (byKey.get('formatter')) parts.push(`${weak(byKey.get('formatter')) ? '可能' : ''}格式化用 ${byKey.get('formatter')!.value}`)
+  if (byKey.get('style')) parts.push(`${weak(byKey.get('style')) ? '回答风格可能偏向：' : '回答风格：'}${byKey.get('style')!.value}`)
 
   // #115：空画像不得以「；」开头/低于 20 字——给一句完整、可过校验的空态文案
   if (!parts.length) return EMPTY_USER_PROFILE_TEXT

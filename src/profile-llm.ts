@@ -25,7 +25,7 @@ export const USER_DESC_SYSTEM = `你负责把「结构化画像标签」写成�
 1. 只使用给定标签里的信息，禁止添加标签之外的内容。
 2. 不要把标签机械罗列成「语言:中文；包管理:pnpm」。要写成通顺的句子。
 3. 没有值的槽位直接跳过，不要提。
-4. confidence=weak 的槽位，句末用「（待确认）」标注。
+4. 可信度不足的槽位（confidence=weak），用「可能/倾向」语气表达，不要加任何注释性文字（不要出现「待确认」「待确定」或括号注记）。
 5. 输出 1 句话，40~80 字，用「；」分隔不同主题。
 6. 禁止复述标签名/字段名（例如「包管理器使用…」「格式化工具用…」），必须写成自然短句；不要照搬输入标签文本。
 7. 只输出这一句话本身，不要引号、不要解释。
@@ -95,7 +95,7 @@ export function profileDigest(input: ProfileDescInput): string {
 
 /** DSH-18 §2.4.3 User 数据模板。 */
 export function buildUserInput(labels: ProfileLabel[]): string {
-  const lines = labels.map((l) => `- ${l.name}：${l.value}（证据 ${l.evidence} 条，${l.confidence === 'strong' ? '高可信' : '待确定'}）`)
+  const lines = labels.map((l) => `- ${l.name}：${l.value}（证据 ${l.evidence} 条，${l.confidence === 'strong' ? '高可信' : '可信度较低'}）`)
   return `【用户画像标签】\n${lines.join('\n')}\n\n请写成一句描述。`
 }
 
@@ -180,8 +180,9 @@ export function validateProfileParagraph(raw: string, input: ProfileDescInput): 
   if (len < min || len > max) return { ok: false, text, reason: `length ${len} not in ${min}~${max}` }
   const bad = fabricatedTool(text, allowedText(input))
   if (bad) return { ok: false, text, reason: `fabricated tool: ${bad}` }
-  if (input.kind === 'user' && input.labels.some((l) => l.confidence === 'weak') && !text.includes('待确认')) {
-    return { ok: false, text, reason: 'weak slot without 待确认' }
+  // bug #203：UI 与注入共用一份输出——禁止任何 UI 注记；weak 用「可能/倾向」自然措辞
+  if (text.includes('待确认') || text.includes('待确定')) {
+    return { ok: false, text, reason: 'text contains UI annotation (待确认/待确定)' }
   }
   if (input.kind === 'project' && (input.pits ?? []).length) {
     const terms = (p: string) => [...(p.toLowerCase().match(/[a-z]{2,}|[\u4e00-\u9fa5]{2}/g) ?? [])]
