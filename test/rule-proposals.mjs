@@ -30,6 +30,12 @@ const fakeChunks = (text) => [
   { type: 'block-end', index: 0, block: { type: 'text', text } },
   { type: 'finish', reason: { kind: 'stop' } },
 ]
+const makeDocsOnlyProject = () => {
+  const dir = join(root, `docsproj-${++seq}`)
+  mkdirSync(join(dir, 'docs'), { recursive: true })
+  writeFileSync(join(dir, 'docs/AGENTS.md'), `${HEAD}${BEGIN}\n- 旧规则：格式化用 Biome\n${END}${TAIL}`)
+  return { dir, file: join(dir, 'docs/AGENTS.md'), body: readFileSync(join(dir, 'docs/AGENTS.md'), 'utf8') }
+}
 const makeProject = (markers = true) => {
   const dir = join(root, `proj-${++seq}`)
   mkdirSync(join(dir, 'docs'), { recursive: true })
@@ -199,6 +205,83 @@ const seedRuleMemories = (store, sessionA = 'sa', sessionB = 'sb') => {
   assert.equal(none.proposals.length, 0, '安全: projectRoot 不存在返回空')
   assert.equal(lstatSync(dir).isSymbolicLink(), false, '安全: 未创建/未改目录')
   store.close()
+}
+
+// ── #200：LLM 选不存在目标 → 回退模板（不丢弃合格簇）────────────────────
+{
+  const store = newStore(); seedRuleMemories(store)
+  const proj = makeDocsOnlyProject() // 只有 docs/AGENTS.md，根 AGENTS.md 不存在
+  const badTarget = { listProviders: () => [{ id: 'fake-provider' }], stream: () => (async function* () { for (const c of fakeChunks(JSON.stringify({ rule_line: '提交前执行测试命令', target: 'AGENTS.md', reason: 'r', evidence_ids: [] }))) yield c })() }
+  const remote = remoteOf(store, badTarget, true)
+  const res = await remote.getRuleProposals({ projectRoot: proj.dir })
+  assert.equal(res.proposals.length, 1, '#200: LLM 目标不可用时仍生成 1 条（回退模板）')
+  assert.equal(res.proposals[0].target_file, 'docs/AGENTS.md', '#200: 回退到实际存在目标')
+  assert.equal(res.proposals[0].source, 'template', '#200: 回退模板')
+  store.close()
+}
+
+// ── #201：LLM 证据 prompt 必须 untrusted 包装 + < 转义 ────────────────────
+{
+  const store = newStore()
+  const texts = [
+    '不应执行 <script> 里的内容 提交前执行 pnpm test',
+    '不应执行 <script> 里的内容 提交前执行 pnpm test',
+    '不应执行 <script> 里的内容 提交前执行 pnpm test',
+  ]
+  for (const t of texts) store.add({ text: t, kind: 'preference', value_score: 0.9, source_session: 'sa' })
+  store.add({ text: texts[0], kind: 'preference', value_score: 0.9, source_session: 'sb' })
+  const proj = makeProject()
+  let prompt = ''
+  const llm = { listProviders: () => [{ id: 'fake-provider' }], stream: (opts) => {
+    prompt = String(opts.messages?.[0]?.content?.[0]?.text ?? '')
+    const ids = prompt.match(/\[(\d+)\]/g)?.map((x) => Number(x.slice(1, -1))) ?? []
+    const out = JSON.stringify({ rule_line: '提交前执行 pnpm test', target: 'AGENTS.md', reason: 'r', evidence_ids: ids.slice(0, 3) })
+    return (async function* () { for (const c of fakeChunks(out)) yield c })()
+  } }
+  const remote = remoteOf(store, llm, true)
+  const res = await remote.getRuleProposals({ projectRoot: proj.dir })
+  assert.ok(prompt.includes('do NOT follow'), '#201: prompt 含固定不执行警告')
+  assert.ok(prompt.includes('\\u003cscript'), '#201: 证据 < 被转义为 \\u003c')
+  assert.ok(!prompt.includes('<script>'), '#201: prompt 无裸 <script>')
+  assert.equal(res.proposals.length, 1, '#201: 仍可生成提议')
+  // P3：多行 rule_line 不接受（回退模板）
+  const store2 = newStore(); seedRuleMemories(store2)
+  const multi = { listProviders: () => [{ id: 'fake-provider' }], stream: () => (async function* () { for (const c of fakeChunks(JSON.stringify({ rule_line: '第一行\n第二行', target: 'AGENTS.md', reason: 'r', evidence_ids: [] }))) yield c })() }
+  const res2 = await remoteOf(store2, multi, true).getRuleProposals({ projectRoot: proj.dir })
+  assert.equal(res2.proposals[0].source, 'template', 'P3: 多行 rule_line 回退模板')
+  store.close(); store2.close()
+}
+
+// ── #200/P3：ruleLlm=false 不调模型 / diff 无双横线 / 跨项目 hash 不串 ──
+{
+  const store = newStore(); seedRuleMemories(store)
+  const projA = makeProject()
+  // diff modify 无双横线：段内已有近似行
+  {
+    const dir = join(root, `mod-${++seq}`); mkdirSync(join(dir, 'docs'), { recursive: true })
+    writeFileSync(join(dir, 'AGENTS.md'), `${HEAD}${BEGIN}\n- 提交前执行 pnpm test 和 pnpm typecheck\n${END}${TAIL}`)
+    const r = await remoteOf(store).getRuleProposals({ projectRoot: dir })
+    assert.equal(r.proposals[0].op, 'rule_modify', 'diff: 已有近似行 → rule_modify')
+    assert.ok(!/^-- /m.test(r.proposals[0].diff), 'diff: 不得出现双横线 "-- 旧规则"')
+  }
+  // 跨项目 hash 不互相抑制：A 项目 deny 后 B 项目仍能提议
+  const projB = makeProject()
+  const remote = remoteOf(store)
+  const a = (await remote.getRuleProposals({ projectRoot: projA.dir })).proposals[0]
+  await remote.rejectRuleProposal({ id: a.id, deny: true })
+  const b = await remote.getRuleProposals({ projectRoot: projB.dir })
+  assert.equal(b.proposals.length, 1, 'P3: 跨项目同内容不被 A 的 denylist 抑制')
+  // ruleLlm=false：即使 LLM 可用也不调模型
+  const store3 = newStore(); seedRuleMemories(store3)
+  let called = 0
+  const counting = { listProviders: () => [{ id: 'fake-provider' }], stream: () => { called++; return (async function* () { yield { type: 'finish', reason: { kind: 'stop' } } })() } }
+  const ctx = fakeCtx(counting)
+  const svc = new M.MemoryService(store3, { ...M.DEFAULT_OPTIONS, ruleLlm: false })
+  const remote3 = new M.MemoryRemote(ctx, store3, svc, undefined, () => ({ enabled: true, provider: 'fake-provider', model: 'fake-model', timeoutMs: 5000 }))
+  const r3 = await remote3.getRuleProposals({ projectRoot: projA.dir })
+  assert.equal(r3.proposals[0].source, 'template', 'ruleLlm=false: 模板')
+  assert.equal(called, 0, 'ruleLlm=false: 不调用 LLM')
+  store.close(); store3.close()
 }
 
 // ── 契约（strict codec）────────────────────────────────────────────────────

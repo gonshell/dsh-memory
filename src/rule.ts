@@ -53,9 +53,10 @@ export function normalizeRuleLine(text: string): string | null {
   return clauses[0] ?? null
 }
 
-export function ruleHash(rel: string, line: string): string {
+export function ruleHash(rel: string, line: string, projectRoot = ''): string {
   const norm = line.toLowerCase().replace(/[\s\p{P}]/gu, '')
-  return createHash('sha1').update(`${rel}|${norm}`).digest('hex')
+  // P3：hash 含 project_root，避免跨项目同内容被全局去重/denylist 抑制
+  return createHash('sha1').update(`${projectRoot}|${rel}|${norm}`).digest('hex')
 }
 
 /** 目标文件选择：白名单、存在、非软链、realpath 在 projectRoot 下、.md。 */
@@ -127,7 +128,9 @@ function buildDiff(target: RuleTarget, line: string): { op: 'rule_add' | 'rule_m
   const same = existing.find((x) => jaccard(x.replace(/^[-*]\s+/, ''), line) >= 0.7)
   const anchor = `${target.rel} › dsh-memory 标记段`
   if (same) {
-    return { op: 'rule_modify', diff: `${diffHeader(target.rel)}-${same}\n+${line}\n`, anchor }
+    // P3：段内已有行可能自带 "- " 列表符，diff 只保留一个 "-"
+    const oldLine = same.replace(/^[-*]\s+/, '')
+    return { op: 'rule_modify', diff: `${diffHeader(target.rel)}-${oldLine}\n+${line}\n`, anchor }
   }
   return { op: 'rule_add', diff: `${diffHeader(target.rel)}+${line}\n`, anchor }
 }
@@ -170,10 +173,11 @@ export async function generateRuleProposals(store: MemoryStore, opts: GenerateRu
   const clusters = clusterRuleCandidates(rows)
     .filter((c) => c.ids.length >= minEvidence && c.sessions.length >= minSessions)
     .slice(0, 10)
+  const existingTargets: string[] = [...RULE_TARGETS].filter((rel) => pickRuleTargetForRel(opts.projectRoot, rel) !== null)
   for (const cluster of clusters) {
     const templateLine = normalizeRuleLine(cluster.representative)
     if (!templateLine) continue
-    const hash = ruleHash(target.rel, templateLine)
+    const hash = ruleHash(target.rel, templateLine, target.root)
     if (store.isRuleDenylisted(hash)) continue
     const prev = store.ruleProposalByHash(hash)
     if (prev && (prev.status === 'pending' || prev.status === 'adopted')) continue
@@ -181,13 +185,20 @@ export async function generateRuleProposals(store: MemoryStore, opts: GenerateRu
     let chosen: { line: string; target: string; reason: string; evidence: number[]; source: 'llm' | 'template' } =
       { line: templateLine, target: target.rel, reason: reasonFor(cluster), evidence: cluster.ids, source: 'template' }
     if (opts.llm?.enabled && opts.llm.route) {
-      const sug: RuleLlmSuggestion | null = await induceRuleLine(opts.llm.ctx, { ids: cluster.ids, texts: cluster.texts }, [...RULE_TARGETS], opts.llm.route)
-      if (sug) chosen = { line: sug.rule_line, target: sug.target, reason: sug.reason, evidence: sug.evidence_ids, source: 'llm' }
+      const sug: RuleLlmSuggestion | null = await induceRuleLine(opts.llm.ctx, { ids: cluster.ids, texts: cluster.texts }, existingTargets, opts.llm.route)
+      // #200：LLM 选择不存在/不可用目标时回退模板（不能丢弃合格簇）
+      if (sug && existingTargets.includes(sug.target)) {
+        chosen = { line: sug.rule_line, target: sug.target, reason: sug.reason, evidence: sug.evidence_ids, source: 'llm' }
+      }
     }
     // LLM 目标可能与模板不同 → 以实际目标文件重建 diff/hash（确保 hash 与 target 一致）
-    const chosenTarget = chosen.target === target.rel ? target : pickRuleTargetForRel(opts.projectRoot, chosen.target)
-    if (!chosenTarget) continue
-    const chosenHash = ruleHash(chosenTarget.rel, chosen.line)
+    let chosenTarget = pickRuleTargetForRel(opts.projectRoot, chosen.target)
+    if (!chosenTarget) {
+      // 兜底回退模板 target/line（理论上 existingTargets 已过滤，仍防御）
+      chosen = { line: templateLine, target: target.rel, reason: reasonFor(cluster), evidence: cluster.ids, source: 'template' }
+      chosenTarget = target
+    }
+    const chosenHash = ruleHash(chosenTarget.rel, chosen.line, chosenTarget.root)
     if (store.isRuleDenylisted(chosenHash)) continue
     const prev2 = store.ruleProposalByHash(chosenHash)
     if (prev2 && (prev2.status === 'pending' || prev2.status === 'adopted')) continue
@@ -290,6 +301,7 @@ export function rollbackRuleAdopt(store: MemoryStore, batchId: string, now = Dat
 export function rejectRuleProposal(store: MemoryStore, id: number, deny = false, now = Date.now()): RuleOpResult {
   const row = store.ruleProposalById(Number(id))
   if (!row) return { ok: false, code: 'NOT_FOUND', message: '规则提议不存在' }
+  if (row.status !== 'pending') return { ok: false, code: 'ALREADY_DECIDED', message: '该提议已处理' }
   store.resolveRuleProposal(row.id, 'rejected', '', now)
   if (deny) {
     store.denylistRule(row.rule_hash, row.target_file, row.reason, now)

@@ -192,7 +192,10 @@ export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {
     projectProfileBudgetChars: clampProfileBudget(config.projectProfileBudgetChars),
     ruleMinEvidence: Math.min(20, Math.max(1, Math.round(Number(config.ruleMinEvidence ?? 3) || 3))),
     ruleMinSessions: Math.min(20, Math.max(1, Math.round(Number(config.ruleMinSessions ?? 2) || 2))),
-    ruleCooldownDays: Math.min(365, Math.max(0, Math.round(Number(config.ruleCooldownDays ?? 7) || 7))),
+    ruleCooldownDays: (() => {
+      const n = Number(config.ruleCooldownDays)
+      return Number.isFinite(n) ? Math.min(365, Math.max(0, Math.round(n))) : 7
+    })(),
     ruleLlm: config.ruleLlm !== false,
   }
 }
