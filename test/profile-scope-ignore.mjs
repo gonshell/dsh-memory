@@ -36,7 +36,8 @@ const fakeChunks = (text) => [
     { text: '项目使用 SQLite 存储记忆数据', kind: 'semantic', scope_type: 'project', scope_key: '/app', value_score: 0.8 },
     { text: '测试框架统一用 Vitest', kind: 'preference', scope_type: 'cwd', scope_key: '/app/', value_score: 0.8 },
     { text: '格式化工具统一用 Biome', kind: 'preference', scope_type: 'repo', scope_key: '/app', value_score: 0.8 },
-    { text: '所有接口必须写单元测试，覆盖率不低于 80%', kind: 'preference', scope_type: 'cwd', scope_key: '/app', value_score: 0.8 },
+    { text: '团队约定（用户明确说明）：所有接口必须写单元测试，测试覆盖率不低于 80%；适用范围按 /app 理解，不自动外推。', kind: 'preference', scope_type: 'cwd', scope_key: '/app', value_score: 0.8 },
+    { text: '团队约定：适用于 /app 工作区下的项目，所有提交代码前必须跑 smoke 测试；后续提交同样要求。', kind: 'preference', scope_type: 'cwd', scope_key: '/app', value_score: 0.8 },
     { text: '项目使用 FTS5 存储检索索引', kind: 'semantic', scope_type: 'cwd', scope_key: '/other', value_score: 0.8 },
   ])
   const remote = remoteOf(store)
@@ -44,10 +45,14 @@ const fakeChunks = (text) => [
   const app = (prof.projects ?? []).find((p) => p.scopeKey === '/app')
   assert.ok(app, '#194: 存在 /app 项目（project+cwd+repo 归并）')
   assert.equal((prof.projects ?? []).filter((p) => p.scopeKey === '/app').length, 1, '#194: 同 scope_key 只出现一个项目')
-  assert.equal(app.memories, 4, '#194: /app 项目记忆数 = project+cwd(+尾斜杠)+repo+约定')
+  assert.equal(app.memories, 5, '#194: /app 项目记忆数 = project+cwd(+尾斜杠)+repo+约定×2')
   assert.ok(app.desc.includes('Vitest') || app.desc.includes('Biome'), `#194: 项目描述含 cwd/repo 内容（${app.desc}）`)
   assert.ok(!app.desc.includes('FTS5'), '#194: 异 key 项目内容不混入')
   assert.ok(app.desc.includes('单元测试'), `#194: cwd 团队约定进入项目描述段（${app.desc}）`)
+  // #199：不得出现按字符硬切残句
+  assert.ok(!app.desc.includes('；适用') && !/适用$/.test(app.desc), `#199: desc 不得以「适用」半句结尾（${app.desc}）`)
+  assert.ok(!app.desc.includes('smoke 测；') && !/smoke 测$/.test(app.desc), `#199: desc 不得出现「smoke 测」残句（${app.desc}）`)
+  assert.ok(!/；[^；。]{0,2}$/.test(app.desc.trim()), `#199: desc 末句为完整子句（${app.desc}）`)
   const items = await remote.getProfileItems({ kind: 'project', scopeKey: '/app' })
   assert.ok(items.items.length >= 1, '#194: 项目画像项非空')
   const evIds = new Set(items.items.flatMap((i) => i.evidence_ids))
@@ -57,6 +62,7 @@ const fakeChunks = (text) => [
   const inj = M.buildProfileInjection(store, { cwd: '/app/', userBudgetChars: 120, projectBudgetChars: 120 })
   assert.ok(inj?.project, '#194: 注入含项目块')
   assert.ok(['SQLite', 'Vitest', 'Biome', '单元测试'].some((t) => inj.project.text.includes(t)), '#194: 项目注入含归并内容')
+  assert.ok(!inj.project.text.includes('；适用') && !inj.project.text.includes('smoke 测；'), '#199: 注入同样无残句')
   const injOther = M.buildProfileInjection(store, { cwd: '/other', userBudgetChars: 120, projectBudgetChars: 120 })
   assert.ok(injOther?.project?.text.includes('FTS5'), '#194: /other 项目独立注入自己的内容')
   assert.ok(!injOther.project.text.includes('SQLite'), '#194: /other 不混入 /app 内容')

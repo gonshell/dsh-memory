@@ -13,6 +13,7 @@
   - 「其他重要认知」支持**按 memoryId 忽略/恢复**（meta `profile_ignored_memory:<id>`）：`getProfile.other` 与 LLM 归纳输入均排除；`getIgnoredProfileItems` 增加 `memories:[{id,text}]`；客户端「其他重要认知」行加「忽略」、已忽略区可恢复；兼容旧 `group='other',topic=候选文本` 精确匹配忽略。
 - **#195（P1，契约补齐）**：`getProfile` 增加同步 `items`/`itemsSource`/`itemsDigest`——命中 `getProfileItems` 缓存时返回 LLM 归纳项（source=cache），否则同步 6 槽位降级项（source=regex-fallback），字段完整（topic/value/group/evidence_ids/confidence）；`getProfile` 仍零 LLM、保持同步；完整 LLM 归纳入口仍是 `getProfileItems`（UI 认知页调用）。typert 契约同步（getProfile/ignoreProfileItem/restoreProfileItem/getIgnoredProfileItems）。
 - **#198（P2，复审发现，批内修）ignored 缓存污染 → restore 不恢复画像项**：`getProfileItems` 原先把过滤后的可见项写入 `profile_items_cache`，ignore 期间若有记忆变化（digest 变）会缓存「缺项」结果，restore 后命中旧缓存仍缺失。修复：缓存改存**未过滤原始项**、读取时过滤；ignore/restore/ignoreSlot 删除受影响 `(kind,scope_key)` 缓存（memoryId 忽略删 user+全部 project）；补「ignore→期间新增记忆重算→restore 仍恢复」TDD 用例。顺带修复复审 P3：project ignore/restore/getIgnored `scopeKey` 归一化；旧 `profile_ignored` 空 slot 迁移后再清理（先迁移后清理）；cwd/repo 通用团队约定（含必须/一律/提交前…）进入项目模板描述段/注入；`getIgnoredProfileItems.memories` 仅 user 维度；`sanitizeProfileItems` 非法 group 归一 other。
+- **#199（P2，复审发现，批内修）cwd 团队约定按字符硬切产生残句**：`profile-source` 取约定文本时原用 `slice(0,40)`，片段进入项目模板描述段/注入，违反 #193 整句保证（复现「…80%；适用」「…smoke 测」）。修复：按「；/。/」取**完整子句**（≤60 字；无完整子句则跳过该行），不按字符切；TDD 增残句断言（desc/注入均不得出现「；适用」/「smoke 测；」/末句截断）。
 - **测试（TDD）**：新增 `test/profile-scope-ignore.mjs`（先红后绿）：#194 同 key project+cwd+repo 归并/异 key 隔离/注入；#196 服务端过滤/整组/空 key/旧库清理/候选 memoryId 忽略与恢复/旧文本兼容；#195 items 字段/降级与缓存契约。纳入 `npm test`/`test:all`；`profile-injection` 等既有回归全绿。
 
 ---

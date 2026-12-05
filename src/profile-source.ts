@@ -98,7 +98,11 @@ export function computeProjectProfile(rows: MemoryRow[], overrides: ProfileOverr
     // 已被 pkg/test/fmt 关键词覆盖的行不重复计入「约定：…」文本
     if (/(pnpm|yarn|npm|cargo|pip|poetry)/i.test(r.text) || /(vitest|jest|pytest|mocha)/i.test(r.text) || /(biome|prettier|eslint|ruff|black)/i.test(r.text)) continue
     if (!CONVENTION_RE.test(r.text)) continue
-    convTexts.push(r.text.slice(0, 40))
+    // #199：按「；/。/」取完整子句，禁止按字符硬切（残句会进入 desc/注入，破坏 #193 整句保证）
+    const clauses = r.text.split(/[；;。]/).map((x) => x.trim()).filter((x) => [...x].length >= 6)
+    const complete = clauses.find((x) => [...x].length <= 60)
+    if (!complete) continue
+    convTexts.push(complete)
     convIds.add(r.id)
   }
   if (convTexts.length) conv.push(`约定：${[...new Set(convTexts)].slice(0, 2).join('；')}`)
