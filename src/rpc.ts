@@ -391,7 +391,9 @@ export class MemoryRemote extends TypertRemoteService {
   /** T52 (SPEC §2.5): ignore one profile slot (UI × → 确认)。#189：兼容网关 input 对象。 */
   profileIgnoreSlot(inputOrKey: { slotKey?: string } | string) {
     const slotKey = String(typeof inputOrKey === 'string' ? inputOrKey : inputOrKey?.slotKey ?? '').trim()
+    if (!slotKey) return { ignored: slotKey } // #196：空 key 不写、不失效
     this.store.ignoreSlot(slotKey)
+    this.store.deleteProfileItemsCache('user', '') // #198
     return { ignored: slotKey }
   }
 
@@ -557,10 +559,11 @@ export class MemoryRemote extends TypertRemoteService {
       source = 'regex-fallback'
     }
     // #166：应用手改 override（按 group|topic 维度；fallback 项以 group 为键）
-    items = this.applyProfileOverrides(items ?? [])
-    items = this.filterIgnoredItems(items, kind, scopeKey) // #196：服务端过滤 ignored
-    this.store.setProfileItemsCache(kind, scopeKey, digest, JSON.stringify(items))
-    return { kind, scopeKey, items, source, digest, emptyState: profileItemsEmptyState(rows.length, items), promptVersion: PROFILE_ITEMS_PROMPT_VERSION }
+    // #198：缓存**原始项**（未按 ignored 过滤），读取时再过滤；避免 restore 时缓存里已缺项
+    const cacheItems = this.applyProfileOverrides(items ?? [])
+    const visibleItems = this.filterIgnoredItems(cacheItems, kind, scopeKey)
+    this.store.setProfileItemsCache(kind, scopeKey, digest, JSON.stringify(cacheItems))
+    return { kind, scopeKey, items: visibleItems, source, digest, emptyState: profileItemsEmptyState(rows.length, visibleItems), promptVersion: PROFILE_ITEMS_PROMPT_VERSION }
   }
 
   /** #196：服务端应用 ignored（topic=='' 整组；否则精确匹配 group+topic）。 */
@@ -602,16 +605,22 @@ export class MemoryRemote extends TypertRemoteService {
   /** T90：忽略/恢复画像项（按 group+topic；#196 支持 memoryId 忽略 L2 候选）。 */
   ignoreProfileItem(input: { kind?: string; scopeKey?: string; group?: string; topic?: string; memoryId?: number } = {}) {
     const scopeType = input.kind === 'project' ? 'project' : 'user'
-    const scopeKey = scopeType === 'project' ? String(input.scopeKey ?? '') : ''
+    // #194/#198：project scopeKey 归一化，保证 ignore 与读取过滤同 key
+    const scopeKey = scopeType === 'project' ? (normalizeWorkspaceKey(input.scopeKey) ?? '') : ''
     // #196：按 memory id 忽略 L2 候选（其他重要认知），优先于 group/topic
     if (input.memoryId != null) {
       this.store.ignoreMemory(Number(input.memoryId))
+      // #198：忽略改变归纳输入/可见项 → 失效缓存（user + 所有 project）
+      this.store.deleteProfileItemsCache('user', '')
+      this.store.deleteAllProjectItemsCaches()
       return { ok: true }
     }
     const group = String(input.group ?? '').trim()
     const topic = String(input.topic ?? '').trim()
     if (!group || (!topic && group.length > 20)) return { ok: false, error: { message: '参数不合法' } }
     this.store.ignoreTopic(group, topic, scopeType, scopeKey)
+    this.store.deleteProfileItemsCache(scopeType, scopeKey) // #198
+    if (scopeType === 'project') this.store.deleteAllProjectItemsCaches()
     return { ok: true }
   }
 
@@ -626,21 +635,28 @@ export class MemoryRemote extends TypertRemoteService {
   /** T90：已忽略画像项列表（供「已忽略 N 项 恢复」）。 */
   getIgnoredProfileItems(input: { kind?: string; scopeKey?: string } = {}) {
     const scopeType = input.kind === 'project' ? 'project' : 'user'
-    const scopeKey = scopeType === 'project' ? String(input.scopeKey ?? '') : ''
-    // #196：一并返回按 memory id 忽略的候选（供「已忽略 N 项」恢复）
-    const memories = this.store.ignoredMemoryIds().map((id) => ({ id, text: this.store.get(id)?.text ?? '' }))
+    const scopeKey = scopeType === 'project' ? (normalizeWorkspaceKey(input.scopeKey) ?? '') : ''
+    // #196：一并返回按 memory id 忽略的候选（供「已忽略 N 项」恢复）；L2 候选忽略仅 user 维度
+    const memories = scopeType === 'user'
+      ? this.store.ignoredMemoryIds().map((id) => ({ id, text: this.store.get(id)?.text ?? '' }))
+      : []
     return { items: this.store.ignoredTopics(scopeType, scopeKey), memories }
   }
 
   restoreProfileItem(input: { kind?: string; scopeKey?: string; group?: string; topic?: string; memoryId?: number } = {}) {
+    const scopeType = input.kind === 'project' ? 'project' : 'user'
+    const scopeKey = scopeType === 'project' ? (normalizeWorkspaceKey(input.scopeKey) ?? '') : ''
     // #196：恢复按 memory id 忽略的 L2 候选
     if (input.memoryId != null) {
       this.store.restoreMemory(Number(input.memoryId))
+      this.store.deleteProfileItemsCache('user', '')
+      this.store.deleteAllProjectItemsCaches()
       return { ok: true }
     }
-    const scopeType = input.kind === 'project' ? 'project' : 'user'
-    const scopeKey = scopeType === 'project' ? String(input.scopeKey ?? '') : ''
     this.store.restoreTopic(String(input.group ?? ''), String(input.topic ?? ''), scopeType, scopeKey)
+    // #198：restore 后必须让下一次读取重算（旧缓存可能来自被 ignore 过滤后的版本）
+    this.store.deleteProfileItemsCache(scopeType, scopeKey)
+    if (scopeType === 'project') this.store.deleteAllProjectItemsCaches()
     return { ok: true }
   }
 

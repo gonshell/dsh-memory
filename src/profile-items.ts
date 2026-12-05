@@ -137,6 +137,8 @@ export function validateProfileItems(obj: Record<string, unknown>, inputIds: Rea
 export function sanitizeProfileItems(items: ProfileItem[]): ProfileItem[] {
   return items.map((it) => ({
     ...it,
+    // P3：历史/手工缓存可能出现非法 group（strict codec 会拒），统一归 other
+    group: (ITEM_GROUPS as readonly string[]).includes(String(it.group ?? '')) ? it.group : 'other',
     topic: sanitizeLlmText(it.topic ?? '').replace(/\s+/g, ' ').trim(),
     value: sanitizeLlmText(it.value ?? '').replace(/\s+/g, ' ').trim(),
   })).filter((it) => {

@@ -36,6 +36,7 @@ const fakeChunks = (text) => [
     { text: '项目使用 SQLite 存储记忆数据', kind: 'semantic', scope_type: 'project', scope_key: '/app', value_score: 0.8 },
     { text: '测试框架统一用 Vitest', kind: 'preference', scope_type: 'cwd', scope_key: '/app/', value_score: 0.8 },
     { text: '格式化工具统一用 Biome', kind: 'preference', scope_type: 'repo', scope_key: '/app', value_score: 0.8 },
+    { text: '所有接口必须写单元测试，覆盖率不低于 80%', kind: 'preference', scope_type: 'cwd', scope_key: '/app', value_score: 0.8 },
     { text: '项目使用 FTS5 存储检索索引', kind: 'semantic', scope_type: 'cwd', scope_key: '/other', value_score: 0.8 },
   ])
   const remote = remoteOf(store)
@@ -43,9 +44,10 @@ const fakeChunks = (text) => [
   const app = (prof.projects ?? []).find((p) => p.scopeKey === '/app')
   assert.ok(app, '#194: 存在 /app 项目（project+cwd+repo 归并）')
   assert.equal((prof.projects ?? []).filter((p) => p.scopeKey === '/app').length, 1, '#194: 同 scope_key 只出现一个项目')
-  assert.equal(app.memories, 3, '#194: /app 项目记忆数 = project+cwd(+尾斜杠)+repo')
+  assert.equal(app.memories, 4, '#194: /app 项目记忆数 = project+cwd(+尾斜杠)+repo+约定')
   assert.ok(app.desc.includes('Vitest') || app.desc.includes('Biome'), `#194: 项目描述含 cwd/repo 内容（${app.desc}）`)
   assert.ok(!app.desc.includes('FTS5'), '#194: 异 key 项目内容不混入')
+  assert.ok(app.desc.includes('单元测试'), `#194: cwd 团队约定进入项目描述段（${app.desc}）`)
   const items = await remote.getProfileItems({ kind: 'project', scopeKey: '/app' })
   assert.ok(items.items.length >= 1, '#194: 项目画像项非空')
   const evIds = new Set(items.items.flatMap((i) => i.evidence_ids))
@@ -54,7 +56,7 @@ const fakeChunks = (text) => [
   assert.ok((cwdId && evIds.has(cwdId)) || (repoId && evIds.has(repoId)), '#194: 项目画像项证据含 cwd/repo 记忆')
   const inj = M.buildProfileInjection(store, { cwd: '/app/', userBudgetChars: 120, projectBudgetChars: 120 })
   assert.ok(inj?.project, '#194: 注入含项目块')
-  assert.ok(['SQLite', 'Vitest', 'Biome'].some((t) => inj.project.text.includes(t)), '#194: 项目注入含归并内容')
+  assert.ok(['SQLite', 'Vitest', 'Biome', '单元测试'].some((t) => inj.project.text.includes(t)), '#194: 项目注入含归并内容')
   const injOther = M.buildProfileInjection(store, { cwd: '/other', userBudgetChars: 120, projectBudgetChars: 120 })
   assert.ok(injOther?.project?.text.includes('FTS5'), '#194: /other 项目独立注入自己的内容')
   assert.ok(!injOther.project.text.includes('SQLite'), '#194: /other 不混入 /app 内容')
@@ -123,6 +125,36 @@ const fakeChunks = (text) => [
   const emptyLeft = reopened.db.prepare("SELECT COUNT(*) n FROM profile_ignored_v2 WHERE group_key=''").get()
   assert.equal(Number(emptyLeft.n), 0, '#196: openStore 清理空 group/topic 脏记录')
   reopened.close()
+  // #196 清理顺序：旧 profile_ignored 空 slot_key 迁移进 v2 后也必须被清掉（先迁移后清理）
+  const p2 = join(root, `old-ignored-${++seq}.db`)
+  let oldStore = M.openStore(p2)
+  oldStore.db.prepare("INSERT INTO profile_ignored (slot_key, at) VALUES ('', 1)").run()
+  oldStore.close()
+  const old2 = M.openStore(p2)
+  assert.equal(Number(old2.db.prepare("SELECT COUNT(*) n FROM profile_ignored_v2 WHERE group_key=''").get().n), 0, '#196: 旧 profile_ignored 空 slot 迁移后同样被清理')
+  old2.close()
+}
+
+// ── #198：ignore → 期间缓存刷新（新增记忆）→ restore 必须恢复 ─────────────
+{
+  const store = newStore([
+    { text: '统一使用 pnpm 管理依赖', kind: 'preference', value_score: 0.9 },
+    { text: '测试框架统一用 Vitest', kind: 'preference', value_score: 0.9 },
+    { text: '格式化工具统一用 Biome', kind: 'preference', value_score: 0.9 },
+  ])
+  const remote = remoteOf(store)
+  const first = await remote.getProfileItems({ kind: 'user' })
+  const target = first.items.find((i) => i.group === 'pkg_mgr') ?? first.items[0]
+  remote.ignoreProfileItem({ group: target.group, topic: target.topic })
+  // 期间新增记忆 → digest 变化 → getProfileItems 重算并写缓存
+  store.add({ text: '数据库统一使用 SQLite 存储', kind: 'semantic', value_score: 0.9 })
+  const during = await remote.getProfileItems({ kind: 'user' })
+  assert.ok(!during.items.some((i) => i.group === target.group && i.topic === target.topic), '#198: ignore 后不可见')
+  remote.restoreProfileItem({ group: target.group, topic: target.topic })
+  const after = await remote.getProfileItems({ kind: 'user' })
+  assert.ok(after.items.some((i) => i.group === target.group && i.topic === target.topic), '#198: 期间缓存刷新后 restore 仍能恢复（缓存存原始项）')
+  assert.ok(remote.getProfile().items.some((i) => i.group === target.group && i.topic === target.topic), '#198: getProfile.items 也恢复')
+  store.close()
 }
 
 // ── #195：getProfile().items 契约（同步缓存 or 降级）────────────────────────

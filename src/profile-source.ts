@@ -90,7 +90,22 @@ export function computeProjectProfile(rows: MemoryRow[], overrides: ProfileOverr
   if (pkgs.size) conv.push(`包管理用 ${[...pkgs.keys()].join('、')}`)
   if (tests.size) conv.push(`测试用 ${[...tests.keys()].join('、')}`)
   if (fmts.size) conv.push(`格式化用 ${[...fmts.keys()].join('、')}`)
-  if (conv.length) labels.push({ name: '团队约定', value: conv.join('、'), evidence: sum(pkgs) + sum(tests) + sum(fmts), confidence: 'strong' })
+  // #194：cwd/repo 团队约定类记忆（无 tech/pkg/test/fmt 关键词）也进入「团队约定」槽位/描述/注入
+  const CONVENTION_RE = /(必须|不得|一律|统一|禁止|不允许|约定|提交前|每次|确保|要求|规范)/
+  const convTexts: string[] = []
+  for (const r of rows) {
+    if (r.kind === 'lesson') continue // 已知陷阱走 pits
+    // 已被 pkg/test/fmt 关键词覆盖的行不重复计入「约定：…」文本
+    if (/(pnpm|yarn|npm|cargo|pip|poetry)/i.test(r.text) || /(vitest|jest|pytest|mocha)/i.test(r.text) || /(biome|prettier|eslint|ruff|black)/i.test(r.text)) continue
+    if (!CONVENTION_RE.test(r.text)) continue
+    convTexts.push(r.text.slice(0, 40))
+    convIds.add(r.id)
+  }
+  if (convTexts.length) conv.push(`约定：${[...new Set(convTexts)].slice(0, 2).join('；')}`)
+  if (conv.length) labels.push({
+    name: '团队约定', value: conv.join('、'),
+    evidence: Math.max(1, sum(pkgs) + sum(tests) + sum(fmts) + convIds.size), confidence: 'strong',
+  })
   if (pits.length) labels.push({ name: '已知陷阱', value: pits[0], evidence: pits.length, confidence: 'strong' })
 
   const labelEvidence: Record<string, number[]> = {}

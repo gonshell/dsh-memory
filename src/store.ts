@@ -339,11 +339,6 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
       db.prepare("INSERT INTO meta (key, value, at) VALUES ('migrated_a_difficulty', 'true', ?) ON CONFLICT(key) DO UPDATE SET value='true'").run(Date.now())
     }
   } catch { /* fail-open */ }
-  // v0.15.1（#196）：清理历史空 group/topic 脏记录（旧 profileIgnoreSlot('')/对象形状误写）
-  try {
-    const cleaned = db.prepare("DELETE FROM profile_ignored_v2 WHERE group_key = ''").run()
-    if (Number(cleaned.changes ?? 0) > 0) diag('migrate/ignored-empty-cleaned', { n: Number(cleaned.changes) })
-  } catch { /* fail-open */ }
   // T90：profile_ignored(slot_key) → profile_ignored_v2(scope,group,topic)
   try {
     const old = db.prepare('SELECT slot_key, at FROM profile_ignored').all() as { slot_key: string; at: number }[]
@@ -352,6 +347,11 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
       for (const r of old) ins.run('user', '', r.slot_key, '', r.at)
       db.exec('DELETE FROM profile_ignored')
     }
+  } catch { /* fail-open */ }
+  // v0.15.1（#196）：清理历史空 group/topic 脏记录（旧 profileIgnoreSlot('')/对象形状误写）
+  try {
+    const cleaned = db.prepare("DELETE FROM profile_ignored_v2 WHERE group_key = ''").run()
+    if (Number(cleaned.changes ?? 0) > 0) diag('migrate/ignored-empty-cleaned', { n: Number(cleaned.changes) })
   } catch { /* fail-open */ }
   // #125：v0.14.30 及以前 imported_sessions 存 meta JSON 数组 → 迁移到独立表（一次性）
   try {
@@ -959,6 +959,16 @@ export class MemoryStore {
       'INSERT INTO profile_items_cache (kind, scope_key, digest, items_json, at) VALUES (?, ?, ?, ?, ?) ' +
       'ON CONFLICT(kind, scope_key) DO UPDATE SET digest = excluded.digest, items_json = excluded.items_json, at = excluded.at'
     ).run(kind, scopeKey, digest, itemsJson, now)
+  }
+
+  /** #198：画像是缓存了「原始项」而非「过滤后项」；ignore/restore 时删除受影响缓存，避免污染后 restore 不回来。 */
+  deleteProfileItemsCache(kind: string, scopeKey = ''): void {
+    this.db.prepare('DELETE FROM profile_items_cache WHERE kind = ? AND scope_key = ?').run(kind, scopeKey)
+  }
+
+  /** #198：按 memoryId 忽略会影响 user 与所有 project 归纳输入 → 全删项目缓存。 */
+  deleteAllProjectItemsCaches(): void {
+    this.db.prepare("DELETE FROM profile_items_cache WHERE kind = 'project'").run()
   }
 
   /** T90：忽略项（按 scope+group+topic）。 */
