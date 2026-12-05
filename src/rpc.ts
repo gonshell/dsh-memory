@@ -60,11 +60,12 @@ export function probeLlm(ctx: unknown, llmOptions?: { enabled: boolean; provider
 }
 
 import { runConsolidation, applyConsolidationSelection, type SessionLookup, type ConsolidateSelection } from './consolidate.ts'
-import { aggregateProfile, renderProfileParagraph, renderProjectParagraph, type Profile, type ProfileSlot } from './profile.ts'
+import { aggregateProfile, applySlotOverrides, renderProfileParagraph, renderProjectParagraph, type Profile, type ProfileSlot } from './profile.ts'
+import { computeProjectProfile } from './profile-source.ts'
 import {
   selectProfileItemInput, buildProfileItemsInput, profileItemsDigest, validateProfileItems,
   mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots,
-  profileItemsEmptyState, PROFILE_ITEMS_SYSTEM, PROFILE_ITEMS_PROMPT_VERSION, sanitizeProfileItems, type ProfileItem,
+  profileItemsEmptyState, PROFILE_ITEMS_SYSTEM, PROFILE_ITEMS_PROMPT_VERSION, sanitizeProfileItems, selectOtherCandidates, type ProfileItem,
 } from './profile-items.ts'
 import { generateProfileDesc, profileDigest, profileDescCacheValid, isTemplateLikeProfileText, validateProfileParagraph, type ProfileLabel } from './profile-llm.ts'
 import { readFileSync } from 'node:fs'
@@ -265,15 +266,9 @@ export class MemoryRemote extends TypertRemoteService {
     return null
   }
 
-  /** v0.14.65 / bug #189：把手改 override 应用到 6 槽位——手改/确认按设计计 human_edited → strong。 */
+  /** v0.14.65 / bug #189：手改 override 应用（共享实现见 profile.ts applySlotOverrides）。 */
   private applySlotOverrides(slots: ProfileSlot[]): ProfileSlot[] {
-    const overrides = this.store.profileOverrides()
-    if (!overrides.length) return slots
-    return slots.map((slot) => {
-      const hit = overrides.find((o) => o.group === slot.slot_key && o.topic === '')
-        ?? overrides.find((o) => o.group === slot.slot_key)
-      return hit ? { ...slot, value: hit.value, confidence: 'strong' as const } : slot
-    })
+    return applySlotOverrides(slots, this.store.profileOverrides())
   }
 
   /** T72: 用户画像描述段输入（与 getProfile 的 6 槽位聚合完全同源）。 */
@@ -287,59 +282,13 @@ export class MemoryRemote extends TypertRemoteService {
     return { labels, template: renderProfileParagraph(slots), digest: profileDigest({ kind: 'user', labels }) }
   }
 
-  /** T72: 项目画像描述段输入（技术栈/团队约定/已知陷阱；已知陷阱必须保留）。 */
+  /** T72/T93: 项目画像描述段输入（共享 profile-source；技术栈/团队约定/已知陷阱 + 真实证据）。 */
   private projectDescSource(scopeKey: string) {
     const rows = this.store.activeMemories().filter((m) => !m.noise && m.scope_type === 'project' && m.scope_key === scopeKey)
     const name = scopeKey.split('/').filter(Boolean).pop() ?? scopeKey
-    const tech = new Map<string, number>()
-    const pkgs = new Map<string, number>()
-    const tests = new Map<string, number>()
-    const fmts = new Map<string, number>()
-    const pits: string[] = []
-    // #181-2：记录每个 label 的真实来源行，供降级画像项 evidence_ids 使用
-    const techIds = new Map<string, Set<number>>()
-    const convIds = new Set<number>()
-    const pitIds: number[] = []
-    const pushTech = (token: string, id: number) => {
-      const key = token.toLowerCase()
-      const set = techIds.get(key) ?? new Set<number>()
-      set.add(id); techIds.set(key, set)
-      const canonical = [...tech.keys()].find((k) => k.toLowerCase() === key) ?? token
-      tech.set(canonical, (tech.get(canonical) ?? 0) + 1)
-    }
-    for (const r of rows) {
-      for (const m of r.text.matchAll(/(SQLite|FTS5|Node(?:\.js)?|React|Vite|TypeScript|esbuild|Cordis)/gi)) pushTech(m[1], r.id)
-      const pkg = r.text.match(/(pnpm|yarn|npm|cargo|pip|poetry)/i); if (pkg) { pkgs.set(pkg[1], (pkgs.get(pkg[1]) ?? 0) + 1); convIds.add(r.id) }
-      const tf = r.text.match(/(vitest|jest|pytest|mocha)/i); if (tf) { tests.set(tf[1], (tests.get(tf[1]) ?? 0) + 1); convIds.add(r.id) }
-      const fmt = r.text.match(/(biome|prettier|eslint|ruff|black)/i); if (fmt) { fmts.set(fmt[1], (fmts.get(fmt[1]) ?? 0) + 1); convIds.add(r.id) }
-      if (r.kind === 'lesson') { pits.push(r.text.slice(0, 120)); pitIds.push(r.id) }
-    }
-    const sum = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0)
-    const labels: ProfileLabel[] = []
-    if (tech.size) labels.push({ name: '技术栈', value: [...tech.keys()].join('、'), evidence: sum(tech), confidence: 'strong' })
-    const conv: string[] = []
-    if (pkgs.size) conv.push(`包管理用 ${[...pkgs.keys()].join('、')}`)
-    if (tests.size) conv.push(`测试用 ${[...tests.keys()].join('、')}`)
-    if (fmts.size) conv.push(`格式化用 ${[...fmts.keys()].join('、')}`)
-    if (conv.length) labels.push({ name: '团队约定', value: conv.join('、'), evidence: sum(pkgs) + sum(tests) + sum(fmts), confidence: 'strong' })
-    // #123：known_pit 作为独立槽位展示（此前只进描述段，项目卡片看不到「已知陷阱」）
-    if (pits.length) labels.push({ name: '已知陷阱', value: pits[0], evidence: pits.length, confidence: 'strong' })
-    // #181-2：label → 真实行 id（技术栈按命中的 token 并集；团队约定=包/测试/格式化命中行；已知陷阱=lesson 行）
-    const labelEvidence: Record<string, number[]> = {}
-    const techTokens = [...tech.keys()].map((k) => k.toLowerCase())
-    labelEvidence['技术栈'] = [...new Set(techTokens.flatMap((t) => [...(techIds.get(t) ?? [])]))]
-    labelEvidence['团队约定'] = [...convIds]
-    labelEvidence['已知陷阱'] = [...new Set(pitIds)]
-    // v0.14.65：项目画像手改 override（items group='other'/topic=槽位名）同步到降级槽位与描述段
-    const overrides = this.store.profileOverrides()
-    for (const l of labels) {
-      const hit = overrides.find((o) => o.topic === l.name)
-        ?? overrides.find((o) => o.group === l.name)
-      if (hit) { l.value = hit.value; l.confidence = 'strong' }
-    }
-    const template = renderProjectParagraph(labels, pits)
-    const digest = profileDigest({ kind: 'project', scopeKey, labels, pits })
-    return { name, path: scopeKey, labels, pits, template, digest, labelEvidence }
+    const computed = computeProjectProfile(rows, this.store.profileOverrides())
+    const digest = profileDigest({ kind: 'project', scopeKey, labels: computed.labels, pits: computed.pits })
+    return { name, path: scopeKey, ...computed, digest }
   }
 
   listMemories(input: { kind?: string; tier?: string; state?: string; query?: string; page?: number; pageSize?: number; includeNoise?: boolean } = {}) {
@@ -517,13 +466,9 @@ export class MemoryRemote extends TypertRemoteService {
       ? validateProfileParagraph(userCache.text, userInput)
       : null
     const paragraph = userChecked && userChecked.ok ? userChecked.text : userTpl
-    // #142B：其他重要认知——未被 6 固定槽位覆盖的高价值记忆（用户感知「画像有更新」）
+    // #142B/T95：其他重要认知（L2 候选池）——与 profile-items.selectOtherCandidates 同口径
     const covered = userSlots.flatMap((p) => [p.value]).filter((v) => v && [...v].length >= 2)
-    const other = this.store.activeMemories()
-      .filter((m) => !m.noise && (m.kind === 'preference' || m.kind === 'lesson' || m.kind === 'semantic') && m.value_score >= 0.6)
-      .filter((m) => !covered.some((v) => m.text.includes(v)))
-      .sort((a, b) => b.updated_at - a.updated_at)
-      .slice(0, 5)
+    const other = selectOtherCandidates(this.store.activeMemories(), covered, 5)
       .map((m) => ({ id: m.id, text: m.text, kind: m.kind, value_score: m.value_score, updated_at: m.updated_at }))
     return { ...profile, user: userSlots, projects, paragraph, noiseSamples, currentWorkspace, other }
   }
@@ -536,7 +481,12 @@ export class MemoryRemote extends TypertRemoteService {
     const kind: 'user' | 'project' = input.kind === 'project' ? 'project' : 'user'
     const scopeKey = kind === 'project' ? String(input.scopeKey ?? '') : ''
     const rows = this.store.activeMemories().filter((m) => !m.noise && !m.valid_to && (kind === 'user' || m.scope_type === 'project' && m.scope_key === scopeKey))
-    const inputRows = selectProfileItemInput(rows)
+    // T95（AC8）：把 L2 候选池送入归纳输入；coveredValues 与 UI 同口径（user=6槽位/项目=项目槽位）
+    const profileForCover = aggregateProfile(rows, (slotKey) => this.store.ignoredSlots().includes(slotKey))
+    const coveredValues = kind === 'user'
+      ? this.applySlotOverrides(profileForCover.user).map((x) => x.value).filter((v) => v && [...v].length >= 2)
+      : this.projectDescSource(scopeKey).labels.map((l) => l.value).filter((v) => v && [...v].length >= 2)
+    const inputRows = selectProfileItemInput(rows, undefined, coveredValues)
     const inputIds = new Set(inputRows.map((r) => r.id))
     const digest = profileItemsDigest(inputRows, kind, scopeKey)
     const cached = this.store.getProfileItemsCache(kind, scopeKey)

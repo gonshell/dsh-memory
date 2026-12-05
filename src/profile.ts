@@ -104,8 +104,39 @@ function ensureMinLen(text: string, min: number, filler: string): string {
   return out
 }
 
-/** T64: 描述段生成（SPEC §2.4，给模型注入用）。 */
-export function renderProfileParagraph(profile: ProfileSlot[]): string {
+/**
+ * T94（story #63 AC2/AC4，治 bug #193）：按「；」整句拼接，超预算就丢弃整句，
+ * 绝不按字符 slice —— 模型读到断头话比少一句更糟。
+ */
+export function joinCompleteSentences(parts: string[], budget: number): string {
+  let out = ''
+  for (const p of parts) {
+    if (!p) continue
+    const cand = out ? `${out}；${p}` : p
+    if ([...cand].length <= budget) out = cand
+    else break
+  }
+  return out
+}
+
+/** T94：不足 20 字时追加完整兜底句（仍受预算约束）；返回不超过 budget 的完整句。 */
+function completeMinLen(text: string, budget: number, filler: string, min = 20): string {
+  let out = text.trim()
+  if (!out) return ''
+  if ([...out].length < min) {
+    const cand = `${out}；${filler}`
+    if ([...cand].length <= budget) out = cand
+  }
+  return [...out].length <= budget ? out : ''
+}
+
+/** 用户画像空态（完整句，≥20 字；#115）。 */
+export const EMPTY_USER_PROFILE_TEXT = '还没有足够证据形成用户画像，继续使用后会逐步补充偏好信息。'
+/** 项目画像空态（完整句，≥20 字；#115）。 */
+export const EMPTY_PROJECT_PROFILE_TEXT = '项目画像暂无足够记忆，后续使用中会自动补充技术栈与团队约定。'
+
+/** T64/T94: 用户画像描述段（默认预算 120 字；整句截断）。 */
+export function renderProfileParagraph(profile: ProfileSlot[], budget = 120): string {
   const parts: string[] = []
   const byKey = new Map(profile.map((p) => [p.slot_key, p]))
   const pkg = byKey.get('pkg_mgr')
@@ -124,23 +155,46 @@ export function renderProfileParagraph(profile: ProfileSlot[]): string {
   if (byKey.get('style')) parts.push(`回答风格：${byKey.get('style')!.value}${weak(byKey.get('style'))}`)
 
   // #115：空画像不得以「；」开头/低于 20 字——给一句完整、可过校验的空态文案
-  if (!parts.length) return '还没有足够证据形成用户画像，继续使用后会逐步补充偏好信息。'
-  const text = ensureMinLen(parts.join('；').slice(0, 118), 20, '；其余偏好尚待更多证据确认')
-  return [...text].slice(0, 120).join('')
+  if (!parts.length) return EMPTY_USER_PROFILE_TEXT
+  const text = joinCompleteSentences(parts, budget)
+  return completeMinLen(text, budget, '其余偏好尚待更多证据确认')
 }
 
-/** T72（DSH-18 §2.4.4）: 项目画像描述段——规则模板兜底（LLM 失败/关闭时使用）。 */
-export function renderProjectParagraph(labels: { name: string; value: string }[], pits: string[]): string {
+/** T72/T94（DSH-18 §2.4.4）: 项目画像描述段——默认 120 字、整句截断；已知陷阱优先保留。 */
+export function renderProjectParagraph(labels: { name: string; value: string }[], pits: string[], budget = 120): string {
   const by = new Map(labels.map((l) => [l.name, l.value]))
   const parts: string[] = []
   const stack = by.get('技术栈')
   if (stack) parts.push(`项目用 ${stack}`)
   const conv = by.get('团队约定')
   if (conv) parts.push(conv)
-  if (pits.length) parts.push(`注意：${pits[0]}`)
+  const pitPart = pits.length ? `注意：${pits[0]}` : ''
+  if (pitPart) parts.push(pitPart)
   // #115：空项目画像同样给完整合规文案（≥20 字、不以「；」开头）
-  if (!parts.length) return '项目画像暂无足够记忆，后续使用中会自动补充技术栈与团队约定。'
-  return ensureMinLen(parts.join('；').slice(0, 146), 20, '；该项目其它约定尚待更多记忆补充')
+  if (!parts.length) return EMPTY_PROJECT_PROFILE_TEXT
+
+  let picked = parts
+  let text = joinCompleteSentences(picked, budget)
+  // DSH-18 §2.4.4：已知陷阱必须保留 → 预算不够时先丢「团队约定」整句，再丢其它，最后至少保留陷阱
+  if (pitPart && !text.includes(pitPart)) {
+    picked = parts.filter((p) => p !== conv)
+    text = joinCompleteSentences(picked, budget)
+    if (!text.includes(pitPart) && [...pitPart].length <= budget) text = pitPart
+  }
+  return completeMinLen(text, budget, '该项目其它约定尚待更多记忆补充')
+}
+
+/** T93（bug #189 后共用）：把手改 override 应用到 6 槽位（human_edited → strong）。 */
+export function applySlotOverrides(
+  slots: ProfileSlot[],
+  overrides: { group: string; topic: string; value: string }[],
+): ProfileSlot[] {
+  if (!overrides.length) return slots
+  return slots.map((slot) => {
+    const hit = overrides.find((o) => o.group === slot.slot_key && o.topic === '')
+      ?? overrides.find((o) => o.group === slot.slot_key)
+    return hit ? { ...slot, value: hit.value, confidence: 'strong' as const } : slot
+  })
 }
 
 /** profile_ignored 表（SPEC §2.5 忽略操作）的内存态 helper（表在 store 建）。 */

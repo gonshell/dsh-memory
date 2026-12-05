@@ -29,7 +29,8 @@ import { diag } from './diag.ts'
  * the namespace and drop `inject`, causing "cannot get property without inject".
  */
 export const name = 'dsh-memory'
-export { Config }
+export { Config, resolveConfig, clampProfileBudget } from './config.ts'
+export type { MemoryConfig, MemoryOptions } from './config.ts'
 export { openStore } from './store.ts'
 export const inject = ['tools', 'connection', 'typert', 'sessions']  // rc.1 host name is plural (dsh-api-workspace-files convention)
 
@@ -427,12 +428,17 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
 export { sanitizeText, blocksToText } from './capture.ts'
 export { extractCandidates, scoreValue, reconstructabilityReason } from './extract.ts'
 export { noiseGate, looksLikeInstruction, looksLikeStatement, looksLikeQuestion } from './noise.ts'
-export { wrapUntrusted, wrapUntrustedIndex } from './service.ts'
+export { MemoryService, wrapUntrusted, wrapUntrustedIndex } from './service.ts'
+export {
+  buildProfileInjection, buildUserProfileText, buildProjectProfileText, wrapUntrustedProfile,
+  normalizeWorkspaceKey, PROFILE_WRAPPER_HEADER, PROFILE_WRAPPER_FOOTER,
+} from './profile-injection.ts'
 export { extractFileAnchors, deriveTopicAnchor } from './capture.ts'
 export { GATEWAY_METHODS, NO_ARG_METHODS } from './endpoints.ts'
 export { runConsolidation, applyConsolidationSelection } from './consolidate.ts'
 export { safeJsonArray, isUnparseableJsonArray } from './safe-json.ts'
-export { aggregateProfile, renderProfileParagraph, renderProjectParagraph, SLOTS } from './profile.ts'
+export { aggregateProfile, applySlotOverrides, joinCompleteSentences, renderProfileParagraph, renderProjectParagraph, SLOTS, EMPTY_USER_PROFILE_TEXT, EMPTY_PROJECT_PROFILE_TEXT } from './profile.ts'
+export { computeProjectProfile } from './profile-source.ts'
 export {
   profileDigest, validateProfileParagraph, buildUserInput, buildProjectInput, normalizeDesc,
   USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, generateProfileDesc, descLengthBounds, profileDescCacheValid, PROFILE_DESC_PROMPT_VERSION, templateSimilarity, isTemplateLikeProfileText, sanitizeLlmText,
@@ -448,11 +454,11 @@ export function shouldRunAutoConsolidation(total: number, anchor: number | undef
 export { decideTier, initialTier } from './tier.ts'
 export { resolveMemoryScope } from './scope.ts'
 export { reinforceStability, REINFORCE_CAP } from './decay.ts'
-export { firstTurnQuery } from './inject.ts'
+export { firstTurnQuery, registerFirstTurnInjection } from './inject.ts'
 export { MemoryRemote, probeLlm } from './rpc.ts'
 export { resolveConsolidateEnabled, resolveExtractMode, llmRuntimeState } from './llm-call.ts'
 export { decompressZstdFrames } from './history.ts'
-export { selectProfileItemInput, buildProfileItemsInput, profileItemsDigest, validateProfileItems, mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots, profileItemsEmptyState, sanitizeProfileItems, ITEM_GROUPS, PROFILE_ITEM_LIMIT, PROFILE_ITEMS_SYSTEM } from './profile-items.ts'
+export { selectProfileItemInput, selectOtherCandidates, buildProfileItemsInput, profileItemsDigest, validateProfileItems, mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots, profileItemsEmptyState, sanitizeProfileItems, ITEM_GROUPS, PROFILE_ITEM_LIMIT, PROFILE_ITEMS_SYSTEM, PROFILE_ITEMS_PROMPT_VERSION } from './profile-items.ts'
 export { validateProfileEdit } from './rpc.ts'
 export { EXTRACT_SYSTEM, validateExtraction, shouldExtractWithLlm, buildExtractInput, extractTurnMemories, toCandidates } from './llm-extract.ts'
 export { createMemoryRemoteInfo } from './typert-spec.ts'

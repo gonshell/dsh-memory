@@ -2,7 +2,7 @@
 doc: TECH-93-profile-injection
 zentao: story #63（parent #38）；bug #191/#192/#193；task T93/T94/T95/T96
 version: 目标 v0.15.0（本批）
-status: draft（待用户确认后编码）
+status: approved（用户 2026-12-05 确认；已实现，待审查）
 updated: 2026-12-05
 owner: AI-开发者
 ---
@@ -59,7 +59,7 @@ Config: {
 }
 MemoryOptions: profileInjection: 'first-turn'|'off'; userProfileBudgetChars; projectProfileBudgetChars
 DEFAULT_OPTIONS: 'first-turn', 120, 120
-resolveConfig：读取并 clamp 到 [20, 600]（越界回退默认 120 并 console 无输出，仅 diag 由 apply 记录）
+resolveConfig：读取并 clamp 到 [20, 120]（AC5 要求用户+项目合计 ≤240，单侧不可超 120；越界回退默认 120，仅 diag 由 apply 记录）
 ```
 > 配置非 volatile：改配置需重启 DSH（与 inject/indexInjectBudgetChars 一致）。
 
@@ -208,9 +208,29 @@ export function joinCompleteSentences(parts: string[], budget: number): string {
 - 回滚：代码层面单 commit 可回退；无 DB schema 变更，无迁移回滚风险；若测试期失败按流程新批次修。
 - 兼容：旧画像缓存/items 缓存因 prompt version bump 自动失效一次（LLM 可用时重算，否则模板/6 槽位降级，不报错）。
 
-## 9. 待用户确认的决策（其余按本设计执行）
+## 9. 用户确认的决策（2026-12-05）
 
-1. **L2 升格项是否也注入上下文？** 本设计：**注入仅 L1 描述段（120 字）**；L2 升格项进入「其他重要认知」画像项（UI）并参与后续归纳，但不单独注入（否则预算超 240/可信度低于 L1，与 DSH-20 三层表一致）。
-2. **注入消息形态**：独立一条 `memory-inject` user message，排在记忆索引快照之后（推荐，便于 AC1 快照验证与失败隔离）。
-3. **diag 记录画像正文**（用于 AC1 验证）：记录的是面板可见的画像描述文本（≤120+120），非记忆原文/ID（推荐）。
-4. 本批版本号 **v0.15.0**。
+1. ✅ **L2 升格项不注入上下文**：仅注入 L1 描述段；L2 进入「其他重要认知」画像项并参与后续归纳（用户确认）。
+2. ✅ **注入消息形态**：独立一条 `memory-inject` user message，排在记忆索引快照之后。
+3. ✅ **diag 记录画像正文**：`profile/inject` 记录 `user`/`project` 面板可见描述文本（≤预算），非记忆原文/ID（用户确认）。
+4. ✅ 本批版本号 **v0.15.0**。
+
+## 10. 实现落点（2026-12-05，编码完成后补充）
+
+| 文件 | 内容 |
+|---|---|
+| `src/config.ts` | `profileInjection`/`userProfileBudgetChars`/`projectProfileBudgetChars` + `clampProfileBudget`（单侧 20~120，合计硬上限 240） |
+| `src/profile.ts` | `joinCompleteSentences`、整句截断版 `renderProfileParagraph/renderProjectParagraph`（默认 120；项目陷阱优先保留）、`applySlotOverrides`、`EMPTY_*` 常量 |
+| `src/profile-source.ts`（新） | `computeProjectProfile`（技术栈/团队约定/已知陷阱 + 真实 evidence；UI 与注入共用） |
+| `src/profile-injection.ts`（新） | `buildUserProfileText`/`buildProjectProfileText`/`buildProfileInjection`/`wrapUntrustedProfile`、`normalizeWorkspaceKey`、固定警告常量；同步 DB 读 |
+| `src/inject.ts` | pre-step：首轮完整注入 + 每轮首 step digest 变化追加；独立 profile user message；fail-open + `profile/inject` diag 快照 |
+| `src/profile-items.ts` | `selectOtherCandidates`（与 UI other 同口径）、`selectProfileItemInput` 保证 L2 候选入输入、prompt v3（允许 group=other 自定义 topic） |
+| `src/rpc.ts` | `getProfile().other` 与 `getProfileItems` 输入共用共享实现；`projectDescSource` 改用 `computeProjectProfile`；`applySlotOverrides` 共用 |
+| `src/index.ts` | 导出测试/复用入口（builder/wrapper/config/hook/select 等） |
+| `test/profile-injection.mjs`（新） | AC1~AC11 全覆盖；`npm test`/`test:all` 纳入 |
+
+实现差异/补充（与初稿相比）：
+- 单侧预算 clamp 上限由 600 收紧为 **120**（否则「用户+项目合计 ≤240」在配置放大时会被破坏）。
+- 项目 `scope_key` 匹配前做 `normalizeWorkspaceKey`（去尾 `/`），避免 `/app` vs `/app/` 漏注入。
+- 注入优先使用**可过校验且不超预算的 LLM 描述缓存**，否则用整句截断模板（仍是同步读，不调 LLM）。
+- diag 记录 `user`/`project` 文本字段（面板可见描述），不是格式化后的整块文本，避免 diag 混杂 wrapper。

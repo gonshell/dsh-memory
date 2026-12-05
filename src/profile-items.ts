@@ -27,11 +27,54 @@ export interface ProfileItem {
   updated_at: number
 }
 
-/** T89：输入记忆（每条截断 200 字、最多 50 条、按 value_score 降序）。 */
-export function selectProfileItemInput(rows: MemoryRow[], limit = PROFILE_ITEMS_MAX_INPUT): MemoryRow[] {
+/**
+ * T95（story #63 AC8 / bug #192）：L2「其他重要认知」候选池。
+ * 口径与 rpc.getProfile().other 完全一致（共享本函数）：
+ * active + !noise + !valid_to + kind∈{preference,lesson,semantic} + value_score≥0.6 + 未被槽位值覆盖。
+ */
+export function selectOtherCandidates(rows: MemoryRow[], coveredValues: string[], limit = 5): MemoryRow[] {
+  const covered = coveredValues.filter((v) => v && [...v].length >= 2)
   return rows
     .filter((r) => r.state === 'active' && !r.noise && !r.valid_to)
+    .filter((r) => r.kind === 'preference' || r.kind === 'lesson' || r.kind === 'semantic')
+    .filter((r) => (r.value_score ?? 0) >= 0.6)
+    .filter((r) => !covered.some((v) => r.text.includes(v)))
+    .sort((a, b) => b.updated_at - a.updated_at)
+    .slice(0, limit)
+}
+
+/**
+ * T89/T95：输入记忆（每条截断 200 字、最多 50 条、按 value_score 降序）。
+ * T95：保证 L2 other 候选进入输入（若不足 limit 追加；已满则替换尾部非候选项），
+ * 避免高价值长尾记忆被 50 条普通记忆挤掉；返回排序把 other 候选放后段便于阅读。
+ */
+export function selectProfileItemInput(
+  rows: MemoryRow[],
+  limit = PROFILE_ITEMS_MAX_INPUT,
+  coveredValues?: string[],
+): MemoryRow[] {
+  const active = rows.filter((r) => r.state === 'active' && !r.noise && !r.valid_to)
+  const normal = [...active]
     .sort((a, b) => (b.value_score ?? 0) - (a.value_score ?? 0) || b.updated_at - a.updated_at)
+    .slice(0, limit)
+  // coveredValues 未提供时按 6 槽位现算（与 UI 同源；rpc 调用会显式传入）
+  const covered = coveredValues ?? aggregateProfile(active, () => false).user
+    .map((s) => s.value).filter((v) => v && [...v].length >= 2)
+  const others = selectOtherCandidates(active, covered, 5)
+  const otherIds = new Set(others.map((r) => r.id))
+  const chosen = new Map<number, MemoryRow>(normal.map((r) => [r.id, r]))
+  for (const o of others) {
+    if (chosen.has(o.id)) continue
+    if (chosen.size < limit) { chosen.set(o.id, o); continue }
+    // 已满：从尾部替换一个非 other 候选项（确定性）
+    for (let i = normal.length - 1; i >= 0; i--) {
+      const victim = normal[i]
+      if (!otherIds.has(victim.id) && chosen.has(victim.id)) { chosen.delete(victim.id); chosen.set(o.id, o); break }
+    }
+  }
+  return [...chosen.values()]
+    .sort((a, b) => (otherIds.has(a.id) ? 1 : 0) - (otherIds.has(b.id) ? 1 : 0)
+      || (b.value_score ?? 0) - (a.value_score ?? 0) || b.updated_at - a.updated_at)
     .slice(0, limit)
 }
 
@@ -49,7 +92,7 @@ export function profileItemsDigest(rows: MemoryRow[], kind: string, scopeKey = '
     .digest('hex').slice(0, 16)
 }
 
-export const PROFILE_ITEMS_PROMPT_VERSION = 2
+export const PROFILE_ITEMS_PROMPT_VERSION = 3
 
 export const PROFILE_ITEMS_SYSTEM = `你负责从「记忆清单」归纳出用户/项目画像项，供 AI 助手在回答前阅读。
 
@@ -60,7 +103,8 @@ export const PROFILE_ITEMS_SYSTEM = `你负责从「记忆清单」归纳出用�
 4. evidence_ids 必须是清单里真实存在的 id，至少 1 个；不要把不存在的 id 写进来。
 5. 重复主题合并成一项；同一主题以最新/证据最多的为准。
 6. 没有可归纳的内容就输出空数组。
-7. 只输出 JSON，不要解释、不要代码块：
+7. 清单中不属于 6 个兼容分组的主题，若值得长期记住，可归入 group=other，topic 用 2~12 字自定义词（如「API约定」「数据库操作」）；不要因为不在固定分组就丢弃。
+8. 只输出 JSON，不要解释、不要代码块：
 {"items":[{"topic":"主数据库","value":"PostgreSQL","group":"other","evidence_ids":[12,18],"confidence":"strong"}]}
 最多 ${PROFILE_ITEM_LIMIT} 项，宁缺毋滥。`
 

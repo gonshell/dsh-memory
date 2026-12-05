@@ -28,6 +28,11 @@ export const Config = z.object({
   llmTimeoutMs: z.number(),
   /** T86/T88（DSH-18 §2.13）：记忆抽取方式——llm（默认，失败降级）| regex（仅规则）。 */
   extractMode: z.union([z.const('llm'), z.const('regex')]).default('llm'),
+  /** T93（story #63 AC5）：画像注入时机——first-turn（默认，首轮+digest 变化追加）| off。 */
+  profileInjection: z.union([z.const('first-turn'), z.const('off')]).default('first-turn'),
+  /** T93/T94（AC2/AC4/AC5）：画像注入字符预算，默认 120/120（合计 ≤240）。 */
+  userProfileBudgetChars: z.number().default(120),
+  projectProfileBudgetChars: z.number().default(120),
 })
 
 /** 读取 volatile 布尔字段（T76/#109）。 */
@@ -83,6 +88,11 @@ export interface MemoryConfig {
   llmTimeoutMs?: number
   /** T86/T88：llm=LLM 抽取（失败降级 regex）；regex=仅规则。 */
   extractMode?: 'llm' | 'regex'
+  /** T93（story #63 AC5）：画像注入时机；默认 first-turn。 */
+  profileInjection?: 'first-turn' | 'off'
+  /** T93/T94：用户/项目画像注入字符预算（默认 120/120）。 */
+  userProfileBudgetChars?: number
+  projectProfileBudgetChars?: number
 }
 
 export interface MemoryOptions {
@@ -105,6 +115,11 @@ export interface MemoryOptions {
   llmModel?: string
   llmTimeoutMs: number
   extractMode: 'llm' | 'regex'
+  /** T93：画像注入时机（AC5）。 */
+  profileInjection: 'first-turn' | 'off'
+  /** T93/T94：画像注入字符预算（AC2/AC4/AC5）。 */
+  userProfileBudgetChars: number
+  projectProfileBudgetChars: number
 }
 
 export const DEFAULT_OPTIONS: MemoryOptions = {
@@ -124,6 +139,15 @@ export const DEFAULT_OPTIONS: MemoryOptions = {
   llmConsolidate: false,
   llmTimeoutMs: 5000,
   extractMode: 'llm',
+  profileInjection: 'first-turn',
+  userProfileBudgetChars: 120,
+  projectProfileBudgetChars: 120,
+}
+
+/** T93/T94：单画像预算 clamp（非法值回退 120；范围 20~120——AC5 要求用户+项目合计 ≤240，单侧不可超过 120）。 */
+export function clampProfileBudget(v: unknown): number {
+  const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : 120
+  return Math.min(120, Math.max(20, n))
 }
 
 export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {
@@ -146,5 +170,8 @@ export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {
     llmModel: readVolatileString(config.llmModel),
     llmTimeoutMs: config.llmTimeoutMs ?? DEFAULT_OPTIONS.llmTimeoutMs,
     extractMode: config.extractMode ?? DEFAULT_OPTIONS.extractMode,
+    profileInjection: config.profileInjection === 'off' ? 'off' : DEFAULT_OPTIONS.profileInjection,
+    userProfileBudgetChars: clampProfileBudget(config.userProfileBudgetChars),
+    projectProfileBudgetChars: clampProfileBudget(config.projectProfileBudgetChars),
   }
 }

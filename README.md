@@ -10,6 +10,7 @@ A standalone [Cordis](https://github.com/cordiverse/cordis) plugin for **DeepSee
 - **Retention**: three tiers (S/M/L), forgetting curve `R(t)`, reinforcement only when a memory is actually used, soft-delete + audit + rollback.
 - **Recall**: first-turn index injection with byte budget, keyword search (FTS5), explain/why-this-memory diagnostics.
 - **Profile**: user & project profiles aggregated into slots, with optional LLM-written descriptions and template fallback.
+- **Profile injection**: first-turn untrusted profile snapshot (≤120 user + ≤120 current-project chars; whole-sentence truncation; digest-based updates; no LLM in the hook).
 - **Consolidation**: verify / merge / anchor / archive pipeline; optional LLM for verify, merge, topic anchor and noise (5s timeout, JSON validation, anti-fabrication, graceful fallback).
 - **Anchor navigation**: file/topic anchors, inline editing with optimistic lock + audit + rollback.
 - **History import (R7)**: scan historical DSH sessions (platform `sessionPersistence` first, `node:zlib` zstd fallback), preview → import → progress → undo.
@@ -46,6 +47,9 @@ Add to the `dsh-memory` entry in `~/.dsh/profiles/web/cordis.patch.yml`:
     llmTimeoutMs: 5000
     topK: 4
     injectBudgetChars: 4000
+    profileInjection: first-turn   # first-turn | off
+    userProfileBudgetChars: 120    # 20~120（用户+项目合计 ≤240）
+    projectProfileBudgetChars: 120
     forgetThreshold: 0.2
 ```
 
@@ -57,8 +61,8 @@ LLM routing follows the DSH default model unless you pin `llmProvider` / `llmMod
 pnpm install
 npx tsc -p tsconfig.json && npx tsc -p tsconfig.client.json
 pnpm build
-pnpm test            # smoke + render-xss
-pnpm test:all        # + noise-gate + profile-aggregate
+pnpm test            # smoke + render-xss + migration + profile-injection
+pnpm test:all        # + noise-gate + profile-aggregate + profile-injection
 pnpm preflight        # 发布前检查（tgz/空库/测试残留）
 ```
 

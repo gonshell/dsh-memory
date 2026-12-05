@@ -4,6 +4,17 @@
 
 ---
 
+## v0.15.0 (2026-12-05) — 画像三层重构：注入链路 + 整句截断 + 候选池回流（story #63；#191/#192/#193）
+
+- **#191（P1）画像描述段从未注入上下文**：`agent/pre-step` 新增画像注入——首轮（turn1/step1）完整注入一次，压缩为独立 `memory-inject` user message（排在记忆索引快照之后）；此后仅**每轮首 step 且画像 digest 变化**时追加更新；注入内容为 L1 描述段（用户 ≤120 字 + 当前工作区项目 ≤120 字，合计 ≤240），只注入匹配 `workingDirectory` 的那一个项目；`profileInjection: first-turn|off`（默认 first-turn）可关；预算 `userProfileBudgetChars`/`projectProfileBudgetChars`（默认 120/120，单侧 20~120）。
+- **#192（P2）「其他重要认知」无回流路径**：新增共享 `selectOtherCandidates`（active+!noise+kind∈{preference,lesson,semantic}+value≥0.6+未被槽位覆盖，与 UI `getProfile().other` 完全同口径）；`selectProfileItemInput` 保证 L2 候选进入 LLM 归纳输入（不足 50 追加、满 50 替换尾部非候选），`PROFILE_ITEMS_PROMPT_VERSION` 2→3 并允许 `group=other` + 自定义 topic，使长尾记忆可升格为画像项。
+- **#193（P2）描述段硬截断残句**：`renderProfileParagraph`/`renderProjectParagraph` 改为**按「；」整句拼接、超预算丢弃整句**（默认 120 字；项目溢出时优先保留「已知陷阱」、先丢团队约定），彻底去掉 `slice(0,118)`/`slice(0,146)`；空态文案（#115）保留。
+- **安全/降级（AC6/AC9/AC11）**：注入按规则 5 做 untrusted 包装（固定警告 + `<`→`\u003c` 转义 + 内容预算 + 不执行指令 + 「与当轮用户明确指令冲突时以用户为准」）；钩子内**零 LLM/零网络**（同步 DB 读 + 纯函数）；画像构建失败 fail-open 不阻塞会话并写 diag `profile/inject-ERROR`；diag `profile/inject` 记录本次注入的画像正文（面板可见描述，非记忆原文/ID）供 AC1 验证。
+- **测试（T96）**：新增 `test/profile-injection.mjs`（AC1~AC11：注入/预算/整句截断 A/B/作用域/digest/候选池升格/fail-open），纳入 `npm test` 与 `test:all`；`renderProfileParagraph`/`renderProjectParagraph` 预算收紧后既有 profile-aggregate/画像用例全绿。
+- 已知边界：L2 升格项不单独注入（按用户确认的三层设计，仅进画像项 UI 与后续归纳）；本期不改 6 槽位定义、索引 1200 预算、untrusted 铁律。
+
+---
+
 ## v0.14.66 (2026-12-03) — #190 修复：「其他重要认知 → 详情」白屏（抽屉 item undefined 崩溃）
 
 - **#190（P1，用户真机发现）** 认知 Tab「其他重要认知」点「详情」后记忆面板整页空白：

@@ -1,0 +1,76 @@
+/**
+ * T93/T95（story #63）：画像数据源共享层。
+ *
+ * 目的：UI（rpc.getProfile / getProfileItems）、注入（profile-injection.ts）、
+ * 候选池（profile-items.ts）对「6 槽位/项目槽位」必须使用同一口径，避免
+ * 「UI 显示的候选」与「归纳/注入用的候选」是两批数据。
+ */
+import type { MemoryRow } from './store.ts'
+import type { ProfileLabel } from './profile-llm.ts'
+import { renderProjectParagraph } from './profile.ts'
+
+export interface ProfileOverrideRow { group: string; topic: string; value: string }
+
+export interface ProjectProfileSource {
+  labels: ProfileLabel[]
+  pits: string[]
+  /** label → 真实来源记忆 id（技术栈按命中 token 并集；团队约定=包/测试/格式化命中行；已知陷阱=lesson 行） */
+  labelEvidence: Record<string, number[]>
+  /** 模板描述段（已按 120 字整句截断） */
+  template: string
+}
+
+/** 手改 override 应用到「项目降级槽位」：topic/组名匹配（v0.14.65 语义，保持）。 */
+function applyProjectLabelOverrides(labels: ProfileLabel[], overrides: ProfileOverrideRow[]): void {
+  if (!overrides.length) return
+  for (const l of labels) {
+    const hit = overrides.find((o) => o.topic === l.name)
+      ?? overrides.find((o) => o.group === l.name)
+    if (hit) { l.value = hit.value; l.confidence = 'strong' }
+  }
+}
+
+/**
+ * 从项目级 active 记忆计算项目画像源（技术栈/团队约定/已知陷阱 + 真实证据 id）。
+ * 纯同步、无 IO 之外依赖；rpc.projectDescSource 与注入共用。
+ */
+export function computeProjectProfile(rows: MemoryRow[], overrides: ProfileOverrideRow[] = []): ProjectProfileSource {
+  const tech = new Map<string, number>()
+  const pkgs = new Map<string, number>()
+  const tests = new Map<string, number>()
+  const fmts = new Map<string, number>()
+  const pits: string[] = []
+  const techIds = new Map<string, Set<number>>()
+  const convIds = new Set<number>()
+  const pitIds: number[] = []
+  const pushTech = (token: string, id: number) => {
+    const key = token.toLowerCase()
+    const set = techIds.get(key) ?? new Set<number>()
+    set.add(id); techIds.set(key, set)
+    const canonical = [...tech.keys()].find((k) => k.toLowerCase() === key) ?? token
+    tech.set(canonical, (tech.get(canonical) ?? 0) + 1)
+  }
+  for (const r of rows) {
+    for (const m of r.text.matchAll(/(SQLite|FTS5|Node(?:\.js)?|React|Vite|TypeScript|esbuild|Cordis)/gi)) pushTech(m[1], r.id)
+    const pkg = r.text.match(/(pnpm|yarn|npm|cargo|pip|poetry)/i); if (pkg) { pkgs.set(pkg[1], (pkgs.get(pkg[1]) ?? 0) + 1); convIds.add(r.id) }
+    const tf = r.text.match(/(vitest|jest|pytest|mocha)/i); if (tf) { tests.set(tf[1], (tests.get(tf[1]) ?? 0) + 1); convIds.add(r.id) }
+    const fmt = r.text.match(/(biome|prettier|eslint|ruff|black)/i); if (fmt) { fmts.set(fmt[1], (fmts.get(fmt[1]) ?? 0) + 1); convIds.add(r.id) }
+    if (r.kind === 'lesson') { pits.push(r.text.slice(0, 120)); pitIds.push(r.id) }
+  }
+  const sum = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0)
+  const labels: ProfileLabel[] = []
+  if (tech.size) labels.push({ name: '技术栈', value: [...tech.keys()].join('、'), evidence: sum(tech), confidence: 'strong' })
+  const conv: string[] = []
+  if (pkgs.size) conv.push(`包管理用 ${[...pkgs.keys()].join('、')}`)
+  if (tests.size) conv.push(`测试用 ${[...tests.keys()].join('、')}`)
+  if (fmts.size) conv.push(`格式化用 ${[...fmts.keys()].join('、')}`)
+  if (conv.length) labels.push({ name: '团队约定', value: conv.join('、'), evidence: sum(pkgs) + sum(tests) + sum(fmts), confidence: 'strong' })
+  if (pits.length) labels.push({ name: '已知陷阱', value: pits[0], evidence: pits.length, confidence: 'strong' })
+
+  const labelEvidence: Record<string, number[]> = {}
+  labelEvidence['技术栈'] = [...new Set([...tech.keys()].flatMap((t) => [...(techIds.get(t.toLowerCase()) ?? [])]))]
+  labelEvidence['团队约定'] = [...convIds]
+  labelEvidence['已知陷阱'] = [...new Set(pitIds)]
+  applyProjectLabelOverrides(labels, overrides)
+  return { labels, pits, labelEvidence, template: renderProjectParagraph(labels, pits) }
+}
