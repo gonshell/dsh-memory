@@ -167,6 +167,24 @@ const seedRuleMemories = (store, sessionA = 'sa', sessionB = 'sb') => {
   assert.ok(!restored.includes('pnpm test'), 'AC39-6: 段内新规则移除')
   const again = await remote.rollbackRuleAdopt({ batchId: adopted.batchId })
   assert.equal(again.ok === true && again.alreadyRolledBack === true, true, 'AC39-6: 二次回滚幂等')
+  // #202：rule_modify 采纳必须替换旧行（旧行移除、新行写入），不能旧行残留
+  {
+    const dir = join(root, `modadopt-${++seq}`); mkdirSync(join(dir, 'docs'), { recursive: true })
+    const oldLine = '- 提交前执行 pnpm test 和 pnpm typecheck（旧）'
+    writeFileSync(join(dir, 'AGENTS.md'), `${HEAD}${BEGIN}\n${oldLine}\n${END}${TAIL}`)
+    const store3 = newStore(); seedRuleMemories(store3)
+    const remote3 = remoteOf(store3)
+    const p3 = (await remote3.getRuleProposals({ projectRoot: dir })).proposals[0]
+    assert.equal(p3.op, 'rule_modify', '#202: 生成 rule_modify')
+    const ad = await remote3.adoptRuleProposal({ id: p3.id })
+    assert.equal(ad.ok, true, '#202: modify 采纳成功')
+    const txt = readFileSync(join(dir, 'AGENTS.md'), 'utf8')
+    assert.ok(!txt.includes('（旧）'), '#202: 旧行被移除（替换生效）')
+    assert.ok(txt.includes('提交前执行 pnpm test 和 pnpm typecheck'), '#202: 新行写入')
+    assert.equal(txt.slice(0, txt.indexOf(BEGIN) + BEGIN.length), HEAD + BEGIN, '#202: 段前不变')
+    assert.ok(txt.endsWith(TAIL), '#202: 段后不变')
+    store3.close()
+  }
   store.close(); store2.close()
 }
 

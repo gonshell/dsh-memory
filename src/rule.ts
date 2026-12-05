@@ -247,11 +247,13 @@ export function adoptRuleProposal(store: MemoryStore, id: number, now = Date.now
     if (line.startsWith('+')) adds.push(line.slice(1).trim())
     else if (line.startsWith('-')) removals.push(line.slice(1).trim())
   }
+  // #202：diff 的 - 行已去列表符（显示修复），匹配段内行时两边都规范化去列表符
+  const normLine = (x: string) => x.replace(/^[-*]\s+/, '').trim()
   let lines = section.inner.split(/\r?\n/)
-  if (removals.length) lines = lines.filter((l) => !removals.includes(l.trim()))
+  if (removals.length) lines = lines.filter((l) => !removals.includes(normLine(l)))
   let inner = lines.join('\n')
   if (inner && !inner.endsWith('\n')) inner += '\n'
-  for (const a of adds) if (a && !inner.split(/\r?\n/).map((x) => x.trim()).includes(a)) inner += `${a}\n`
+  for (const a of adds) if (a && !inner.split(/\r?\n/).map(normLine).includes(normLine(a))) inner += `${a}\n`
   const newRaw = section.raw.slice(0, section.beginIdx + RULE_BEGIN.length) + inner + section.raw.slice(section.endIdx)
   const headLen = section.beginIdx + RULE_BEGIN.length
   if (newRaw.slice(0, headLen) !== section.raw.slice(0, headLen) || newRaw.slice(-(section.raw.length - section.endIdx)) !== section.raw.slice(section.endIdx)) {
