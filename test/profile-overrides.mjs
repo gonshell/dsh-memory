@@ -142,6 +142,34 @@ const seed = (store) => [
   store.close()
 }
 
+// ── #211：已忽略项不得进入描述段/注入/digest（与可见列表同源）─────────────
+{
+  const store = M.openStore(join(root, 'ignored-desc.db'))
+  store.add({ text: '团队沟通使用中文', kind: 'preference', value_score: 0.9, source_session: 's1' })
+  store.add({ text: '依赖管理统一用 pnpm', kind: 'preference', value_score: 0.9, source_session: 's2' })
+  store.add({ text: '测试用 Vitest', kind: 'preference', value_score: 0.9, source_session: 's1' })
+  const llm = llmReturning([
+    { topic: '沟通语言', value: '团队沟通使用中文', group: 'lang', confidence: 'strong' },
+    { topic: '依赖管理', value: 'pnpm', group: 'pkg_mgr', confidence: 'weak' },
+  ])
+  const remote = makeRemote(store, llm)
+  await remote.getProfileItems({ kind: 'user' })
+  const pkg = (await remote.getProfileItems({ kind: 'user' })).items.find((i) => i.group === 'pkg_mgr')
+  assert.ok(pkg, '#211: 忽略前存在 pkg_mgr 项')
+  remote.ignoreProfileItem({ group: pkg.group, topic: pkg.topic })
+  const visible = (await remote.getProfileItems({ kind: 'user' })).items
+  assert.ok(!visible.some((i) => i.group === 'pkg_mgr'), '#211: 忽略后可见列表隐藏')
+  const prof = remote.getProfile()
+  assert.ok(!prof.paragraph.includes('pnpm'), '#211: 忽略后 getProfile 描述段不含该项')
+  const inj = M.buildUserProfileText(store, 120)
+  assert.ok(inj && !inj.text.includes('pnpm'), '#211: 忽略后注入不含该项')
+  // 恢复 ignore 后重新出现
+  remote.restoreProfileItem({ group: pkg.group, topic: pkg.topic })
+  const after = remote.getProfile()
+  assert.ok(after.paragraph.includes('pnpm'), '#211: 恢复后面描述段重新包含')
+  store.close()
+}
+
 // ── UI 静态：单一列表/无独立手改分区/[手改] 标记/无[恢复] ─────────────────
 {
   const client = readFileSync(new URL('../src/client.tsx', import.meta.url), 'utf8')

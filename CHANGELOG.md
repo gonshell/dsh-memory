@@ -11,6 +11,7 @@
 - **校验**：手改项 value 必须出现在描述段（逐条），手改措辞不得含「可能/倾向/也许」；weak 允许（待确认）标注（按新 prompt）。
 - **兜底**：`renderItemsParagraph` 用画像项值生成描述（手改优先、整句截断），无 LLM 时手改值仍在描述/注入。
 - **UI**：单一列表（无分区），每项原位标 `[手改]`/`[高可信]`/`[待确认]` + 证据 + 修改；weak 另有忽略；顶部显示「共 N 项 · M 项手改」；无标签行重复/无恢复。
+- **#211（P2，复审发现，批内修）**：描述段/注入此前只过滤可见列表，未按 ignored 过滤 → 被忽略画像项仍进入描述 LLM 输入/描述段/注入。修复：`userDescSource`/`buildUserProfileText` 在构建 items 时排除 ignored memoryIds 与 `(group,topic)` ignored；存在 ignored/手改时描述兜底改用过滤后的 items 模板；新增「ignore→描述/注入不含该项→restore 回」用例。
 - **测试**：profile-overrides 增描述单一数据流用例（手改值进描述、手改变化 digest 变化/重算、无 LLM 兜底含手改）；smoke 旧 #203 prompt/注记断言更新为新 #210 口径；全量 test:all 通过。
 
 ---

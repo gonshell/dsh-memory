@@ -276,7 +276,8 @@ export class MemoryRemote extends TypertRemoteService {
 
   /** #210 重订：描述段输入源=画像项列表（LLM 原始项 + 手改），不再用 6 槽位。 */
   private userDescSource() {
-    const rows = this.store.activeMemories().filter((m) => !m.noise)
+    const ignoredIds = new Set(this.store.ignoredMemoryIds())
+    const rows = this.store.activeMemories().filter((m) => !m.noise && !ignoredIds.has(m.id))
     const profile = aggregateProfile(rows, (slotKey) => this.store.ignoredSlots().includes(slotKey))
     const slots = this.applySlotOverrides(profile.user)
     const labels: ProfileLabel[] = slots.map((p) => ({
@@ -292,12 +293,13 @@ export class MemoryRemote extends TypertRemoteService {
     } else {
       base = fallbackItemsFromSlots(rows, (k) => this.store.ignoredSlots().includes(k))
     }
-    const items = rankAndCapProfileItems(mergeManualOverrides(base, this.store.profileOverrides()))
+    const items = this.filterIgnoredItems(rankAndCapProfileItems(mergeManualOverrides(base, this.store.profileOverrides())), 'user', '')
     const memories = profileMemorySnippets(rows)
     const manual = items.some((it) => it.source === 'manual')
+    const hasIgnored = this.store.ignoredTopics('user', '').length > 0
     return {
       labels, items, memories,
-      template: manual ? renderItemsParagraph(items, 120) : renderProfileParagraph(slots),
+      template: (manual || hasIgnored) ? renderItemsParagraph(items, 120) : renderProfileParagraph(slots),
       digest: profileDigest({ kind: 'user', labels, items, memories, memoryCount: rows.length }),
       memoryCount: rows.length,
     }

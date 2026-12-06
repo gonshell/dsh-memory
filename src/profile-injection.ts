@@ -50,7 +50,8 @@ function digestText(text: string): string {
 
 /** 用户画像注入文本（#210 重订：与 UI/描述段同源=画像项列表，含手改）。 */
 export function buildUserProfileText(store: MemoryStore, budgetChars: number): InjectedProfileBlock | null {
-  const rows = store.activeMemories().filter((m) => !m.noise)
+  const ignoredIds = new Set(store.ignoredMemoryIds())
+  const rows = store.activeMemories().filter((m) => !m.noise && !ignoredIds.has(m.id))
   const profile = aggregateProfile(rows, (slotKey) => store.ignoredSlots().includes(slotKey))
   const slots = applySlotOverrides(profile.user, store.profileOverrides())
   const labels: ProfileLabel[] = slots.map((p) => ({
@@ -67,10 +68,13 @@ export function buildUserProfileText(store: MemoryStore, budgetChars: number): I
   } else {
     base = fallbackItemsFromSlots(rows, (k) => store.ignoredSlots().includes(k))
   }
+  const ignoredTopicsAll = store.ignoredTopics('user', '')
   const items = rankAndCapProfileItems(mergeManualOverrides(base, store.profileOverrides()))
+    .filter((it) => !ignoredTopicsAll.some((g) => g.group_key === it.group && (g.topic === '' || g.topic === it.topic)))
   const memories = profileMemorySnippets(rows)
   const manual = items.some((it) => it.source === 'manual')
-  const template = manual ? renderItemsParagraph(items, budgetChars) : renderProfileParagraph(slots, budgetChars)
+  const ignoredTopics = store.ignoredTopics('user', '')
+  const template = (manual || ignoredTopics.length) ? renderItemsParagraph(items, budgetChars) : renderProfileParagraph(slots, budgetChars)
   if (!template && !items.length) return null
   const digest = profileDigest({ kind: 'user', labels, items, memories, memoryCount: rows.length })
   let text = template
