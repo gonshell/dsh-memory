@@ -971,11 +971,6 @@ function ProfileView() {
   // #210：group 默认 topic（与后端 DEFAULT_TOPIC 一致）
   const DEFAULT_TOPIC: Record<string, string> = { lang: '语言偏好', pkg_mgr: '包管理器', test_fw: '测试框架', formatter: '格式化工具', style: '风格', avoid: '禁忌项', other: '其他' }
   const defaultTopic = (g: string) => DEFAULT_TOPIC[g] ?? '其他'
-  async function deleteOverride(group: string, topic: string) {
-    const r = await rpc('deleteProfileOverride', { group, topic })
-    if (r.ok) { setStrongEdit(null); await loadItems(); await loadProfile() }
-    else setState({ actionError: '恢复失败' })
-  }
   async function loadProjectItems(projects: { scopeKey: string; memories?: number }[]) {
     const next: Record<string, any> = {}
     for (const p of projects) {
@@ -1097,18 +1092,15 @@ function ProfileView() {
           <div className="dsh-memory__tx">{userDesc ?? prof?.paragraph ?? '—'}</div></div>
         {(() => {
           const all = (((items as any)?.items ?? []) as any[]).filter((p) => !ignoredList.some((ig) => ig.group_key === p.group && (ig.topic === '' || ig.topic === p.topic)))
-          const overrides = ((prof as any)?.overrides ?? []) as { group: string; topic: string; value: string }[]
-          // #210：override 与画像项对应（旧空 topic 键匹配默认 topic）
-          const matchOf = (ov: { group: string; topic: string }) => all.find((it) => it.group === ov.group && (it.topic === ov.topic || (!ov.topic && it.topic === defaultTopic(it.group))))
-          const matched = new Set<unknown>()
-          for (const ov of overrides) { const it = matchOf(ov); if (it) matched.add(`${it.group}:${it.topic}:${it.value}`) }
-          const strong = all.filter((it) => it.confidence === 'strong' && !matched.has(`${it.group}:${it.topic}:${it.value}`))
-          const weak = all.filter((it) => it.confidence === 'weak' && !matched.has(`${it.group}:${it.topic}:${it.value}`))
+          // #210 重订：合并模型——手改项已并入 all（source=manual），参与注入/排序/上限；UI 无独立分区、无[恢复]
+          const strong = all.filter((it) => it.confidence === 'strong')
+          const weak = all.filter((it) => it.confidence === 'weak')
           return <>
             <div className="dsh-memory__tagrow">
               {strong.length ? strong.map((it) => <span key={`${it.group}:${it.topic}`} className="dsh-memory__pill" title="点击修改"
                 onClick={() => setStrongEdit({ group: it.group, topic: it.topic, value: it.value })}>
                 <span className="dsh-memory__pk">{it.topic}</span><span className="dsh-memory__pv">{it.value}</span>
+                {it.source === 'manual' ? <span className="dsh-memory__cst">[手改]</span> : null}
               </span>) : <span className="dsh-memory__note">暂无高可信项</span>}
             </div>
             {strongEdit ? <div className="dsh-memory__slotrow">
@@ -1117,7 +1109,7 @@ function ProfileView() {
               <button type="button" className="dsh-memory__link" onClick={() => void saveItem(strongEdit.group, strongEdit.topic, strongEdit.value)}>确认</button>
               <button type="button" className="dsh-memory__link" onClick={() => setStrongEdit(null)}>取消</button>
             </div> : null}
-            {/* #210：待确认区只放 weak 项 */}
+            {/* #210：weak 项才进入列表（[待确认]/[忽略]）；strong 只在标签行 */}
             <div className="dsh-memory__lb" style={{ marginTop: 8 }}>待确认</div>
             {weak.length ? weak.map((p) => <div key={`${p.group}:${p.topic}:${p.value}`} className="dsh-memory__slotrow">
               <span className="dsh-memory__sk">{p.topic || defaultTopic(p.group)}</span>
@@ -1126,27 +1118,11 @@ function ProfileView() {
                   <button type="button" className="dsh-memory__link" onClick={() => void saveItem(p.group, p.topic, itemEdit.value)}>确认</button>
                   <button type="button" className="dsh-memory__link" onClick={() => setItemEdit(null)}>取消</button></>
                 : <><span className="dsh-memory__sv dsh-memory__sv-weak">{p.value}</span>
+                  <span className="dsh-memory__cst">待确认</span>
                   <span className="dsh-memory__ev">证据 {(p.evidence_ids ?? []).length} 条</span>
                   <button type="button" className="dsh-memory__link" onClick={() => setItemEdit({ group: p.group, topic: p.topic, value: p.value })}>修改</button>
                   <button type="button" className="dsh-memory__link" onClick={() => void ignoreItem(p.group, p.topic)}>忽略</button></>}
             </div>) : <p className="dsh-memory__note">暂无待确认项</p>}
-            {/* #210：已手动调整区只放 override；无法对应的单项列出 */}
-            {overrides.length ? <div style={{ marginTop: 8 }}>
-              <div className="dsh-memory__lb">已手动调整</div>
-              {overrides.map((ov) => {
-                const it = matchOf(ov)
-                const label = it ? it.topic : (ov.topic || defaultTopic(ov.group))
-                return <div key={`${ov.group}:${ov.topic}`} className="dsh-memory__slotrow">
-                  <span className="dsh-memory__sk">{label}{it ? '' : '（无法对应画像项）'}</span>
-                  <span className="dsh-memory__sv">{ov.value}</span>
-                  <span className="dsh-memory__cst">已手动调整</span>
-                  {it ? <button type="button" className="dsh-memory__link" onClick={() => setStrongEdit({ group: it.group, topic: it.topic, value: ov.value })}>修改</button> : null}
-                  <button type="button" className="dsh-memory__link" onClick={() => { setStrongEdit(null); void deleteOverride(ov.group, ov.topic) }}>{it ? '恢复' : '删除'}</button>
-                  {!it ? <button type="button" className="dsh-memory__link" onClick={() => { setStrongEdit(null); void deleteOverride(ov.group, ov.topic) }}>恢复</button> : null}
-                </div>
-              })}
-            </div> : null}
-            {all.length > strong.length + weak.length + overrides.length ? <p className="dsh-memory__note">另有 {all.length - strong.length - weak.length - overrides.length} 项已忽略/未展示</p> : null}
           </>
         })()}
           {(ignoredList.length + ignoredMemories.length) ? <p style={{ margin: '6px 0' }}><button type="button" className="dsh-memory__link" onClick={() => setIgnoredOpen(!ignoredOpen)}>已忽略 {ignoredList.length + ignoredMemories.length} 项 {ignoredOpen ? '收起' : '恢复'}</button>

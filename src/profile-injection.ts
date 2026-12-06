@@ -11,8 +11,9 @@
 import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import type { MemoryStore } from './store.ts'
-import { aggregateProfile, applySlotOverrides, renderProfileParagraph, renderProjectParagraph } from './profile.ts'
+import { aggregateProfile, applySlotOverrides, renderProfileParagraph, renderProjectParagraph, joinCompleteSentences } from './profile.ts'
 import { computeProjectProfile, normalizeWorkspaceKey, profileMemorySnippets, projectRowsForKey } from './profile-source.ts'
+import { defaultTopic } from './profile-items.ts'
 export { normalizeWorkspaceKey } from './profile-source.ts'
 import {
   profileDigest, profileDescCacheValid, validateProfileParagraph, type ProfileLabel,
@@ -70,7 +71,21 @@ export function buildUserProfileText(store: MemoryStore, budgetChars: number): I
       if (checked.ok && [...checked.text].length <= budgetChars) text = checked.text
     }
   } catch { /* fail-open：缓存异常退回模板 */ }
+  // #210：手改项参与注入——手改新主题/值不在描述中时，优先拼到注入文本（manual 优先，整句截断）
+  try {
+    const manualParts = store.profileOverrides()
+      .filter((o) => o.group && o.value)
+      .map((o) => `${o.topic || defaultTopic(o.group)}：${o.value}`)
+      .filter((part) => !text.includes(oValue(part)))
+    if (manualParts.length) text = joinCompleteSentences([...manualParts, text], budgetChars)
+  } catch { /* fail-open */ }
   return { text, digest, labels }
+}
+
+/** 从「topic：value」取 value（用于判断描述段是否已包含该手改值）。 */
+function oValue(part: string): string {
+  const i = part.indexOf('：')
+  return i >= 0 ? part.slice(i + 1) : part
 }
 
 /** 项目画像注入文本（仅 scopeKey 精确匹配；无数据返回 null，AC3）。 */

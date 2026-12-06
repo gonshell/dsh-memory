@@ -202,7 +202,7 @@ export function createMemoryRemoteInfo() {
           items: z.array(z.object({
             topic: z.string(), value: z.string(),
             group: z.enum(['lang', 'pkg_mgr', 'test_fw', 'formatter', 'style', 'avoid', 'other']),
-            evidence_ids: z.array(z.number()), confidence: z.enum(['strong', 'weak']), updated_at: z.number(),
+            evidence_ids: z.array(z.number()), confidence: z.enum(['strong', 'weak']), updated_at: z.number(), source: z.enum(['llm', 'manual']).optional(),
           })),
           itemsSource: z.enum(['cache', 'regex-fallback', 'none']),
           itemsDigest: z.string(),
@@ -229,7 +229,7 @@ export function createMemoryRemoteInfo() {
           items: z.array(z.object({
             topic: z.string(), value: z.string(),
             group: z.enum(['lang', 'pkg_mgr', 'test_fw', 'formatter', 'style', 'avoid', 'other']),
-            evidence_ids: z.array(z.number()), confidence: z.enum(['strong', 'weak']), updated_at: z.number(),
+            evidence_ids: z.array(z.number()), confidence: z.enum(['strong', 'weak']), updated_at: z.number(), source: z.enum(['llm', 'manual']).optional(),
           })),
           source: z.enum(['llm', 'cache', 'regex-fallback']), digest: z.string(),
           emptyState: z.string().nullable(), promptVersion: z.number(),

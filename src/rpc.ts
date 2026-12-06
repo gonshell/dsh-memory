@@ -65,7 +65,7 @@ import { computeProjectProfile, isProjectRow, normalizeWorkspaceKey, profileMemo
 import {
   selectProfileItemInput, buildProfileItemsInput, profileItemsDigest, validateProfileItems,
   mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots,
-  profileItemsEmptyState, PROFILE_ITEMS_SYSTEM, PROFILE_ITEMS_PROMPT_VERSION, sanitizeProfileItems, selectOtherCandidates, profileItemsTimeoutMs, defaultTopic, type ProfileItem,
+  profileItemsEmptyState, PROFILE_ITEMS_SYSTEM, PROFILE_ITEMS_PROMPT_VERSION, sanitizeProfileItems, selectOtherCandidates, profileItemsTimeoutMs, defaultTopic, mergeManualOverrides, type ProfileItem,
 } from './profile-items.ts'
 import { adoptRuleProposal, generateRuleProposals, listRuleDenylist, rejectRuleProposal, revokeRuleDenylist, rollbackRuleAdopt } from './rule.ts'
 import { generateProfileDesc, profileDigest, profileDescCacheValid, isTemplateLikeProfileText, validateProfileParagraph, type ProfileLabel } from './profile-llm.ts'
@@ -595,7 +595,7 @@ export class MemoryRemote extends TypertRemoteService {
       if (!cached) return null
       try {
         let it = sanitizeProfileItems(JSON.parse(cached.items_json) as ProfileItem[])
-        it = this.applyProfileOverrides(it)
+        it = this.mergeOverridesFor(kind, it)
         return this.filterIgnoredItems(it, kind, scopeKey)
       } catch { return null }
     })()
@@ -606,7 +606,7 @@ export class MemoryRemote extends TypertRemoteService {
         // #210：旧缓存 topic 为空时回填并写回，保证 profile_items_cache 不留空 topic
         const cleaned = JSON.stringify(items)
         if (cleaned !== cached.items_json) this.store.setProfileItemsCache(kind, scopeKey, digest, cleaned)
-        items = this.applyProfileOverrides(items)  // #180：缓存命中同样应用手改
+        items = rankAndCapProfileItems(this.mergeOverridesFor(kind, items)) // #210：合并手改项并保护不被上限截断
         items = this.filterIgnoredItems(items, kind, scopeKey) // #196：服务端也应用 ignored
         diag('profile-items/cache', { kind, scopeKey, count: items.length })
         return { kind, scopeKey, items, source: 'cache' as const, digest, emptyState: profileItemsEmptyState(rows.length, items), promptVersion: PROFILE_ITEMS_PROMPT_VERSION }
@@ -672,12 +672,12 @@ export class MemoryRemote extends TypertRemoteService {
         items = []
       }
     }
-    // #166：应用手改 override（按 group|topic 维度；fallback 项以 group 为键）
-    // #198：缓存**原始项**（未按 ignored 过滤），读取时再过滤；避免 restore 时缓存里已缺项
-    const cacheItems = this.applyProfileOverrides(items ?? [])
-    const visibleItems = this.filterIgnoredItems(cacheItems, kind, scopeKey)
+    // #198/#210：缓存**原始 LLM 项**（不含手改合并）；读取时再合并 override，保证手改永不被 LLM 覆盖
+    const baseCache = (items ?? []).map((it) => ({ ...it, source: 'llm' as const }))
+    const merged = rankAndCapProfileItems(this.mergeOverridesFor(kind, baseCache))
+    const visibleItems = this.filterIgnoredItems(merged, kind, scopeKey)
     // #204：force 失败不写缓存（上面已优先返回旧项）；force 成功/普通路径写回
-    if (!force || source === 'llm') this.store.setProfileItemsCache(kind, scopeKey, digest, JSON.stringify(cacheItems))
+    if (!force || source === 'llm') this.store.setProfileItemsCache(kind, scopeKey, digest, JSON.stringify(baseCache))
     return { kind, scopeKey, items: visibleItems, source, digest, emptyState: profileItemsEmptyState(rows.length, visibleItems), promptVersion: PROFILE_ITEMS_PROMPT_VERSION }
   }
 
@@ -747,7 +747,7 @@ export class MemoryRemote extends TypertRemoteService {
         items = rankAndCapProfileItems(fallbackItemsFromSlots(rows, ignored))
         source = 'regex-fallback'
       }
-      items = this.filterIgnoredItems(this.applyProfileOverrides(items), 'user', '')
+      items = this.filterIgnoredItems(this.mergeOverrides(items), 'user', '')
       return { items, source, digest }
     } catch {
       return { items: [], source: 'none', digest: '' }
@@ -777,14 +777,13 @@ export class MemoryRemote extends TypertRemoteService {
   }
 
   /** #166/#180：应用画像手改 override（group|topic 维度）。 */
-  /** #166/#180/#210：应用手改 override（group|topic）；旧空 topic 键仅匹配默认 topic 项。 */
-  private applyProfileOverrides(items: ProfileItem[]): ProfileItem[] {
-    return items.map((it) => {
-      const exact = this.store.getMeta(`profile_override:${it.group}|${it.topic}`)
-      const legacy = it.topic === defaultTopic(it.group) ? this.store.getMeta(`profile_override:${it.group}|`) : undefined
-      const ov = typeof exact === 'string' && exact ? exact : (typeof legacy === 'string' && legacy ? legacy : undefined)
-      return ov ? { ...it, value: ov, confidence: 'strong' as const } : it
-    })
+  /** #210：手改项合并进画像列表（替换或新建 manual 项），无独立分区；仅用户画像。 */
+  private mergeOverrides(items: ProfileItem[]): ProfileItem[] {
+    return mergeManualOverrides(items, this.store.profileOverrides())
+  }
+
+  private mergeOverridesFor(kind: 'user' | 'project', items: ProfileItem[]): ProfileItem[] {
+    return kind === 'user' ? this.mergeOverrides(items) : items
   }
 
   /** #210：恢复/删除手改 override（清除 meta，回到 LLM 归纳原值）。 */

@@ -38,6 +38,8 @@ export interface ProfileItem {
   evidence_ids: number[]
   confidence: 'strong' | 'weak'
   updated_at: number
+  /** #210：来源（手改项标记为 manual，参与注入/排序/上限保护）。 */
+  source?: 'llm' | 'manual'
 }
 
 /**
@@ -193,6 +195,35 @@ export function mergeProfileItems(items: ProfileItem[]): ProfileItem[] {
   return [...map.values()]
 }
 
+/**
+ * #210（DSH-18 §2.14.6 重订）：合并模型——LLM 归纳 ∪ 用户手改，无独立分区。
+ * - 精确 (group,topic) 命中 → 替换值/标 manual/strong；
+ * - 旧空 topic override 兼容默认 topic 项；
+ * - 找不到画像项 → 新建 manual 项（topic 用 override topic 或 group 默认名），不飘在外面；
+ * - 手改项永远不被 LLM 覆盖（merge 在 LLM 结果之后执行）。
+ */
+export function mergeManualOverrides(
+  items: ProfileItem[],
+  overrides: { group: string; topic: string; value: string; at?: number }[],
+): ProfileItem[] {
+  const out: ProfileItem[] = items.map((it) => ({ ...it, source: it.source ?? 'llm' }))
+  for (const ov of overrides) {
+    const group: ItemGroup = (ITEM_GROUPS as readonly string[]).includes(ov.group) ? ov.group as ItemGroup : 'other'
+    const topic = (ov.topic || defaultTopic(group)).trim()
+    let idx = out.findIndex((it) => it.group === group && it.topic === topic)
+    if (idx < 0 && !ov.topic) idx = out.findIndex((it) => it.group === group && it.topic === defaultTopic(group))
+    if (idx >= 0) {
+      out[idx] = { ...out[idx], value: ov.value, confidence: 'strong', source: 'manual', updated_at: Math.max(out[idx].updated_at, ov.at ?? Date.now()) }
+    } else {
+      out.push({
+        topic, value: ov.value, group, evidence_ids: [], confidence: 'strong',
+        updated_at: ov.at ?? Date.now(), source: 'manual',
+      })
+    }
+  }
+  return out
+}
+
 /** T89：confidence 由系统计算（evidence≥2 且跨会话 → strong），不信任 LLM 自报。 */
 export function computeConfidence(items: ProfileItem[], rows: MemoryRow[]): ProfileItem[] {
   const byId = new Map(rows.map((r) => [r.id, r]))
@@ -205,14 +236,22 @@ export function computeConfidence(items: ProfileItem[], rows: MemoryRow[]): Prof
 
 /** 排序 + 上限 8 + 预算 600：confidence → evidence → 新鲜度；超预算先压 value 再减条数。 */
 export function rankAndCapProfileItems(items: ProfileItem[], limit = PROFILE_ITEM_LIMIT, budgetChars = PROFILE_BUDGET_CHARS): ProfileItem[] {
-  const sorted = [...items].sort((a, b) =>
+  const manual = items.filter((it) => it.source === 'manual')
+  const llm = items.filter((it) => it.source !== 'manual').sort((a, b) =>
     (a.confidence === 'strong' ? 0 : 1) - (b.confidence === 'strong' ? 0 : 1)
     || b.evidence_ids.length - a.evidence_ids.length
     || b.updated_at - a.updated_at)
-  let kept = sorted.slice(0, limit)
+  // #210：手改项不被上限截断；LLM 项占剩余名额（manual 超限时也全保留）
+  let kept = [...manual, ...llm.slice(0, Math.max(0, limit - manual.length))]
+  if (!kept.length) kept = [...items]
   const size = (arr: ProfileItem[]) => arr.reduce((n, it) => n + [...(it.topic + it.value)].length + 12, 0)
-  if (size(kept) > budgetChars) kept = kept.map((it) => ({ ...it, value: [...it.value].slice(0, 30).join('') }))
-  while (kept.length > 1 && size(kept) > budgetChars) kept.pop()
+  // 预算不足时只压缩/丢弃 LLM 项，不动 manual
+  if (size(kept) > budgetChars) kept = kept.map((it) => it.source === 'manual' ? it : ({ ...it, value: [...it.value].slice(0, 30).join('') }))
+  while (size(kept) > budgetChars && kept.some((it) => it.source !== 'manual')) {
+    const i = kept.map((it) => it.source === 'manual').lastIndexOf(false)
+    if (i < 0) break
+    kept.splice(i, 1)
+  }
   return kept
 }
 
