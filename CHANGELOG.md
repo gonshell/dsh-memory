@@ -4,6 +4,15 @@
 
 ---
 
+## v0.16.4 (2026-12-06) — 画像项 LLM 超时改用配置 llmTimeoutMs（真机刷新失败）
+
+- **真机 dsh-harness-test 复现**：点刷新时 diag 反复 `profile-items/error: llm finish aborted`（user 与 project 均 6s 整 abort），而项目描述 LLM 正常；根因是 `getProfileItems` 硬编码 `AbortSignal.timeout(6000)`，50 条记忆/8 项在新 prompt 下 6s 不够。
+- 修复：新增 `profileItemsTimeoutMs(configured)` = `max(6s, 配置 llmTimeoutMs)`；`getProfileItems` 改用该值（测试机配置 20000 → 20s）。失败时仍保留旧缓存并返回明确原因（v0.16.3 语义不变）。
+- 测试：profile-recalc 增超时解析断言（5000→6000 保底；20000→20000 使用配置）。
+- 说明：真实浏览器点击刷新仍由用户在 dsh-harness-test/proxy 验证；本次先修真实超时原因，再部署。
+
+---
+
 ## v0.16.3 (2026-12-06) — 刷新失败误报修复（#204 真机反馈）
 
 - **真机「重算失败」误报/原因不明**：

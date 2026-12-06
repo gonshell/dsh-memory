@@ -186,6 +186,8 @@ const seedProject = (store, scopeKey = '/workspace') => [
   assert.ok(M.PROFILE_ITEMS_SYSTEM.includes('应尽量填满'), 'T101: 结尾尽量填满')
   assert.ok(!M.PROFILE_ITEMS_SYSTEM.includes('宁缺毋滥'), 'T101: 移除宁缺毋滥')
   assert.equal(M.PROFILE_ITEMS_PROMPT_VERSION, 4, 'T101: prompt 版本 4（旧缓存失效）')
+  assert.equal(M.profileItemsTimeoutMs(5000), 6000, '#204 真机: 低配置超时仍保底 6s')
+  assert.equal(M.profileItemsTimeoutMs(20000), 20000, '#204 真机: 使用配置 llmTimeoutMs（test host 20s）')
   const client = readFileSync(new URL('../src/client.tsx', import.meta.url), 'utf8')
   assert.ok(client.includes('计算中…'), '#204: 按钮重算期间显示「计算中…」')
   assert.ok(client.includes('已重算（'), '#204: 成功 toast 真实项数')

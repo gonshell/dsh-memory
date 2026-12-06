@@ -14,6 +14,12 @@ import { sanitizeLlmText } from './profile-llm.ts'
 export type ItemGroup = 'lang' | 'pkg_mgr' | 'test_fw' | 'formatter' | 'style' | 'avoid' | 'other'
 export const ITEM_GROUPS: readonly ItemGroup[] = ['lang', 'pkg_mgr', 'test_fw', 'formatter', 'style', 'avoid', 'other']
 export const PROFILE_ITEM_LIMIT = 8
+
+/** #204 真机：画像项 LLM 超时 = max(6s, 配置 llmTimeoutMs)——50 条记忆/8 项在慢模型上 6s 会 abort。 */
+export function profileItemsTimeoutMs(configured?: number): number {
+  const n = Number(configured)
+  return Math.max(6000, Number.isFinite(n) && n > 0 ? n : 0)
+}
 export const PROFILE_BUDGET_CHARS = 600
 export const PROFILE_ITEMS_MAX_INPUT = 50
 export const PROFILE_ITEMS_INPUT_CHARS = 200

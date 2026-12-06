@@ -65,7 +65,7 @@ import { computeProjectProfile, isProjectRow, normalizeWorkspaceKey, profileMemo
 import {
   selectProfileItemInput, buildProfileItemsInput, profileItemsDigest, validateProfileItems,
   mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots,
-  profileItemsEmptyState, PROFILE_ITEMS_SYSTEM, PROFILE_ITEMS_PROMPT_VERSION, sanitizeProfileItems, selectOtherCandidates, type ProfileItem,
+  profileItemsEmptyState, PROFILE_ITEMS_SYSTEM, PROFILE_ITEMS_PROMPT_VERSION, sanitizeProfileItems, selectOtherCandidates, profileItemsTimeoutMs, type ProfileItem,
 } from './profile-items.ts'
 import { adoptRuleProposal, generateRuleProposals, listRuleDenylist, rejectRuleProposal, revokeRuleDenylist, rollbackRuleAdopt } from './rule.ts'
 import { generateProfileDesc, profileDigest, profileDescCacheValid, isTemplateLikeProfileText, validateProfileParagraph, type ProfileLabel } from './profile-llm.ts'
@@ -619,7 +619,8 @@ export class MemoryRemote extends TypertRemoteService {
             provider: route.provider, model: route.model,
             system: PROFILE_ITEMS_SYSTEM,
             messages: [{ role: 'user', content: [{ type: 'text', text: buildProfileItemsInput(inputRows) }] }],
-            temperature: 0.3, maxTokens: 400, purpose: 'memory-profile-items', signal: AbortSignal.timeout(6000),
+            temperature: 0.3, maxTokens: 400, purpose: 'memory-profile-items',
+            signal: AbortSignal.timeout(profileItemsTimeoutMs(llmOpts.timeoutMs)),
           }))
           const parsed = parseJsonObject(raw)
           const rawItems = parsed && Array.isArray((parsed as { items?: unknown }).items)
