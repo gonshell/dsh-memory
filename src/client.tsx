@@ -158,8 +158,10 @@ async function loadProfile(force = false) {
   if (force) {
     const rr = await rpc('recalcProfile')
     const rv = (rr.value ?? {}) as { ok?: boolean; count?: number }
-    if (!rr.ok || !rv.ok) toast('重算失败，已保留上次结果')
-    else toast(`已重算（${rv.count ?? 0} 项）`)
+    if (!rr.ok || !rv.ok) {
+      const why = (rv as { message?: string }).message ? `（${(rv as { message?: string }).message}）` : ''
+      toast(`重算失败，已保留上次结果${why}`)
+    } else toast(`已重算（${rv.count ?? 0} 项）`)
   }
   const [prof, cfg] = await Promise.all([rpc('getProfile'), rpc('getConsolidationConfig')])
   setState({

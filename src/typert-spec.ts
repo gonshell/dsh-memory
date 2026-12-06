@@ -238,7 +238,7 @@ export function createMemoryRemoteInfo() {
         service: 'memoryRemote', description: '#204: force-recalculate profile items for user + all projects with memories (skip cache; keep old on failure).',
         implementation: 'recalcProfile', invocation: { kind: 'direct' }, parameters: [],
         result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ProfileRecalcResult', create: () => z.object({
-          ok: z.boolean(), count: z.number(), targets: z.number(), failed: z.number(),
+          ok: z.boolean(), count: z.number(), targets: z.number(), failed: z.number(), message: z.string().optional(),
         }) },
       },
       'dsh-memory/getIgnoredProfileItems': {

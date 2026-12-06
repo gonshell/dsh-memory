@@ -606,6 +606,7 @@ export class MemoryRemote extends TypertRemoteService {
       } catch { /* fall through */ }
     }
     let items: ProfileItem[] | null = null
+    let llmAnswered = false // #209：LLM 返回合法 JSON（即使 items 为空）也算成功，不是失败
     let source: 'llm' | 'regex-fallback' = 'regex-fallback'
     // #205：只要有输入记忆就必须归纳（0 条才跳过）；不再用 >=3 的宽松跳过
     if (inputRows.length > 0) {
@@ -623,6 +624,7 @@ export class MemoryRemote extends TypertRemoteService {
           const parsed = parseJsonObject(raw)
           const checked = parsed ? validateProfileItems(parsed, inputIds) : null
           if (checked) {
+            llmAnswered = true
             items = rankAndCapProfileItems(computeConfidence(mergeProfileItems(checked), inputRows))
             source = 'llm'
             diag('profile-items/llm', { kind, scopeKey, count: items.length })
@@ -632,19 +634,24 @@ export class MemoryRemote extends TypertRemoteService {
         diag('profile-items/error', { kind, scopeKey, message: err instanceof Error ? err.message : String(err) })
       }
     }
-    // #204：force 失败 → 保留上次结果（不覆盖缓存）；无旧项才退回规则
-    if (force && (!items || !items.length)) {
+    // #204：force 失败（LLM 未回答/异常/非法）→ 保留上次结果（不覆盖缓存）
+    if (force && !llmAnswered && (!items || !items.length)) {
       if (oldItems && oldItems.length) {
         return { kind, scopeKey, items: oldItems, source: 'cache' as const, digest, emptyState: profileItemsEmptyState(rows.length, oldItems), promptVersion: PROFILE_ITEMS_PROMPT_VERSION }
       }
     }
     if (!items || !items.length) {
-      // 降级：用户→6 槽位正则；项目→项目槽位（tech_stack/known_pit）（#172）
-      const fb = kind === 'project'
-        ? rankAndCapProfileItems(projectFallbackItems(this.projectDescSource(scopeKey).labels, rows, this.projectDescSource(scopeKey).labelEvidence))
-        : rankAndCapProfileItems(fallbackItemsFromSlots(rows, (k) => this.store.ignoredSlots().includes(k)))
-      items = fb
-      source = 'regex-fallback'
+      // #209：LLM 合法返回空数组也是「已回答」，force 时不回退规则/不判失败（1 条记忆项目可能确实无稳定项）
+      if (!(force && llmAnswered)) {
+        // 降级：用户→6 槽位正则；项目→项目槽位（tech_stack/known_pit）（#172）
+        const fb = kind === 'project'
+          ? rankAndCapProfileItems(projectFallbackItems(this.projectDescSource(scopeKey).labels, rows, this.projectDescSource(scopeKey).labelEvidence))
+          : rankAndCapProfileItems(fallbackItemsFromSlots(rows, (k) => this.store.ignoredSlots().includes(k)))
+        items = fb
+        source = 'regex-fallback'
+      } else {
+        items = []
+      }
     }
     // #166：应用手改 override（按 group|topic 维度；fallback 项以 group 为键）
     // #198：缓存**原始项**（未按 ignored 过滤），读取时再过滤；避免 restore 时缓存里已缺项
@@ -657,6 +664,8 @@ export class MemoryRemote extends TypertRemoteService {
 
   /** #204：手动刷新——强制重算 user + 全部有记忆项目（跳过缓存，写新 digest）；失败保留旧缓存。 */
   async recalcProfile() {
+    const llmOpts = this.currentLlm()
+    const route = llmOpts.enabled ? this.resolveLlmRoute() : null
     const rows = this.store.activeMemories().filter((m) => !m.noise && !m.valid_to)
     const targets: { kind: 'user' | 'project'; scopeKey: string }[] = []
     if (rows.length) targets.push({ kind: 'user', scopeKey: '' })
@@ -668,6 +677,14 @@ export class MemoryRemote extends TypertRemoteService {
       }
     }
     for (const k of keys) targets.push({ kind: 'project', scopeKey: k })
+    // #209：LLM 不可用时给出明确原因（而非笼统「重算失败」）
+    const baseReason = !llmOpts.enabled
+      ? 'LLM 未启用（设置页开启后重试）'
+      : !route ? '未配置可用模型' : ''
+    if (baseReason && targets.length) {
+      diag('profile-items/recalc', { targets: targets.length, count: 0, failed: targets.length, message: baseReason })
+      return { ok: false, count: 0, targets: targets.length, failed: targets.length, message: baseReason }
+    }
     let count = 0
     let failed = 0
     for (const t of targets) {
@@ -675,8 +692,11 @@ export class MemoryRemote extends TypertRemoteService {
       if (r.source === 'llm') count += r.items.length
       else failed++
     }
-    diag('profile-items/recalc', { targets: targets.length, count, failed })
-    return { ok: failed === 0, count, targets: targets.length, failed }
+    const message = failed
+      ? `${failed} 个目标未更新（LLM 异常/输出非法/超时）`
+      : undefined
+    diag('profile-items/recalc', { targets: targets.length, count, failed, message })
+    return { ok: failed === 0, count, targets: targets.length, failed, message }
   }
 
   /** #196：服务端应用 ignored（topic=='' 整组；否则精确匹配 group+topic）。 */

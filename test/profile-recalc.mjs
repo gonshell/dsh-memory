@@ -105,6 +105,33 @@ const seedProject = (store, scopeKey = '/workspace') => [
   store.close()
 }
 
+// ── #209：LLM 合法空数组 ≠ 失败；LLM 不可用/非法输出给出明确原因 ─────────
+{
+  const store = M.openStore(join(root, 'p209.db'))
+  store.add({ text: '统一使用 pnpm 管理依赖', kind: 'preference', value_score: 0.9 })
+  const sessions = { list: () => [{ id: 's1', header: { cwd: '/workspace' } }] }
+  // 合法空数组：force 应返回 source=llm/items=[]，recalc ok=true（1 条项目记忆可能确实无稳定项）
+  const empty = makeLlm(() => ({ items: [] }))
+  const remoteEmpty = makeRemote(store, empty.llm, sessions)
+  const recalcEmpty = await remoteEmpty.recalcProfile()
+  assert.equal(recalcEmpty.ok, true, '#209: LLM 合法空数组算成功（不误报重算失败）')
+  const forced = await remoteEmpty.getProfileItems({ kind: 'user', force: true })
+  assert.equal(forced.source, 'llm', '#209: 合法空数组 force 仍标记 llm')
+  assert.equal(forced.items.length, 0, '#209: 空数组不强行回退规则')
+  // 非法输出：ok=false 且 message 明确
+  const invalid = { listProviders: () => [{ id: 'fake-provider' }], stream: () => (async function* () { for (const c of fakeChunks('not json')) yield c })() }
+  const remoteInvalid = makeRemote(store, invalid, sessions)
+  const recalcInvalid = await remoteInvalid.recalcProfile()
+  assert.equal(recalcInvalid.ok, false, '#209: 非法输出重算失败')
+  assert.ok(String(recalcInvalid.message ?? '').includes('未更新'), '#209: 失败 message 明确（未更新原因）')
+  // LLM 未启用：明确提示，而不是笼统失败
+  const disabled = new M.MemoryRemote(fakeCtx(empty.llm), store, new M.MemoryService(store, M.DEFAULT_OPTIONS), sessions, () => ({ enabled: false, timeoutMs: 5000 }))
+  const recalcDisabled = await disabled.recalcProfile()
+  assert.equal(recalcDisabled.ok, false, '#209: LLM 关闭重算失败')
+  assert.ok(String(recalcDisabled.message ?? '').includes('LLM 未启用'), '#209: 失败 message 指明「LLM 未启用」')
+  store.close()
+}
+
 // ── #207：UI 描述段与注入必须同一份 LLM 输出（digest 都含 memories）──────
 {
   const store = M.openStore(join(root, 'p207.db'))
@@ -146,6 +173,7 @@ const seedProject = (store, scopeKey = '/workspace') => [
   assert.ok(client.includes('已重算（'), '#204: 成功 toast 真实项数')
   assert.ok(client.includes('重算失败，已保留上次结果'), '#204: 失败 toast')
   assert.ok(client.includes('await loadItems() // #208'), '#208: 刷新后重新加载用户画像项列表')
+  assert.ok(client.includes('rv as { message?: string }'), '#209: 失败 toast 带明确原因')
 }
 
 // ── 契约 ────────────────────────────────────────────────────────────────
