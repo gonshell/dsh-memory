@@ -195,6 +195,7 @@ export function createMemoryRemoteInfo() {
             desc: z.string().optional() })),
           paragraph: z.string(),
           currentWorkspace: z.object({ path: z.string(), name: z.string() }).nullable(),
+          overrides: z.array(z.object({ group: z.string(), topic: z.string(), value: z.string(), at: z.number() })),
           workspaces: z.array(z.object({ path: z.string(), name: z.string(), memories: z.number(), latestAt: z.number() })),
           other: z.array(z.object({ id: z.number(), text: z.string(), kind: z.string(), value_score: z.number(), updated_at: z.number() })),
           // #195：同步画像项视图（缓存 LLM 项 or 6 槽位降级；零 LLM）
@@ -340,6 +341,17 @@ export function createMemoryRemoteInfo() {
           codec: codec(() => z.object({ hash: z.string() }), 'dsh-memory/types#RuleRevokeInput'),
           strictCodec: codec(() => z.object({ hash: z.string() }).strict(), 'dsh-memory/types#RuleRevokeInputStrict') }],
         result: { mode: 'strict', typeSymbol: 'dsh-memory/types#RuleOpResult2', create: () => z.object({ ok: z.boolean() }) },
+      },
+      'dsh-memory/deleteProfileOverride': {
+        service: 'memoryRemote', description: '#210: delete a manual profile override (restore LLM value).',
+        implementation: 'deleteProfileOverride', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ group: z.string(), topic: z.string().optional() }), 'dsh-memory/types#DeleteOverrideInput'),
+          strictCodec: codec(() => z.object({ group: z.string(), topic: z.string().optional() }).strict(), 'dsh-memory/types#DeleteOverrideInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#DeleteOverrideResult', create: () => z.union([
+          z.object({ ok: z.literal(true) }),
+          z.object({ ok: z.literal(false), error: z.object({ message: z.string() }) }),
+        ]) },
       },
       'dsh-memory/cleanupLegacyMemories': {
         service: 'memoryRemote', description: 'T88 (DSH-18 §2.13): archive legacy low-value memories (soft delete + audit + rollback).',

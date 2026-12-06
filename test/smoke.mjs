@@ -796,7 +796,7 @@ const info = { descriptors: TYPERT.invocations }
 assert.equal(TYPERT.package, 'dsh-memory')
 assert.equal(TYPERT.face, 'host')
 assert.ok(reflectProvides.memoryRemote, 'memoryRemote service provided via reflect.provide')
-assert.equal(info.descriptors.length, 43) // v0.15.1 前 36 + 规则 6 + #204 recalcProfile
+assert.equal(info.descriptors.length, 44) // 36 + 规则 6 + recalc + deleteProfileOverride
 // endpoint coverage asserted via allDescriptors above
 const remote = new MemoryRemote(svc.ctx ?? { reflect: { provide: () => () => {} } }, svc.store)
 const listed = remote.listMemories({ page: 1, pageSize: 10 })
@@ -873,8 +873,8 @@ assert.deepEqual(allDescriptors, [
     'dsh-memory/setMemoryAnchor', 'dsh-memory/undoImport',
     'dsh-memory/adoptRuleProposal', 'dsh-memory/getRuleDenylist', 'dsh-memory/getRuleProposals',
     'dsh-memory/rejectRuleProposal', 'dsh-memory/revokeRuleDenylist', 'dsh-memory/rollbackRuleAdopt',
-    'dsh-memory/recalcProfile',
-].sort(), 'all 43 endpoints claimed by Typert descriptors (gateway dispatch)')
+    'dsh-memory/recalcProfile', 'dsh-memory/deleteProfileOverride',
+].sort(), 'all 44 endpoints claimed by Typert descriptors (gateway dispatch)')
 // BUG #76: single source of truth — client routing sets must equal descriptors.
 assert.deepEqual([...GATEWAY_METHODS].sort(), TYPERT.invocations.map(d => d.method).sort(), 'GATEWAY_METHODS === typert descriptors')
 assert.deepEqual([...NO_ARG_METHODS].sort(), TYPERT.invocations.filter(d => d.parameters.length === 0).map(d => d.method).sort(), 'NO_ARG_METHODS === zero-param descriptors')
@@ -1374,7 +1374,8 @@ const pv = validateProfileItems({ items: [
 assert.ok(pv && pv.length === 2, 'T89: 非法项单项丢弃（编造 evidence）')
 // topic 实际长度校验（'过短' 是 2 字，合法；用 1 字构造非法项）
 const pv2 = validateProfileItems({ items: [{ topic: '短', value: 'x', group: 'other', evidence_ids: [pInput[0].id], confidence: 'weak' }] }, pIds)
-assert.equal((pv2 ?? []).length, 0, 'T89: topic<2 字丢弃')
+assert.equal((pv2 ?? []).length, 1, '#210: topic 非法长度回填默认名（不丢项）')
+assert.equal(pv2?.[0]?.topic, '其他', '#210: topic 回填 group 默认名')
 const pvClean = validateProfileItems({ items: [{ topic: '语言偏好', value: '</think:7>中文', group: 'lang', evidence_ids: [pInput[0].id], confidence: 'strong' }] }, pIds)
 assert.equal(pvClean.length, 1, '#188: 标签清洗后画像项保留')
 assert.equal(pvClean[0].value, '中文', '#188: 画像项值剥离 think 标签')

@@ -15,6 +15,13 @@ export type ItemGroup = 'lang' | 'pkg_mgr' | 'test_fw' | 'formatter' | 'style' |
 export const ITEM_GROUPS: readonly ItemGroup[] = ['lang', 'pkg_mgr', 'test_fw', 'formatter', 'style', 'avoid', 'other']
 export const PROFILE_ITEM_LIMIT = 8
 
+/** #210（DSH-18 §2.14.6）：画像项 topic 不得为空；LLM/fallback 未给出时按 group 回填。 */
+export const DEFAULT_TOPIC: Record<string, string> = {
+  lang: '语言偏好', pkg_mgr: '包管理器', test_fw: '测试框架', formatter: '格式化工具',
+  style: '风格', avoid: '禁忌项', other: '其他',
+}
+export function defaultTopic(group: string): string { return DEFAULT_TOPIC[group] ?? '其他' }
+
 /** #204 真机：画像项 LLM 超时 = max(6s, 配置 llmTimeoutMs)——50 条记忆/8 项在慢模型上 6s 会 abort。 */
 export function profileItemsTimeoutMs(configured?: number): number {
   const n = Number(configured)
@@ -133,15 +140,19 @@ export function validateProfileItems(obj: Record<string, unknown>, inputIds: Rea
     if (!raw || typeof raw !== 'object') continue
     const m = raw as Record<string, unknown>
     // #188：LLM 泄漏的 think/控制标签先剥离；清洗后仍含标签或为空则丢弃该项
-    const topic = sanitizeLlmText(typeof m.topic === 'string' ? m.topic : '').trim().replace(/\s+/g, ' ')
     const value = sanitizeLlmText(typeof m.value === 'string' ? m.value : '').trim()
-    if ([...topic].length < 2 || [...topic].length > 12) continue // topic 2~12 字
     if ([...value].length < 1 || [...value].length > 60) continue // value 1~60 字
+    const groupRaw = typeof m.group === 'string' ? m.group : ''
+    const group: ItemGroup = (ITEM_GROUPS as readonly string[]).includes(groupRaw) ? groupRaw as ItemGroup : 'other'
+    // #210：topic 可缺失/为空；非法长度也回填默认名，不再丢整项
+    const rawTopic = sanitizeLlmText(typeof m.topic === 'string' ? m.topic : '').trim().replace(/\s+/g, ' ')
+    const topic = (() => {
+      const n = [...rawTopic].length
+      return n >= 2 && n <= 12 ? rawTopic : defaultTopic(group)
+    })()
     const idsRaw = Array.isArray(m.evidence_ids) ? m.evidence_ids : []
     const ids = idsRaw.map((x) => Number(x)).filter((x) => Number.isInteger(x) && inputIds.has(x))
     if (!ids.length || ids.length !== idsRaw.length) continue // 防编造：任一 id 不在输入集合内 → 整项丢
-    const groupRaw = typeof m.group === 'string' ? m.group : ''
-    const group: ItemGroup = (ITEM_GROUPS as readonly string[]).includes(groupRaw) ? groupRaw as ItemGroup : 'other'
     const confRaw = m.confidence === 'strong' ? 'strong' : 'weak'
     out.push({ topic, value, group, evidence_ids: [...new Set(ids)], confidence: confRaw, updated_at: Date.now() })
   }
@@ -151,17 +162,20 @@ export function validateProfileItems(obj: Record<string, unknown>, inputIds: Rea
 /** 合并同 (group, topic)：evidence 并集、confidence 取高、value 取更长（信息更多）。 */
 /** #188-P3-2 / v0.14.63-P3：缓存命中或读路径统一清洗（旧 items 缓存可能含 LLM 泄漏标签）。 */
 export function sanitizeProfileItems(items: ProfileItem[]): ProfileItem[] {
-  return items.map((it) => ({
-    ...it,
-    // P3：历史/手工缓存可能出现非法 group（strict codec 会拒），统一归 other
-    group: (ITEM_GROUPS as readonly string[]).includes(String(it.group ?? '')) ? it.group : 'other',
-    topic: sanitizeLlmText(it.topic ?? '').replace(/\s+/g, ' ').trim(),
-    value: sanitizeLlmText(it.value ?? '').replace(/\s+/g, ' ').trim(),
-  })).filter((it) => {
-    const topicLen = [...it.topic].length
+  return items.map((it) => {
+    const group = (ITEM_GROUPS as readonly string[]).includes(String(it.group ?? '')) ? it.group : 'other'
+    const rawTopic = sanitizeLlmText(it.topic ?? '').replace(/\s+/g, ' ').trim()
+    const n = [...rawTopic].length
+    return {
+      ...it,
+      group,
+      // #210：topic 不得为空；空/非法长度按 group 默认名回填
+      topic: n >= 2 && n <= 12 ? rawTopic : defaultTopic(group),
+      value: sanitizeLlmText(it.value ?? '').replace(/\s+/g, ' ').trim(),
+    }
+  }).filter((it) => {
     const valueLen = [...it.value].length
-    // topic='' 是 6 槽位降级项的合法表示（旧兼容）；LLM 项 topic 2~12 字
-    return (topicLen === 0 || (topicLen >= 2 && topicLen <= 12)) && valueLen >= 1 && valueLen <= 60
+    return valueLen >= 1 && valueLen <= 60
   })
 }
 
@@ -206,7 +220,7 @@ export function rankAndCapProfileItems(items: ProfileItem[], limit = PROFILE_ITE
 export function fallbackItemsFromSlots(rows: MemoryRow[], ignored: (slotKey: string) => boolean): ProfileItem[] {
   const profile = aggregateProfile(rows, ignored)
   return profile.user.map((slot) => ({
-    topic: '',
+    topic: defaultTopic(slot.slot_key),
     value: slot.value,
     group: slot.slot_key as ItemGroup,
     evidence_ids: slot.evidence,

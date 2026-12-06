@@ -4,6 +4,18 @@
 
 ---
 
+## v0.16.5 (2026-12-06) — 画像区三分区 + override 可对应（#210）
+
+- **#210（P1，UIUE）画像区三问题**：
+  - **去重**：用户画像改为三分区——标签行只放 strong（点击 pill 展开修改）、待确认只放 weak、已手动调整只放 override；不再在槽位明细重复展示高可信项。
+  - **已手改标记**：override 命中项从普通分区剔除，移入「已手动调整」，显示「已手动调整」+ 修改/恢复，不再提供忽略。
+  - **topic 回填**：`DEFAULT_TOPIC`（lang→语言偏好 / pkg_mgr→包管理器 / test_fw→测试框架 / formatter→格式化工具 / style→风格 / avoid→禁忌项 / other→其他）；LLM/fallback/旧缓存 topic 为空或非法时回填；读旧缓存时写回 `profile_items_cache`，保证无空 topic。
+  - **override 对应**：`profileEdit/profileConfirmSlot` 空 topic 归一默认名；`applyProfileOverrides` 兼容旧 `group|`（空 topic）键；新增 `deleteProfileOverride({group,topic})` 用于恢复；`getProfile.overrides` 暴露全部 override，无法对应的 override 在「已手动调整」单列（group+值，恢复/删除）。
+  - 契约：getProfile.overrides、deleteProfileOverride（endpoints 43→44）。
+- **测试**：新增 `test/profile-overrides.mjs`（TDD）：topic 回填/cache 无空串、空 topic override 兼容、恢复原值、profileEdit 归一、无法对应项暴露、UI 静态三分区、strict codec 44；纳入 test/test:all。
+
+---
+
 ## v0.16.4 (2026-12-06) — 画像项 LLM 超时改用配置 llmTimeoutMs（真机刷新失败）
 
 - **真机 dsh-harness-test 复现**：点刷新时 diag 反复 `profile-items/error: llm finish aborted`（user 与 project 均 6s 整 abort），而项目描述 LLM 正常；根因是 `getProfileItems` 硬编码 `AbortSignal.timeout(6000)`，50 条记忆/8 项在新 prompt 下 6s 不够。

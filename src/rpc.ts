@@ -65,7 +65,7 @@ import { computeProjectProfile, isProjectRow, normalizeWorkspaceKey, profileMemo
 import {
   selectProfileItemInput, buildProfileItemsInput, profileItemsDigest, validateProfileItems,
   mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots,
-  profileItemsEmptyState, PROFILE_ITEMS_SYSTEM, PROFILE_ITEMS_PROMPT_VERSION, sanitizeProfileItems, selectOtherCandidates, profileItemsTimeoutMs, type ProfileItem,
+  profileItemsEmptyState, PROFILE_ITEMS_SYSTEM, PROFILE_ITEMS_PROMPT_VERSION, sanitizeProfileItems, selectOtherCandidates, profileItemsTimeoutMs, defaultTopic, type ProfileItem,
 } from './profile-items.ts'
 import { adoptRuleProposal, generateRuleProposals, listRuleDenylist, rejectRuleProposal, revokeRuleDenylist, rollbackRuleAdopt } from './rule.ts'
 import { generateProfileDesc, profileDigest, profileDescCacheValid, isTemplateLikeProfileText, validateProfileParagraph, type ProfileLabel } from './profile-llm.ts'
@@ -386,7 +386,8 @@ export class MemoryRemote extends TypertRemoteService {
     const value = typeof input.value === 'string' ? input.value.trim() : ''
     const invalid = validateProfileEdit(slotKey, value)
     if (invalid) return { ok: false, error: { message: invalid } }
-    const topic = String((input as { topic?: string }).topic ?? '').trim()
+    // #210：topic 空时归一为 group 默认名，保证 override 能定位画像项
+    const topic = String((input as { topic?: string }).topic ?? '').trim() || defaultTopic(slotKey)
     this.store.setMeta(`profile_override:${slotKey}|${topic}`, value)
     diag('profile/confirm-switch', { slotKey, topic })
     return { ok: true }
@@ -406,7 +407,7 @@ export class MemoryRemote extends TypertRemoteService {
       : (inputOrKey ?? {})
     const key = String(raw.slotKey ?? '').trim()
     const val = typeof raw.value === 'string' ? raw.value.trim() : ''
-    const tp = typeof raw.topic === 'string' ? raw.topic.trim() : ''
+    const tp = (typeof raw.topic === 'string' ? raw.topic.trim() : '') || defaultTopic(key)
     const invalid = validateProfileEdit(key, val)
     if (invalid) {
       diag('profile/edit-invalid', { reason: invalid })
@@ -440,6 +441,8 @@ export class MemoryRemote extends TypertRemoteService {
     /** #205：全部工作区（有记忆 + sessions 里出现过的无记忆工作区），供 UI 覆盖展示。 */
     workspaces: { path: string; name: string; memories: number; latestAt: number }[]
     other: { id: number; text: string; kind: string; value_score: number; updated_at: number }[]
+    /** #210：手改 override 列表（按 group|topic 精确对应；无法对应项由 UI 单列）。 */
+    overrides: { group: string; topic: string; value: string; at: number }[]
     /** #195：同步画像项视图（命中 LLM items 缓存 or 6 槽位降级；零 LLM） */
     items: ProfileItem[]; itemsSource: 'cache' | 'regex-fallback' | 'none'; itemsDigest: string
   } {
@@ -561,6 +564,7 @@ export class MemoryRemote extends TypertRemoteService {
     const syncItems = this.buildSyncProfileItems()
     return {
       ...profile, user: userSlots, projects, paragraph, noiseSamples, currentWorkspace, workspaces, other,
+      overrides: this.store.profileOverrides(),
       items: syncItems.items, itemsSource: syncItems.source, itemsDigest: syncItems.digest,
     }
   }
@@ -599,6 +603,9 @@ export class MemoryRemote extends TypertRemoteService {
       try {
         let items = JSON.parse(cached.items_json) as ProfileItem[]
         items = sanitizeProfileItems(items) // #188-P3-2：旧缓存可能含泄漏标签，读时统一清洗
+        // #210：旧缓存 topic 为空时回填并写回，保证 profile_items_cache 不留空 topic
+        const cleaned = JSON.stringify(items)
+        if (cleaned !== cached.items_json) this.store.setProfileItemsCache(kind, scopeKey, digest, cleaned)
         items = this.applyProfileOverrides(items)  // #180：缓存命中同样应用手改
         items = this.filterIgnoredItems(items, kind, scopeKey) // #196：服务端也应用 ignored
         diag('profile-items/cache', { kind, scopeKey, count: items.length })
@@ -770,11 +777,29 @@ export class MemoryRemote extends TypertRemoteService {
   }
 
   /** #166/#180：应用画像手改 override（group|topic 维度）。 */
+  /** #166/#180/#210：应用手改 override（group|topic）；旧空 topic 键仅匹配默认 topic 项。 */
   private applyProfileOverrides(items: ProfileItem[]): ProfileItem[] {
     return items.map((it) => {
-      const ov = this.store.getMeta(`profile_override:${it.group}|${it.topic}`)
-      return typeof ov === 'string' && ov ? { ...it, value: ov, confidence: 'strong' as const } : it
+      const exact = this.store.getMeta(`profile_override:${it.group}|${it.topic}`)
+      const legacy = it.topic === defaultTopic(it.group) ? this.store.getMeta(`profile_override:${it.group}|`) : undefined
+      const ov = typeof exact === 'string' && exact ? exact : (typeof legacy === 'string' && legacy ? legacy : undefined)
+      return ov ? { ...it, value: ov, confidence: 'strong' as const } : it
     })
+  }
+
+  /** #210：恢复/删除手改 override（清除 meta，回到 LLM 归纳原值）。 */
+  deleteProfileOverride(input: { group?: string; topic?: string } = {}) {
+    const group = String(input.group ?? '').trim()
+    if (!group) return { ok: false, error: { message: '参数不合法' } }
+    const topic = String(input.topic ?? '').trim()
+    this.store.removeMeta(`profile_override:${group}|${topic}`)
+    // 旧空 topic 键与默认 topic 键一并清除，避免恢复后又被旧键命中
+    if (!topic || topic === defaultTopic(group)) {
+      this.store.removeMeta(`profile_override:${group}|`)
+      this.store.removeMeta(`profile_override:${group}|${defaultTopic(group)}`)
+    }
+    this.store.deleteProfileItemsCache('user', '')
+    return { ok: true }
   }
 
   /** T90：已忽略画像项列表（供「已忽略 N 项 恢复」）。 */

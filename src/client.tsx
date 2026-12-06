@@ -925,6 +925,8 @@ function ProfileView() {
   // #204：刷新强制重算 loading；#205：项目画像项
   const [refreshing, setRefreshing] = useState(false)
   const [projectItems, setProjectItems] = useState<Record<string, any>>({})
+  // #210：高可信标签行点击展开编辑
+  const [strongEdit, setStrongEdit] = useState<{ group: string; topic: string; value: string } | null>(null)
   async function loadItems() {
     const r = await rpc('getProfileItems', { kind: 'user' })
     if (r.ok && r.value) setItems(r.value)
@@ -966,6 +968,14 @@ function ProfileView() {
     if (r.ok && r.value) setRules(r.value)
   }
   // #205：项目画像项（每个有记忆项目单独拉取，触发 LLM 归纳并写 profile_items_cache）
+  // #210：group 默认 topic（与后端 DEFAULT_TOPIC 一致）
+  const DEFAULT_TOPIC: Record<string, string> = { lang: '语言偏好', pkg_mgr: '包管理器', test_fw: '测试框架', formatter: '格式化工具', style: '风格', avoid: '禁忌项', other: '其他' }
+  const defaultTopic = (g: string) => DEFAULT_TOPIC[g] ?? '其他'
+  async function deleteOverride(group: string, topic: string) {
+    const r = await rpc('deleteProfileOverride', { group, topic })
+    if (r.ok) { setStrongEdit(null); await loadItems(); await loadProfile() }
+    else setState({ actionError: '恢复失败' })
+  }
   async function loadProjectItems(projects: { scopeKey: string; memories?: number }[]) {
     const next: Record<string, any> = {}
     for (const p of projects) {
@@ -1085,52 +1095,67 @@ function ProfileView() {
       <div className="dsh-memory__card-b">
         <div className="dsh-memory__desc"><div className="dsh-memory__lb">描述段 · 注入给模型</div>
           <div className="dsh-memory__tx">{userDesc ?? prof?.paragraph ?? '—'}</div></div>
-        <div className="dsh-memory__tagrow">
-          {slots.length === 0 ? <span className="dsh-memory__note">暂无标签</span> : slots.map((p: any) =>
-            <span key={p.slot_key} className={`dsh-memory__pill${p.confidence === 'weak' ? ' dsh-memory__pill-weak' : ''}`}>
-              <span className="dsh-memory__pk">{p.name}</span><span className="dsh-memory__pv">{p.value}</span>
-              {p.confidence === 'weak' ? <span className="dsh-memory__wt" onClick={() => setOpenWeakSlot(openWeakSlot === p.slot_key ? null : p.slot_key)}>待确定</span> : null}
-            </span>)}
-        </div>
-        {/* T89/T90：画像项按分组展示（LLM 归纳；降级为正则槽位） */}
-        {items ? <div className="dsh-memory__slotlist">
-          {(items as any).emptyState ? <div className="dsh-memory__note">{(items as any).emptyState}</div> : null}
-          {(() => {
-            const all = ((items as any).items as any[]).filter((p) => !ignoredList.some((ig) => ig.group_key === p.group && (ig.topic === '' || ig.topic === p.topic)))
-            const shown = itemsExpanded ? all : all.slice(0, 8)
-            const groups = ['lang', 'pkg_mgr', 'test_fw', 'formatter', 'style', 'avoid', 'other']
-            const GN: Record<string, string> = { lang: '语言偏好', pkg_mgr: '包管理器', test_fw: '测试框架', formatter: '格式化工具', style: '回答风格', avoid: '禁忌项', other: '其他重要认知' }
-            return groups.map((g) => {
-              const rows = shown.filter((p) => p.group === g)
-              if (!rows.length) return null
-              return <div key={g}>
-                {g === 'other' ? <div className="dsh-memory__note" style={{ margin: '6px 0 2px', borderTop: '1px solid #e4e6eb', paddingTop: 6 }}>{GN[g]}</div>
-                  : rows[0].topic === '' ? null : <div className="dsh-memory__note" style={{ margin: '6px 0 2px' }}>{GN[g]}</div>}
-                {rows.map((p) => <div key={`${p.group}:${p.topic}:${p.value}`} className="dsh-memory__slotrow">
-                  <span className="dsh-memory__sk">{p.topic || GN[p.group] || '画像项'}</span>
-                  {itemEdit && itemEdit.group === p.group && itemEdit.topic === p.topic
-                    ? <><input type="text" value={itemEdit.value} onChange={(e) => setItemEdit({ ...itemEdit, value: e.target.value })} />
-                      <button type="button" className="dsh-memory__link" onClick={() => void saveItem(p.group, p.topic, itemEdit.value)}>确认</button>
-                      <button type="button" className="dsh-memory__link" onClick={() => setItemEdit(null)}>取消</button></>
-                    : <><span className={`dsh-memory__sv${p.confidence === 'weak' ? ' dsh-memory__sv-weak' : ''}`}>{p.value}</span>
-                      <span className={`dsh-memory__cst ${p.confidence}`}>{p.confidence === 'strong' ? '高可信' : '待确认'}</span>
-                      <span className="dsh-memory__ev">证据 {(p.evidence_ids ?? []).length} 条</span>
-                      <button type="button" className="dsh-memory__link" onClick={() => setItemEdit({ group: p.group, topic: p.topic, value: p.value })}>修改</button>
-                      <button type="button" className="dsh-memory__link" onClick={() => void ignoreItem(p.group, p.topic)}>忽略</button></>}
-                </div>)}
-              </div>
-            })
-          })()}
-          {(() => { const all = ((items as any).items as any[]).filter((p) => !ignoredList.some((ig) => ig.group_key === p.group && (ig.topic === '' || ig.topic === p.topic)))
-            return all.length > 8 ? <p style={{ margin: '6px 0' }}><button type="button" className="dsh-memory__link" onClick={() => setItemsExpanded(!itemsExpanded)}>{itemsExpanded ? '收起' : `还有 ${all.length - 8} 项 ▸`}</button></p> : null })()}
+        {(() => {
+          const all = (((items as any)?.items ?? []) as any[]).filter((p) => !ignoredList.some((ig) => ig.group_key === p.group && (ig.topic === '' || ig.topic === p.topic)))
+          const overrides = ((prof as any)?.overrides ?? []) as { group: string; topic: string; value: string }[]
+          // #210：override 与画像项对应（旧空 topic 键匹配默认 topic）
+          const matchOf = (ov: { group: string; topic: string }) => all.find((it) => it.group === ov.group && (it.topic === ov.topic || (!ov.topic && it.topic === defaultTopic(it.group))))
+          const matched = new Set<unknown>()
+          for (const ov of overrides) { const it = matchOf(ov); if (it) matched.add(`${it.group}:${it.topic}:${it.value}`) }
+          const strong = all.filter((it) => it.confidence === 'strong' && !matched.has(`${it.group}:${it.topic}:${it.value}`))
+          const weak = all.filter((it) => it.confidence === 'weak' && !matched.has(`${it.group}:${it.topic}:${it.value}`))
+          return <>
+            <div className="dsh-memory__tagrow">
+              {strong.length ? strong.map((it) => <span key={`${it.group}:${it.topic}`} className="dsh-memory__pill" title="点击修改"
+                onClick={() => setStrongEdit({ group: it.group, topic: it.topic, value: it.value })}>
+                <span className="dsh-memory__pk">{it.topic}</span><span className="dsh-memory__pv">{it.value}</span>
+              </span>) : <span className="dsh-memory__note">暂无高可信项</span>}
+            </div>
+            {strongEdit ? <div className="dsh-memory__slotrow">
+              <span className="dsh-memory__sk">{strongEdit.topic}（已展开修改）</span>
+              <input type="text" value={strongEdit.value} onChange={(e) => setStrongEdit({ ...strongEdit, value: e.target.value })} />
+              <button type="button" className="dsh-memory__link" onClick={() => void saveItem(strongEdit.group, strongEdit.topic, strongEdit.value)}>确认</button>
+              <button type="button" className="dsh-memory__link" onClick={() => setStrongEdit(null)}>取消</button>
+            </div> : null}
+            {/* #210：待确认区只放 weak 项 */}
+            <div className="dsh-memory__lb" style={{ marginTop: 8 }}>待确认</div>
+            {weak.length ? weak.map((p) => <div key={`${p.group}:${p.topic}:${p.value}`} className="dsh-memory__slotrow">
+              <span className="dsh-memory__sk">{p.topic || defaultTopic(p.group)}</span>
+              {itemEdit && itemEdit.group === p.group && itemEdit.topic === p.topic
+                ? <><input type="text" value={itemEdit.value} onChange={(e) => setItemEdit({ ...itemEdit, value: e.target.value })} />
+                  <button type="button" className="dsh-memory__link" onClick={() => void saveItem(p.group, p.topic, itemEdit.value)}>确认</button>
+                  <button type="button" className="dsh-memory__link" onClick={() => setItemEdit(null)}>取消</button></>
+                : <><span className="dsh-memory__sv dsh-memory__sv-weak">{p.value}</span>
+                  <span className="dsh-memory__ev">证据 {(p.evidence_ids ?? []).length} 条</span>
+                  <button type="button" className="dsh-memory__link" onClick={() => setItemEdit({ group: p.group, topic: p.topic, value: p.value })}>修改</button>
+                  <button type="button" className="dsh-memory__link" onClick={() => void ignoreItem(p.group, p.topic)}>忽略</button></>}
+            </div>) : <p className="dsh-memory__note">暂无待确认项</p>}
+            {/* #210：已手动调整区只放 override；无法对应的单项列出 */}
+            {overrides.length ? <div style={{ marginTop: 8 }}>
+              <div className="dsh-memory__lb">已手动调整</div>
+              {overrides.map((ov) => {
+                const it = matchOf(ov)
+                const label = it ? it.topic : (ov.topic || defaultTopic(ov.group))
+                return <div key={`${ov.group}:${ov.topic}`} className="dsh-memory__slotrow">
+                  <span className="dsh-memory__sk">{label}{it ? '' : '（无法对应画像项）'}</span>
+                  <span className="dsh-memory__sv">{ov.value}</span>
+                  <span className="dsh-memory__cst">已手动调整</span>
+                  {it ? <button type="button" className="dsh-memory__link" onClick={() => setStrongEdit({ group: it.group, topic: it.topic, value: ov.value })}>修改</button> : null}
+                  <button type="button" className="dsh-memory__link" onClick={() => { setStrongEdit(null); void deleteOverride(ov.group, ov.topic) }}>{it ? '恢复' : '删除'}</button>
+                  {!it ? <button type="button" className="dsh-memory__link" onClick={() => { setStrongEdit(null); void deleteOverride(ov.group, ov.topic) }}>恢复</button> : null}
+                </div>
+              })}
+            </div> : null}
+            {all.length > strong.length + weak.length + overrides.length ? <p className="dsh-memory__note">另有 {all.length - strong.length - weak.length - overrides.length} 项已忽略/未展示</p> : null}
+          </>
+        })()}
           {(ignoredList.length + ignoredMemories.length) ? <p style={{ margin: '6px 0' }}><button type="button" className="dsh-memory__link" onClick={() => setIgnoredOpen(!ignoredOpen)}>已忽略 {ignoredList.length + ignoredMemories.length} 项 {ignoredOpen ? '收起' : '恢复'}</button>
             {ignoredOpen ? <>{ignoredList.map((ig) => <span key={`${ig.group_key}:${ig.topic}`} style={{ marginLeft: 8 }}>
               <button type="button" className="dsh-memory__link" onClick={() => void restoreItem(ig.group_key, ig.topic)}>恢复 {ig.topic || ig.group_key}</button></span>)}
               {ignoredMemories.map((im) => <span key={`mem:${im.id}`} style={{ marginLeft: 8 }}>
                 <button type="button" className="dsh-memory__link" onClick={() => void restoreMemory(im.id)}>恢复 {im.text ? [...im.text].slice(0, 12).join('') + (im.text.length > 12 ? '…' : '') : '#' + im.id}</button></span>)}</> : null}</p> : null}
-        </div> : <div className="dsh-memory__note">正在归纳画像…</div>}
+        </div>
       </div>
-    </div>
     {/* #142B：其他重要认知——未被 6 槽位覆盖的高价值记忆，让用户感知画像随记忆更新 */}
     {((prof as any)?.other ?? []).length ? <div className="dsh-memory__card">
       <div className="dsh-memory__card-h">其他重要认知

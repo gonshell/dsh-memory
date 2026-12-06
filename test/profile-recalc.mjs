@@ -218,7 +218,7 @@ const seedProject = (store, scopeKey = '/workspace') => [
   assert.ok(Array.isArray(parsedProf.workspaces) && parsedProf.workspaces.length >= 1, '#206: strict result 保留 workspaces（不被剥离）')
   assert.ok('currentWorkspace' in parsedProf, '#206: strict result 保留 currentWorkspace')
   parse('recalcProfile', recalc)
-  assert.equal(info.descriptors.length, 43, '契约: 端点 42 + recalcProfile = 43')
+  assert.equal(info.descriptors.length, 44, '契约: endpoints 44')
   store.close()
 }
 

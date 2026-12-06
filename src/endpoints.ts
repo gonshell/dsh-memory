@@ -54,6 +54,7 @@ export const ENDPOINTS: EndpointDef[] = [
   { method: 'rejectRuleProposal', noArgs: false },
   { method: 'getRuleDenylist', noArgs: true },
   { method: 'recalcProfile', noArgs: true }, // #204: force recalc user+projects
+  { method: 'deleteProfileOverride', noArgs: false }, // #210: restore manual override
   { method: 'revokeRuleDenylist', noArgs: false },
 ]
 

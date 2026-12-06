@@ -322,7 +322,7 @@ const seedRuleMemories = (store, sessionA = 'sa', sessionB = 'sb') => {
   parse('rollbackRuleAdopt', roll)
   parse('rejectRuleProposal', { ok: true })
   parse('revokeRuleDenylist', { ok: true })
-  assert.ok(info.descriptors.length === 43, '契约: 端点总数 43（36 + 规则 6 + recalcProfile）')
+  assert.ok(info.descriptors.length === 44, '契约: 端点总数 44（+ deleteProfileOverride）')
   store.close()
 }
 

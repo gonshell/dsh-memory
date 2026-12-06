@@ -1011,6 +1011,10 @@ export class MemoryStore {
     try { return JSON.parse(r.value) } catch { return undefined }
   }
 
+  removeMeta(key: string): void {
+    this.db.prepare('DELETE FROM meta WHERE key = ?').run(key)
+  }
+
   setMeta(key: string, value: unknown, now = Date.now()): void {
     this.db.prepare('INSERT INTO meta (key, value, at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, at = excluded.at')
       .run(key, JSON.stringify(value), now)
