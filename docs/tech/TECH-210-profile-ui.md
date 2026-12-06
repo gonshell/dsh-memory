@@ -2,7 +2,7 @@
 doc: TECH-210-profile-ui
 zentao: bug #210（重订：合并模型；DSH-18 §2.14.6 2026-12-06 重写）
 version: v0.16.6（候选）
-status: implemented（TDD 红→绿，待审查）
+status: implemented（v0.16.7 单一数据流；TDD 红→绿，待审查）
 updated: 2026-12-06
 owner: AI-开发者
 ---
@@ -47,3 +47,12 @@ owner: AI-开发者
 
 ## 批次
 v0.16.6 单批：TDD→双 tsc/build/test:all/preflight→审查→build#47→testtask#23；proxy 部署沿用 v0.16.4 llmTimeoutMs=60000。
+
+## 2026-12-06 重订补充：描述段单一数据流（v0.16.7）
+
+- 描述段输入从 6 槽位改为**画像项列表（含手改）**：`buildUserItemsInput(items)`；`USER_DESC_SYSTEM` 全文重订（手改必须写入、措辞确定；weak 用（待确认）；40~80/至多120字）。
+- 缓存失效：`profileDigest` 新增画像项指纹（topic+value+source+confidence 有序）+ `PROFILE_DESC_PROMPT_VERSION 3→4`；手改/画像项变化 → digest 变化 → 重算。
+- 校验：手改 value 必须逐条出现在描述中；手改描述不得含可能/倾向/也许；weak 允许（待确认）。
+- 兜底：`renderItemsParagraph` 按画像项值生成（手改优先、整句截断）；无 LLM 时手改值仍进描述/注入。
+- UI：单一列表（无分区）每项 `[手改]/[高可信]/[待确认]` + 证据 + 修改；weak 另有忽略；顶部「共 N 项 · M 项手改」；无标签行重复/无恢复。
+- 注意：#203「描述段禁待确认」与新 prompt 规则 5 冲突，本批按用户最新 DSH-18 §2.14.6 重订执行（weak 允许（待确认））；不再禁止该注记。

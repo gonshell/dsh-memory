@@ -80,7 +80,7 @@ const seed = (store) => [
   assert.equal(custom?.source, 'manual', '#210: 新建项 source=manual')
   // 注入包含手改自定义项
   const inj = M.buildUserProfileText(store, 120)
-  assert.ok(inj && inj.text.includes('数学证明排版'), '#210: 手改项参与注入')
+  assert.ok(inj && inj.text.includes('已知/假设'), '#210: 手改项 value 参与注入')
   assert.ok(inj.text.includes('已知/假设'), '#210: 手改值进入注入文本')
   // LLM 重新归纳（force）不得覆盖手改值
   const forced = await remote.getProfileItems({ kind: 'user', force: true })
@@ -98,6 +98,47 @@ const seed = (store) => [
   assert.equal(remote.profileEdit({ slotKey: 'style', value: '新风格' }).ok, true, 'override: profileEdit')
   assert.ok(store.profileOverrides().some((o) => o.group === 'style' && o.topic === '风格'), 'override: profileEdit 空 topic 归一默认名')
   assert.ok((remote.getProfile().overrides ?? []).some((o) => o.group === 'style'), 'override: getProfile 暴露 override 列表')
+  store.close()
+}
+
+// ── 描述段单一数据流：输入=items；手改必须进描述；digest 随 items 变化 ─────
+{
+  const store = M.openStore(join(root, 'desc-flow.db'))
+  store.add({ text: '团队沟通使用中文', kind: 'preference', value_score: 0.9, source_session: 's1' })
+  store.add({ text: '主库用 PostgreSQL（需事务）', kind: 'semantic', value_score: 0.9, source_session: 's2' })
+  store.add({ text: '依赖管理统一用 pnpm', kind: 'preference', value_score: 0.9, source_session: 's1' })
+  store.setMeta('profile_override:style|技术选型', '主库用PostgreSQL（需事务）')
+  let calls = 0
+  const llm = { listProviders: () => [{ id: 'fake-provider' }], stream: (opts) => {
+    if (opts.purpose === 'memory-profile') {
+      calls++
+      const promptText = String(opts.messages?.[0]?.content?.[0]?.text ?? '')
+      const out = promptText.includes('MySQL')
+        ? '团队沟通统一使用中文；主库改用 MySQL，便于事务处理。'
+        : '团队沟通统一使用中文；主库用PostgreSQL（需事务），便于事务处理。'
+      return (async function* () { for (const c of chunks(out)) yield c })()
+    }
+    const ids = String(opts.messages?.[0]?.content?.[0]?.text ?? '').match(/\[(\d+)\]/g)?.map((x) => Number(x.slice(1, -1))) ?? []
+    const out = JSON.stringify({ items: [{ topic: '沟通语言', value: '团队沟通使用中文', group: 'lang', evidence_ids: [ids[0]], confidence: 'strong' }] })
+    return (async function* () { for (const c of chunks(out)) yield c })()
+  } }
+  const remote = makeRemote(store, llm)
+  await remote.getProfileItems({ kind: 'user' })
+  const g1 = await remote.generateProfileParagraph({ kind: 'user', force: true })
+  assert.equal(g1.source, 'llm', '#210: 描述段走画像项 LLM')
+  assert.ok(g1.paragraph.includes('主库用PostgreSQL（需事务）'), '#210: 描述段含手改值')
+  const digest1 = store.getProfileDesc('user')?.digest
+  assert.ok(digest1, '#210: 描述段缓存 digest')
+  // 画像项（手改）变化 → digest 必须变并重算
+  store.setMeta('profile_override:style|技术选型', '主库改用 MySQL')
+  const g2 = await remote.generateProfileParagraph({ kind: 'user', force: true })
+  assert.equal(g2.source, 'llm', '#210: 手改变化后重新调用 LLM')
+  assert.ok(calls >= 2, '#210: 手改变化触发重算')
+  assert.notEqual(store.getProfileDesc('user')?.digest, digest1, '#210: 画像项变化 → desc digest 变化')
+  // 无 LLM 兜底描述仍包含手改值
+  const noLlm = new M.MemoryRemote(fakeCtx(undefined), store)
+  const prof = noLlm.getProfile()
+  assert.ok(prof.paragraph.includes('MySQL'), '#210: 无 LLM 兜底描述含手改值')
   store.close()
 }
 

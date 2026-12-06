@@ -490,7 +490,7 @@ assert.ok(clientSrc.includes("setLlmSource(v.source === 'manual' ? 'manual' : 'd
 for (const emoji of ['👤', '⚠', '✓']) assert.ok(!clientSrc.includes(emoji), `UI 无 emoji (bug#99): ${emoji}`)
 
 // T72（DSH-18 §2.4）: 画像描述段 LLM 生成 + 模板兜底 + 输出校验 + source_digest 缓存
-assert.ok(USER_DESC_SYSTEM.includes('40~80 字') && USER_DESC_SYSTEM.includes('可能/倾向') && !USER_DESC_SYSTEM.includes('（待确认）'), '#203: 用户画像 System 提示词改「可能/倾向」、禁注记')
+assert.ok(USER_DESC_SYSTEM.includes('40~80 字') && USER_DESC_SYSTEM.includes('用户手改') && USER_DESC_SYSTEM.includes('必须写入') && USER_DESC_SYSTEM.includes('（待确认）'), '#210: 用户画像 System 提示词改为画像项输入/手改必须写入')
 assert.ok(PROJECT_DESC_SYSTEM.includes('已知陷阱必须保留') && PROJECT_DESC_SYSTEM.includes('40~100 字'), '项目画像 System 提示词（§2.4.4）')
 const lblStrong = { slot_key: 'lang', name: '语言偏好', value: '中文', evidence: 6, confidence: 'strong' }
 const lblWeak = { slot_key: 'formatter', name: '格式化工具', value: 'Biome', evidence: 1, confidence: 'weak' }
@@ -509,7 +509,7 @@ const okUser = { kind: 'user', labels: [lblStrong, lblWeak] }
 assert.equal(validateProfileParagraph('偏好中文回答；格式化工具可能用 Biome。', okUser).ok, true, '#203: 合法输出（可能措辞）通过校验')
 assert.equal(validateProfileParagraph('太短', okUser).ok, false, '短于 20 字不通过')
 assert.equal(validateProfileParagraph('偏好中文回答；格式化用 Prettier（待确认）。', okUser).ok, false, '标签外工具名 Prettier 判编造')
-assert.equal(validateProfileParagraph('偏好中文回答；格式化工具用 Biome（待确认）。', okUser).ok, false, '#203: 含「待确认」注记不通过')
+assert.equal(validateProfileParagraph('偏好中文回答；格式化工具用 Biome（待确认）。', okUser).ok, true, '#210: 新 prompt 允许 weak（待确认）标注')
 const okPit = { kind: 'project', scopeKey: '/root/dev/dsh-memory', labels: [{ name: '技术栈', value: 'SQLite', evidence: 8, confidence: 'strong' }], pits: ['FTS5 对版本号查询报错'] }
 assert.equal(validateProfileParagraph('项目用 SQLite 存记忆；注意 FTS5 对版本号查询会报语法错误。', okPit).ok, true, '项目描述保留已知陷阱')
 assert.equal(validateProfileParagraph('项目用 SQLite 存记忆；团队约定用 pnpm 与 Vitest 管理依赖。', okPit).ok, false, '省略已知陷阱不通过')
@@ -519,7 +519,7 @@ assert.equal(normalizeDesc('  “偏好中文回答；测试用 Vitest。”  ')
 // bug#113：缓存文本也要按当前标签复验（weak 必须带「待确认」）
 const weakInput = { kind: 'user', labels: [{ slot_key: 'pkg_mgr', name: '包管理器', value: 'pnpm', evidence: 2, confidence: 'weak' }] }
 assert.equal(profileDescCacheValid('偏好中文回答；可能包管理器用 pnpm 管理依赖。', weakInput), true, '#203: 无注记缓存可复用')
-assert.equal(profileDescCacheValid('偏好中文回答；包管理器用 pnpm（待确认）。', weakInput), false, '#203: 含注记缓存不复用（旧库自愈）')
+assert.equal(profileDescCacheValid('偏好中文回答；包管理器用 pnpm（待确认）。', weakInput), true, '#210: weak（待确认）缓存可复用')
 // #188：LLM 泄漏 think/控制标签 + 占位句（真机 workbuddy 输出 </think:6124c78e>暂无可用画像标签。）
 assert.equal(sanitizeLlmText('</think:6124c78e>暂无可用画像标签。'), '暂无可用画像标签。', '#188: 剥离 think 标签')
 assert.equal(sanitizeLlmText('<|im_end|>偏好中文回答。'), '偏好中文回答。', '#188: 剥离控制 token')
@@ -548,7 +548,7 @@ assert.equal(multiline.ok, true, 'P3-B5: 多行输出通过')
 assert.ok(multiline.text.includes('；') && !multiline.text.includes('\n'), 'P3-B5: 换行转「；」而非空格连接')
 const sanitizedCache = validateProfileParagraph('</think:abc>偏好中文回答；格式化工具用 Biome。', okUser)
 assert.equal(sanitizedCache.text, '偏好中文回答；格式化工具用 Biome。', 'P3-B1: 校验返回清洗后的文本（缓存命中应返回它）')
-assert.equal(validateProfileParagraph('偏好中文回答；格式化工具用 Biome（待确认）。', okUser).ok, false, '#203: 注记文本判无效')
+assert.equal(validateProfileParagraph('偏好中文回答；格式化工具用 Biome（待确认）。', okUser).ok, true, '#210: weak 注记允许')
 // 模板兜底：无 LLM 服务时 generateProfileParagraph 必须静默返回模板，不报错
 const noLlmRemote = new MemoryRemote({ reflect: { provide: () => () => {} }, get: () => undefined }, svc.store)
 // #142B：其他重要认知（未被槽位覆盖的高价值记忆）
@@ -570,7 +570,7 @@ const fakeChunks = (text) => [
   { type: 'finish', reason: { kind: 'stop' } },
 ]
 let llmCalls = 0
-const fakeLlm = { stream: (options) => { llmCalls++; assert.equal(options.purpose, 'memory-profile'); assert.equal(options.temperature, 0.3); assert.equal(options.maxTokens, 200); assert.ok(options.system.includes('画像标签')) ; return (async function* () { for (const c of fakeChunks('偏好中文回答；关键工具链尚未确认；其余偏好尚待更多证据确认。')) yield c })() } }
+const fakeLlm = { stream: (options) => { llmCalls++; assert.equal(options.purpose, 'memory-profile'); assert.equal(options.temperature, 0.3); assert.equal(options.maxTokens, 200); assert.ok(options.system.includes('画像项')) ; return (async function* () { for (const c of fakeChunks('偏好中文回答；关键工具链尚未确认；其余偏好尚待更多证据确认。')) yield c })() } }
 const fakeCtx = {
   reflect: { provide: () => () => {} },
   // #102（A2）：服务读取必须走 ctx.get（Cordis reflect.get，无 inject 要求），

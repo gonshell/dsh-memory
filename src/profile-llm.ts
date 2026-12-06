@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import type { GenerateOptions, RequestMessage, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { collectStreamText } from './llm-call.ts'
 import { fabricatedTool } from './llm-guard.ts'
+import type { ProfileItem } from './profile-items.ts'
 
 // T72（DSH-18 §2.4）: 声明辅助调用 purpose（GenerateOptions.purpose），
 // 与 dsh-session-title-llm / dsh-experimental-auto-review 相同的合并方式。
@@ -18,21 +19,21 @@ declare module '@deepseek-ai/dsh-llm/types' {
   }
 }
 
-/** DSH-18 §2.4.3：用户画像描述段 System（逐字）。 */
-export const USER_DESC_SYSTEM = `你负责把「结构化画像标签」写成一句自然、可读的中文描述，供 AI 助手在回答前阅读。
+/** DSH-18 §2.14.6（2026-12-06 重订）：用户画像描述段 System（输入=画像项）。 */
+export const USER_DESC_SYSTEM = `你负责把「结构化画像项」写成一句自然、可读的中文描述，供 AI 助手在回答前阅读。
 
 【规则】
-1. 只使用给定标签里的信息，禁止添加标签之外的内容。
-2. 不要把标签机械罗列成「语言:中文；包管理:pnpm」。要写成通顺的句子。
-3. 没有值的槽位直接跳过，不要提。
-4. 可信度不足的槽位（confidence=weak），用「可能/倾向」语气表达，不要加任何注释性文字（不要出现「待确认」「待确定」或括号注记）。
-5. 输出 1 句话，40~80 字，用「；」分隔不同主题。
-6. 禁止复述标签名/字段名（例如「包管理器使用…」「格式化工具用…」），必须写成自然短句；不要照搬输入标签文本。
+1. 只使用给定画像项里的信息，禁止添加画像项之外的内容。
+2. 不要把画像项机械罗列成「主题:值；主题:值」。要写成通顺的句子。
+3. 标注「用户手改」的项是用户亲自确认的，必须写入描述段，且措辞要确定（不要用"可能""倾向"这类词）。
+4. 标注「高可信」的项正常写入。
+5. 标注「待确认」的项，句末用「（待确认）」标注。
+6. 输出 1 句话，40~80 字（画像项多时可到 120 字），用「；」分隔不同主题。
 7. 只输出这一句话本身，不要引号、不要解释。
 
 【示例】
-标签：语言偏好=中文, 包管理器=pnpm, 禁忌项=不要用npm, 测试框架=Vitest
-输出：偏好中文回答；用 pnpm 管理依赖，不要用 npm；测试用 Vitest。`
+画像项：沟通语言=团队沟通用中文（用户手改）、依赖管理=pnpm（高可信）、测试规范=Vitest（高可信）
+输出：团队沟通使用中文；依赖管理用 pnpm；测试用 Vitest。`
 
 /** DSH-18 §2.4.4：项目画像描述段 System（逐字）。 */
 export const PROJECT_DESC_SYSTEM = `你负责把「项目画像标签」写成一句自然、可读的中文描述，供 AI 助手了解这个项目的技术约定。
@@ -68,6 +69,8 @@ export interface ProfileDescInput {
   memories?: string[]
   /** #205：项目/用户记忆条数——仅当 0 条时才允许跳过 LLM。 */
   memoryCount?: number
+  /** #210 重订：描述段唯一输入源=画像项列表（含手改）；用于 prompt/校验/缓存指纹。 */
+  items?: ProfileItem[]
 }
 
 /** 校验长度（提示词目标 40~80/40~100；用户要求校验按 20~120/20~150）。 */
@@ -78,6 +81,7 @@ export function descLengthBounds(kind: 'user' | 'project'): [number, number] {
 /** 输入文本（标签 + 陷阱），供防编造比对。 */
 function allowedText(input: ProfileDescInput): string {
   const parts = input.labels.map((l) => `${l.name}:${l.value}`)
+  for (const it of input.items ?? []) parts.push(`${it.topic}:${it.value}`)
   for (const m of input.memories ?? []) parts.push(m)
   if (input.kind === 'project' && input.scopeKey) parts.push(input.scopeKey)
   for (const p of input.pits ?? []) parts.push(p)
@@ -86,7 +90,7 @@ function allowedText(input: ProfileDescInput): string {
 
 /** #142：prompt 版本号——变更后 digest 自动失效旧缓存（防止模板风格文本永久命中）。
  * #188：升到 3，使旧缓存中「LLM 泄漏 think 标签/占位句」的文本失效重算。 */
-export const PROFILE_DESC_PROMPT_VERSION = 3
+export const PROFILE_DESC_PROMPT_VERSION = 4
 
 /** source_digest（标签指纹）：槽位值/证据/可信度/陷阱排序后哈希，未变则复用缓存。 */
 export function profileDigest(input: ProfileDescInput): string {
@@ -95,14 +99,28 @@ export function profileDigest(input: ProfileDescInput): string {
     .sort()
   const pits = [...(input.pits ?? [])].sort()
   const mems = [...(input.memories ?? [])].map((m) => m.slice(0, 80)).sort()
-  const raw = JSON.stringify({ kind: input.kind, scopeKey: input.scopeKey ?? '', labels, pits, mems, promptVersion: PROFILE_DESC_PROMPT_VERSION })
+  // #210 重订：画像项指纹（topic+value+source+confidence 有序）——画像项/手改变化必然换 digest
+  const items = [...(input.items ?? [])]
+    .map((it) => `${it.topic}|${it.value}|${it.source ?? 'llm'}|${it.confidence}`)
+    .sort()
+  const raw = JSON.stringify({ kind: input.kind, scopeKey: input.scopeKey ?? '', labels, pits, mems, items, promptVersion: PROFILE_DESC_PROMPT_VERSION })
   return createHash('sha256').update(raw).digest('hex').slice(0, 16)
 }
 
-/** DSH-18 §2.4.3 User 数据模板。 */
+/** DSH-18 §2.4.3 旧模板（保留兼容/测试；描述段已改用 buildUserItemsInput）。 */
 export function buildUserInput(labels: ProfileLabel[]): string {
   const lines = labels.map((l) => `- ${l.name}：${l.value}（证据 ${l.evidence} 条，${l.confidence === 'strong' ? '高可信' : '可信度较低'}）`)
   return `【用户画像标签】\n${lines.join('\n')}\n\n请写成一句描述。`
+}
+
+/** #210 重订：画像项 → 描述段输入模板（手改/高可信/待确认）。 */
+export function buildUserItemsInput(items: ProfileItem[]): string {
+  const lines = items.map((it) => {
+    const tag = it.source === 'manual' ? '用户手改' : it.confidence === 'strong' ? '高可信' : '待确认'
+    const ev = it.source === 'manual' && !it.evidence_ids.length ? tag : `证据 ${it.evidence_ids.length} 条，${tag}`
+    return `- ${it.topic}：${it.value}（${ev}）`
+  })
+  return `【用户画像项】\n${lines.join('\n')}\n\n请写成一句描述。`
 }
 
 /** DSH-18 §2.4.4 User 数据模板。 */
@@ -187,9 +205,13 @@ export function validateProfileParagraph(raw: string, input: ProfileDescInput): 
   if (len < min || len > max) return { ok: false, text, reason: `length ${len} not in ${min}~${max}` }
   const bad = fabricatedTool(text, allowedText(input))
   if (bad) return { ok: false, text, reason: `fabricated tool: ${bad}` }
-  // bug #203：UI 与注入共用一份输出——禁止任何 UI 注记；weak 用「可能/倾向」自然措辞
-  if (text.includes('待确认') || text.includes('待确定')) {
-    return { ok: false, text, reason: 'text contains UI annotation (待确认/待确定)' }
+  // #210 重订：描述段必须包含全部 source=手改 的 value，且手改措辞确定（不含可能/倾向）
+  const manual = (input.items ?? []).filter((it) => it.source === 'manual' && it.value)
+  if (manual.length) {
+    if (/可能|倾向|也许/.test(text)) return { ok: false, text, reason: 'manual item must be deterministic (可能/倾向)' }
+    for (const it of manual) {
+      if (!text.includes(it.value)) return { ok: false, text, reason: `manual item missing: ${it.topic}` }
+    }
   }
   if (input.kind === 'project' && (input.pits ?? []).length) {
     const terms = (p: string) => [...(p.toLowerCase().match(/[a-z]{2,}|[\u4e00-\u9fa5]{2}/g) ?? [])]
@@ -222,7 +244,7 @@ export async function generateProfileDesc(opts: {
   try {
     const system = opts.input.kind === 'user' ? USER_DESC_SYSTEM : PROJECT_DESC_SYSTEM
     const userText = opts.input.kind === 'user'
-      ? buildUserInput(opts.input.labels)
+      ? ((opts.input.items ?? []).length ? buildUserItemsInput(opts.input.items!) : buildUserInput(opts.input.labels))
       : buildProjectInput(opts.input.labels, opts.project ?? { name: '', path: opts.input.scopeKey ?? '' }, opts.input.pits ?? [], opts.input.memories ?? [])
     const messages: RequestMessage[] = [{ role: 'user', content: [{ type: 'text', text: userText }] }]
     const options: GenerateOptions = {

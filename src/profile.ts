@@ -164,6 +164,15 @@ export function renderProfileParagraph(profile: ProfileSlot[], budget = 120): st
   return completeMinLen(text, budget, '其余偏好尚待更多证据确认')
 }
 
+/** #210 重订：画像项列表 → 描述段兜底（含手改值，整句截断；手改优先保留）。 */
+export function renderItemsParagraph(items: { topic: string; value: string; source?: string }[], budget = 120): string {
+  const manual = items.filter((it) => it.source === 'manual' && it.value).map((it) => it.value)
+  const rest = items.filter((it) => it.source !== 'manual' && it.value).map((it) => it.value)
+  const parts = [...new Set([...manual, ...rest])]
+  const text = joinCompleteSentences(parts, budget)
+  return completeMinLen(text, budget, '其余画像项尚待更多证据确认')
+}
+
 /** T72/T94（DSH-18 §2.4.4）: 项目画像描述段——默认 120 字、整句截断；已知陷阱优先保留。 */
 export function renderProjectParagraph(labels: { name: string; value: string }[], pits: string[], budget = 120): string {
   const by = new Map(labels.map((l) => [l.name, l.value]))

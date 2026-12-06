@@ -1092,37 +1092,24 @@ function ProfileView() {
           <div className="dsh-memory__tx">{userDesc ?? prof?.paragraph ?? '—'}</div></div>
         {(() => {
           const all = (((items as any)?.items ?? []) as any[]).filter((p) => !ignoredList.some((ig) => ig.group_key === p.group && (ig.topic === '' || ig.topic === p.topic)))
-          // #210 重订：合并模型——手改项已并入 all（source=manual），参与注入/排序/上限；UI 无独立分区、无[恢复]
-          const strong = all.filter((it) => it.confidence === 'strong')
-          const weak = all.filter((it) => it.confidence === 'weak')
+          const manualCount = all.filter((it) => it.source === 'manual').length
+          // #210 重订：单一列表，无分区；每项原位标来源（手改/高可信/待确认）
           return <>
-            <div className="dsh-memory__tagrow">
-              {strong.length ? strong.map((it) => <span key={`${it.group}:${it.topic}`} className="dsh-memory__pill" title="点击修改"
-                onClick={() => setStrongEdit({ group: it.group, topic: it.topic, value: it.value })}>
-                <span className="dsh-memory__pk">{it.topic}</span><span className="dsh-memory__pv">{it.value}</span>
-                {it.source === 'manual' ? <span className="dsh-memory__cst">[手改]</span> : null}
-              </span>) : <span className="dsh-memory__note">暂无高可信项</span>}
+            <div className="dsh-memory__note" style={{ margin: '4px 0' }}>
+              共 {all.length} 项{manualCount ? ` · ${manualCount} 项手改` : ''}
             </div>
-            {strongEdit ? <div className="dsh-memory__slotrow">
-              <span className="dsh-memory__sk">{strongEdit.topic}（已展开修改）</span>
-              <input type="text" value={strongEdit.value} onChange={(e) => setStrongEdit({ ...strongEdit, value: e.target.value })} />
-              <button type="button" className="dsh-memory__link" onClick={() => void saveItem(strongEdit.group, strongEdit.topic, strongEdit.value)}>确认</button>
-              <button type="button" className="dsh-memory__link" onClick={() => setStrongEdit(null)}>取消</button>
-            </div> : null}
-            {/* #210：weak 项才进入列表（[待确认]/[忽略]）；strong 只在标签行 */}
-            <div className="dsh-memory__lb" style={{ marginTop: 8 }}>待确认</div>
-            {weak.length ? weak.map((p) => <div key={`${p.group}:${p.topic}:${p.value}`} className="dsh-memory__slotrow">
+            {all.length ? all.map((p) => <div key={`${p.group}:${p.topic}:${p.value}`} className="dsh-memory__slotrow">
               <span className="dsh-memory__sk">{p.topic || defaultTopic(p.group)}</span>
               {itemEdit && itemEdit.group === p.group && itemEdit.topic === p.topic
                 ? <><input type="text" value={itemEdit.value} onChange={(e) => setItemEdit({ ...itemEdit, value: e.target.value })} />
                   <button type="button" className="dsh-memory__link" onClick={() => void saveItem(p.group, p.topic, itemEdit.value)}>确认</button>
                   <button type="button" className="dsh-memory__link" onClick={() => setItemEdit(null)}>取消</button></>
-                : <><span className="dsh-memory__sv dsh-memory__sv-weak">{p.value}</span>
-                  <span className="dsh-memory__cst">待确认</span>
+                : <><span className={`dsh-memory__sv${p.confidence === 'weak' ? ' dsh-memory__sv-weak' : ''}`}>{p.value}</span>
+                  <span className="dsh-memory__cst">{p.source === 'manual' ? '[手改]' : p.confidence === 'strong' ? '[高可信]' : '[待确认]'}</span>
                   <span className="dsh-memory__ev">证据 {(p.evidence_ids ?? []).length} 条</span>
                   <button type="button" className="dsh-memory__link" onClick={() => setItemEdit({ group: p.group, topic: p.topic, value: p.value })}>修改</button>
-                  <button type="button" className="dsh-memory__link" onClick={() => void ignoreItem(p.group, p.topic)}>忽略</button></>}
-            </div>) : <p className="dsh-memory__note">暂无待确认项</p>}
+                  {p.confidence === 'weak' ? <button type="button" className="dsh-memory__link" onClick={() => void ignoreItem(p.group, p.topic)}>忽略</button> : null}</>}
+            </div>) : <p className="dsh-memory__note">暂无画像项</p>}
           </>
         })()}
           {(ignoredList.length + ignoredMemories.length) ? <p style={{ margin: '6px 0' }}><button type="button" className="dsh-memory__link" onClick={() => setIgnoredOpen(!ignoredOpen)}>已忽略 {ignoredList.length + ignoredMemories.length} 项 {ignoredOpen ? '收起' : '恢复'}</button>

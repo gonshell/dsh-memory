@@ -754,23 +754,43 @@ function buildUserProfile(){
 /* 规格 §2.4 描述段生成
    真实产品：由 LLM 生成（提示词见 DSH-18 §2.4）
    原型：无法调用模型，用预置的 LLM 风格文案模拟；下方保留规则兜底版本 */
-function buildDesc(slots){
-  const get=k=>slots.find(s=>s.k===k)||slots.find(s=>s.slot_key===k);
-  const pkg=get('pkg_mgr'),tf=get('test_fw'),fm=get('formatter'),lang=get('lang'),av=get('avoid');
+/* 规格 §2.14.6：描述段输入 = 画像项列表（含手改），不再是 6 槽位
+   真实产品：由 LLM 生成（prompt 见 DSH-18 §2.14.6）
+   原型：用规则模拟 LLM 输出，手改项措辞确定化 */
+function buildDesc(items){
+  if(!items || !items.length) return '还没有足够的画像证据。';
+  // 手改项优先，其次 strong，再 weak
+  const ranked=[...items].sort((a,b)=>{
+    const ca=(a.source==='manual'?2:0)+(a.confidence==='strong'?1:0);
+    const cb=(b.source==='manual'?2:0)+(b.confidence==='strong'?1:0);
+    return cb-ca;
+  });
   const parts=[];
-  if(lang)parts.push(`偏好用${lang.val}回答`);
-  if(pkg){
-    let p=`用 ${pkg.val} 管理依赖`;
-    if(av&&av.val&&/npm/i.test(av.val)&&pkg.val.toLowerCase()!=='npm')p+=`、不使用 npm`;
-    parts.push(p);
+  for(const it of ranked){
+    const manual = it.source==='manual';
+    const weak = it.confidence==='weak';
+    let v = String(it.value||'').trim();
+    if(!v) continue;
+    // 手改项：措辞确定（去掉"可能/倾向"这类词）
+    if(manual) v = v.replace(/可能|倾向|也许|大概/g,'').trim();
+    // 补主语：纯值（如 "pnpm" / "PostgreSQL"）补成短句
+    const byTopic = {
+      '包管理器':'依赖管理用 ', '依赖管理':'依赖管理用 ',
+      '测试框架':'测试用 ', '测试规范':'测试用 ',
+      '格式化工具':'格式化用 ', '禁忌项':'',
+      '主数据库':'', '覆盖率要求':'覆盖率要求 '
+    };
+    if(byTopic[it.topic] !== undefined && !/；|用|的/.test(v)){
+      v = byTopic[it.topic] + v;
+    }
+    if(weak && !manual) v += '（待确认）';
+    parts.push(v);
+    if(parts.length>=5) break;   // 描述段不超过 5 个主题
   }
-  const tail=[];
-  if(tf)tail.push(`测试用 ${cap(tf.val)}`);
-  if(fm)tail.push(`格式化用 ${cap(fm.val)}`);
-  if(tail.length)parts.push(tail.join('，'));
-  if(parts.length) return parts.join('；')+'。';
-  return '还没有足够的偏好证据。';
+  if(!parts.length) return '还没有足够的画像证据。';
+  return parts.join('；')+'。';
 }
+
 function cap(v){ return v ? v.charAt(0).toUpperCase()+v.slice(1) : v; }
 
 /* 降级兜底：LLM 不可用时退回规则模板（真实产品用这个） */
@@ -795,39 +815,40 @@ function buildDescFallback(slots){
 const PROFILE_LIMIT = 8;
 let profileExpanded = false;
 function renderProfileItems(items, scope){
-  if(!items || !items.length) return '<div class="note">还没有足够证据形成画像（记忆满 3 条后开始归纳）</div>';
-  // 排序：strong 优先 → 证据数 → 新鲜度
-  const ranked = [...items].sort((a,b)=>{
-    const ca = a.confidence==='strong'?1:0, cb = b.confidence==='strong'?1:0;
+  if(!items || !items.length) return '<div class="note">还没有足够的画像（记忆满 3 条后开始归纳）</div>';
+  // 排序：手改项优先 → strong → 证据数
+  const ranked=[...items].sort((a,b)=>{
+    const ca=(a.source==='manual'?2:0)+(a.confidence==='strong'?1:0);
+    const cb=(b.source==='manual'?2:0)+(b.confidence==='strong'?1:0);
     if(ca!==cb) return cb-ca;
     return (b.evidence?.length||0)-(a.evidence?.length||0);
   });
+
+  const row = (it) => {
+    const manual = it.source==='manual';
+    const weak = it.confidence==='weak';
+    const mark = manual ? '<span class="cst strong">手改</span>'
+                        : (weak ? '<span class="cst weak">待确认</span>' : '<span class="cst strong">高可信</span>');
+    return `<div class="slotrow">
+      <span class="sk">${esc(it.topic||it.cn||'')}</span>
+      <span class="sv ${weak?'weak':''}">${esc(String(it.value||'').slice(0,60))}</span>
+      ${mark}
+      <span class="ev" onclick="showEvidence('${esc(it.topic||'')}',[${(it.evidence||[]).join(',')}])">证据 ${(it.evidence||[]).length} 条</span>
+      <button class="btn ghost" onclick="editProfileItem('${esc(it.topic||'')}')">修改</button>
+      ${weak&&!manual?`<button class="btn ghost" onclick="ignoreProfileItem('${esc(it.topic||'')}')">忽略</button>`:''}
+    </div>`;
+  };
+
   const shown = profileExpanded ? ranked : ranked.slice(0, PROFILE_LIMIT);
   const hidden = ranked.length - shown.length;
-
-  // 分两组：已知 6 槽位槽（k 在固定集合内） vs other
-  const KNOWN = ['lang','pkg_mgr','test_fw','formatter','style','avoid'];
-  const known = shown.filter(s=>KNOWN.includes(s.k));
-  const other = shown.filter(s=>!KNOWN.includes(s.k));
-
-  const row = (s, group) => `<div class="slotrow">
-    <span class="sk">${esc(s.cn)}</span>
-    <span class="sv ${s.confidence==='weak'?'weak':''}">${esc(s.val)}</span>
-    <span class="cst ${s.confidence}">${s.confidence==='strong'?'高可信':'待确认'}</span>
-    <span class="ev" onclick="showEvidence('${esc(s.cn)}',[${s.evidence||[]}])">证据 ${(s.evidence||[]).length} 条</span>
-    <button class="btn ghost" onclick="editSlot('${esc(s.k)}')">修改</button>
-    <button class="btn ghost" onclick="ignoreProfileItem('${esc(s.k)}')">忽略</button></div>`;
-
-  let html = known.map(s=>row(s,'known')).join('');
-  if(other.length){
-    html += `<div class="pgroup">其他重要认知</div>` + other.map(s=>row(s,'other')).join('');
-  }
+  let html = shown.map(row).join('');
   if(hidden>0 || profileExpanded){
     html += `<div style="padding:6px 0 2px"><button class="btn ghost" onclick="toggleProfileExpand()">${
       profileExpanded ? '收起' : `还有 ${hidden} 项 ▸`}</button></div>`;
   }
   return html;
 }
+function editProfileItem(topic){ toast('编辑「'+topic+'」：修改后立即生效，参与注入'); }
 function toggleProfileExpand(){ profileExpanded = !profileExpanded; renderCog(); }
 function ignoreProfileItem(k){
   if(!IGNORED_PROFILE.has(k)){
@@ -838,22 +859,45 @@ function ignoreProfileItem(k){
 }
 let IGNORED_PROFILE = new Set();
 
+/* 规格 §2.14.6 合并模型：画像项 = LLM 归纳 ∪ 用户手改，无分区，标 source */
+const MANUAL_OVERRIDES = [
+  { group:'lang',  topic:'沟通语言',  value:'团队沟通用中文', source:'manual', confidence:'strong', evidence:[120,121] },
+  { group:'other', topic:'技术选型',  value:'主库用PostgreSQL（需事务）；缓存用Redis不用Memcached；表单校验用Zod（类型推导好）', source:'manual', confidence:'strong', evidence:[122,123,124,125] },
+  { group:'other', topic:'工程约定',  value:'API用RESTful不用GraphQL；部署用Docker Compose不用k8s；文档含部署步骤', source:'manual', confidence:'strong', evidence:[126,127,128] }
+];
+function getUserProfileItems(){
+  const slots=buildUserProfile();
+  // LLM 归纳项（原型用槽位聚合模拟）
+  const llmItems = slots.map(s=>({ group:s.k, topic:s.cn, value:s.val,
+    source:'llm', confidence:s.confidence, evidence:s.evidence||[] }));
+  // 合并手改：同 (group,topic) 覆盖原值；新 topic 直接新增
+  const merged=[...llmItems];
+  for(const ov of MANUAL_OVERRIDES){
+    const hit=merged.find(m=>m.group===ov.group && m.topic===ov.topic);
+    if(hit){ Object.assign(hit,{ value:ov.value, source:'manual', confidence:'strong' }); }
+    else merged.push({...ov});
+  }
+  return merged;
+}
+
 function renderCog(){
   const slots=buildUserProfile();
   const strong=slots.filter(s=>s.confidence==='strong').length;
   const weak=slots.filter(s=>s.confidence==='weak').length;
-  // 描述段
-  document.getElementById('userDesc').textContent=buildDesc(slots);
+  // 描述段（规格 §2.14.6：输入 = 画像项列表，含手改项）
+  const profileItems = getUserProfileItems();
+  document.getElementById('userDesc').textContent=buildDesc(profileItems);
   // 标签
   document.getElementById('userPills').innerHTML=slots.length?slots.map(s=>
     `<span class="pill ${s.confidence==='weak'?'weak':''}"><span class="k">${s.cn}</span><span class="vv">${esc(s.val)}</span>`+
     (s.confidence==='weak'?`<span class="wt" onclick="openWeak('${s.k}')">待确定</span>`:'')+`</span>`).join('')
     :'<span class="note">暂无标签</span>';
   // 槽位明细（规格 §2.14.1：6 槽位作分组标签 + 「其他重要认知」组 + 上限 8 项）
-  document.getElementById('userSlots').innerHTML=renderProfileItems(slots, 'user');
+  document.getElementById('userSlots').innerHTML=renderProfileItems(profileItems, 'user');
   // 元信息
   const total=slots.reduce((n,s)=>n+s.evidence.length,0);
-  document.getElementById('userMeta').textContent=`基于 ${total} 条记忆 · ${strong} 项高可信${weak?` · ${weak} 项待确定`:''}`;
+  const manualCount = profileItems.filter(x=>x.source==='manual').length;
+  document.getElementById('userMeta').textContent=`基于 ${total} 条记忆 · ${strong} 项高可信${weak?` · ${weak} 项待确定`:''}${manualCount?` · ${manualCount} 项手改`:''}`;
 
   // ===== 项目画像（多项目，依次向下排列）=====
   renderProjects();

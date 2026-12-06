@@ -60,7 +60,7 @@ export function probeLlm(ctx: unknown, llmOptions?: { enabled: boolean; provider
 }
 
 import { runConsolidation, applyConsolidationSelection, type SessionLookup, type ConsolidateSelection } from './consolidate.ts'
-import { aggregateProfile, applySlotOverrides, renderProfileParagraph, renderProjectParagraph, type Profile, type ProfileSlot } from './profile.ts'
+import { aggregateProfile, applySlotOverrides, renderItemsParagraph, renderProfileParagraph, renderProjectParagraph, type Profile, type ProfileSlot } from './profile.ts'
 import { computeProjectProfile, isProjectRow, normalizeWorkspaceKey, profileMemorySnippets, PROFILE_PROJECT_SCOPES } from './profile-source.ts'
 import {
   selectProfileItemInput, buildProfileItemsInput, profileItemsDigest, validateProfileItems,
@@ -274,19 +274,32 @@ export class MemoryRemote extends TypertRemoteService {
     return applySlotOverrides(slots, this.store.profileOverrides())
   }
 
-  /** T72: 用户画像描述段输入（与 getProfile 的 6 槽位聚合完全同源）。 */
+  /** #210 重订：描述段输入源=画像项列表（LLM 原始项 + 手改），不再用 6 槽位。 */
   private userDescSource() {
-    const rows = this.store.activeMemories().filter((m) => !m.noise) // 约束②：噪声不参与画像
+    const rows = this.store.activeMemories().filter((m) => !m.noise)
     const profile = aggregateProfile(rows, (slotKey) => this.store.ignoredSlots().includes(slotKey))
     const slots = this.applySlotOverrides(profile.user)
     const labels: ProfileLabel[] = slots.map((p) => ({
       slot_key: p.slot_key, name: p.name, value: p.value, evidence: p.evidence.length, confidence: p.confidence,
     }))
+    const covered = slots.map((p) => p.value).filter((v) => v && [...v].length >= 2)
+    const inputRows = selectProfileItemInput(rows, undefined, covered)
+    const itemsDigest = profileItemsDigest(inputRows, 'user', '')
+    const cached = this.store.getProfileItemsCache('user', '')
+    let base: ProfileItem[]
+    if (cached && cached.digest === itemsDigest) {
+      try { base = sanitizeProfileItems(JSON.parse(cached.items_json) as ProfileItem[]) } catch { base = fallbackItemsFromSlots(rows, (k) => this.store.ignoredSlots().includes(k)) }
+    } else {
+      base = fallbackItemsFromSlots(rows, (k) => this.store.ignoredSlots().includes(k))
+    }
+    const items = rankAndCapProfileItems(mergeManualOverrides(base, this.store.profileOverrides()))
     const memories = profileMemorySnippets(rows)
+    const manual = items.some((it) => it.source === 'manual')
     return {
-      labels, template: renderProfileParagraph(slots),
-      digest: profileDigest({ kind: 'user', labels, memories }),
-      memoryCount: rows.length, memories,
+      labels, items, memories,
+      template: manual ? renderItemsParagraph(items, 120) : renderProfileParagraph(slots),
+      digest: profileDigest({ kind: 'user', labels, items, memories, memoryCount: rows.length }),
+      memoryCount: rows.length,
     }
   }
 
@@ -542,12 +555,12 @@ export class MemoryRemote extends TypertRemoteService {
       slot_key: p.slot_key, name: p.name, value: p.value, evidence: p.evidence.length, confidence: p.confidence,
     }))
     const userMemories = profileMemorySnippets(rows)
-    const digest = profileDigest({ kind: 'user', labels, memories: userMemories })
+    // #210 重订：描述段 digest/输入改为画像项（含手改）
+    const descSrc = this.userDescSource()
+    const digest = descSrc.digest
     const userCache = this.store.getProfileDesc('user')
-    // #114：缓存与模板都必须能过当前标签校验（weak 含「待确认」/长度/防编造）
-    const userTpl = renderProfileParagraph(userSlots)
-    // #188-P3-1：命中缓存也必须返回清洗/归一化后的文本（不能返回原文，防旧缓存带 think 标签）
-    const userInput = { kind: 'user' as const, labels, memories: userMemories, memoryCount: rows.length }
+    const userTpl = descSrc.template
+    const userInput = { kind: 'user' as const, labels, items: descSrc.items, memories: userMemories, memoryCount: rows.length }
     const userChecked = userCache && userCache.digest === digest && profileDescCacheValid(userCache.text, userInput, userTpl)
       ? validateProfileParagraph(userCache.text, userInput)
       : null
@@ -843,11 +856,12 @@ export class MemoryRemote extends TypertRemoteService {
     let pits: string[] = []
     let memories: string[] = []
     let memoryCount = 0
+    let items: ProfileItem[] = []
     let project: { name: string; path: string } | undefined
     if (kind === 'user') {
       const src = this.userDescSource()
       labels = src.labels; template = src.template; digest = src.digest
-      memories = src.memories; memoryCount = src.memoryCount
+      memories = src.memories; memoryCount = src.memoryCount; items = src.items
     } else {
       const src = this.projectDescSource(scopeKey)
       labels = src.labels; template = src.template; digest = src.digest; pits = src.pits
@@ -858,7 +872,7 @@ export class MemoryRemote extends TypertRemoteService {
     if (!force && cached && cached.digest === digest) {
       // bug#113：缓存命中也要按「当前标签」重新校验（weak 槽位必须带「待确认」）——
       // 不合格则视为 miss，重新生成/退回模板，避免旧缓存绕过校验。
-      const input = kind === 'user' ? { kind, labels, memories, memoryCount } : { kind, scopeKey, labels, pits, memories, memoryCount }
+      const input = kind === 'user' ? { kind, labels, items, memories, memoryCount } : { kind, scopeKey, labels, pits, memories, memoryCount }
       if (profileDescCacheValid(cached.text, input, template)) {
         // #188-P3-1：返回清洗/归一化后的文本（profileDescCacheValid 只给 boolean）
         const checked = validateProfileParagraph(cached.text, input)
@@ -882,7 +896,7 @@ export class MemoryRemote extends TypertRemoteService {
       diag('profile-llm/start', { kind, scopeKey, route, providers, providerRegistered: route ? providers.includes(route.provider) : null })
       if (!route) throw new Error('no model route')
       const desc = await generateProfileDesc({
-        input: kind === 'user' ? { kind, labels, memories, memoryCount } : { kind, scopeKey, labels, pits, memories, memoryCount },
+        input: kind === 'user' ? { kind, labels, items, memories, memoryCount } : { kind, scopeKey, labels, pits, memories, memoryCount },
         project,
         route,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- host stream bound to its runtime

@@ -11,9 +11,9 @@
 import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import type { MemoryStore } from './store.ts'
-import { aggregateProfile, applySlotOverrides, renderProfileParagraph, renderProjectParagraph, joinCompleteSentences } from './profile.ts'
+import { aggregateProfile, applySlotOverrides, renderItemsParagraph, renderProfileParagraph, renderProjectParagraph } from './profile.ts'
 import { computeProjectProfile, normalizeWorkspaceKey, profileMemorySnippets, projectRowsForKey } from './profile-source.ts'
-import { defaultTopic } from './profile-items.ts'
+import { selectProfileItemInput, profileItemsDigest, fallbackItemsFromSlots, mergeManualOverrides, rankAndCapProfileItems, sanitizeProfileItems, type ProfileItem } from './profile-items.ts'
 export { normalizeWorkspaceKey } from './profile-source.ts'
 import {
   profileDigest, profileDescCacheValid, validateProfileParagraph, type ProfileLabel,
@@ -48,44 +48,41 @@ function digestText(text: string): string {
   return createHash('sha256').update(text).digest('hex').slice(0, 16)
 }
 
-/** 用户画像注入文本（与 UI paragraph 同源：6 槽位聚合 + 手改 override + 可选 LLM 缓存）。 */
+/** 用户画像注入文本（#210 重订：与 UI/描述段同源=画像项列表，含手改）。 */
 export function buildUserProfileText(store: MemoryStore, budgetChars: number): InjectedProfileBlock | null {
   const rows = store.activeMemories().filter((m) => !m.noise)
   const profile = aggregateProfile(rows, (slotKey) => store.ignoredSlots().includes(slotKey))
   const slots = applySlotOverrides(profile.user, store.profileOverrides())
-  if (!slots.length) return null
   const labels: ProfileLabel[] = slots.map((p) => ({
     slot_key: p.slot_key, name: p.name, value: p.value, evidence: p.evidence.length, confidence: p.confidence,
   }))
+  // #210 重订：描述段/注入输入源=画像项（LLM 原始项 + 手改），不再只看 6 槽位
+  const covered = slots.map((p) => p.value).filter((v) => v && [...v].length >= 2)
+  const inputRows = selectProfileItemInput(rows, undefined, covered)
+  const itemsDigest = profileItemsDigest(inputRows, 'user', '')
+  const cachedItems = store.getProfileItemsCache('user', '')
+  let base: ProfileItem[]
+  if (cachedItems && cachedItems.digest === itemsDigest) {
+    try { base = sanitizeProfileItems(JSON.parse(cachedItems.items_json) as ProfileItem[]) } catch { base = fallbackItemsFromSlots(rows, (k) => store.ignoredSlots().includes(k)) }
+  } else {
+    base = fallbackItemsFromSlots(rows, (k) => store.ignoredSlots().includes(k))
+  }
+  const items = rankAndCapProfileItems(mergeManualOverrides(base, store.profileOverrides()))
   const memories = profileMemorySnippets(rows)
-  const digest = profileDigest({ kind: 'user', labels, memories })
-  const template = renderProfileParagraph(slots, budgetChars)
-  if (!template) return null
-  // 缓存描述可用时优先（与 getProfile 同校验；长度超预算则退回模板，仍整句安全）
+  const manual = items.some((it) => it.source === 'manual')
+  const template = manual ? renderItemsParagraph(items, budgetChars) : renderProfileParagraph(slots, budgetChars)
+  if (!template && !items.length) return null
+  const digest = profileDigest({ kind: 'user', labels, items, memories, memoryCount: rows.length })
   let text = template
   try {
     const cached = store.getProfileDesc('user')
-    const input = { kind: 'user' as const, labels, memories, memoryCount: rows.length }
+    const input = { kind: 'user' as const, labels, items, memories, memoryCount: rows.length }
     if (cached && cached.digest === digest && profileDescCacheValid(cached.text, input, template)) {
       const checked = validateProfileParagraph(cached.text, input)
       if (checked.ok && [...checked.text].length <= budgetChars) text = checked.text
     }
   } catch { /* fail-open：缓存异常退回模板 */ }
-  // #210：手改项参与注入——手改新主题/值不在描述中时，优先拼到注入文本（manual 优先，整句截断）
-  try {
-    const manualParts = store.profileOverrides()
-      .filter((o) => o.group && o.value)
-      .map((o) => `${o.topic || defaultTopic(o.group)}：${o.value}`)
-      .filter((part) => !text.includes(oValue(part)))
-    if (manualParts.length) text = joinCompleteSentences([...manualParts, text], budgetChars)
-  } catch { /* fail-open */ }
   return { text, digest, labels }
-}
-
-/** 从「topic：value」取 value（用于判断描述段是否已包含该手改值）。 */
-function oValue(part: string): string {
-  const i = part.indexOf('：')
-  return i >= 0 ? part.slice(i + 1) : part
 }
 
 /** 项目画像注入文本（仅 scopeKey 精确匹配；无数据返回 null，AC3）。 */
