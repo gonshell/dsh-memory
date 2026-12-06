@@ -92,9 +92,16 @@ export function profileItemsDigest(rows: MemoryRow[], kind: string, scopeKey = '
     .digest('hex').slice(0, 16)
 }
 
-export const PROFILE_ITEMS_PROMPT_VERSION = 3
+export const PROFILE_ITEMS_PROMPT_VERSION = 4
 
-export const PROFILE_ITEMS_SYSTEM = `你负责从「记忆清单」归纳出用户/项目画像项，供 AI 助手在回答前阅读。
+export const PROFILE_ITEMS_SYSTEM = `你负责从「记忆清单」提炼出用户/项目画像项，供 AI 助手在回答前阅读。
+
+【核心原则】提炼优于归纳，归纳优于精简。
+- 提炼：从具体事件中抽出可复用的抽象结论（如多次提到 pnpm → 提炼为"偏好 pnpm"）。
+- 归纳：把多条同类记忆合成一个画像项（如"用 pnpm"与"别用 npm"合并为一项）。
+- 精简：只在确实重复或完全无信息量时才裁剪，不要为了"看起来干净"而主动少归纳。
+- 清单里的每一条稳定偏好、决策、约定、环境信息都应落到某个画像项上。
+- 请认真区别内容，不是画像的内容不要归纳。
 
 【规则】
 1. 只使用清单里的信息，禁止添加清单之外的内容。
@@ -102,11 +109,14 @@ export const PROFILE_ITEMS_SYSTEM = `你负责从「记忆清单」归纳出用�
 3. group 只能取：lang / pkg_mgr / test_fw / formatter / style / avoid / other（都不合适就用 other）。
 4. evidence_ids 必须是清单里真实存在的 id，至少 1 个；不要把不存在的 id 写进来。
 5. 重复主题合并成一项；同一主题以最新/证据最多的为准。
-6. 没有可归纳的内容就输出空数组。
-7. 清单中不属于 6 个兼容分组的主题，若值得长期记住，可归入 group=other，topic 用 2~12 字自定义词（如「API约定」「数据库操作」）；不要因为不在固定分组就丢弃。
-8. 只输出 JSON，不要解释、不要代码块：
+6. 清单中不属于 6 个兼容分组的主题，若值得长期记住，可归入 group=other，topic 用 2~12 字自定义词（如「API约定」「数据库操作」）；不要因为不在固定分组就丢弃。
+7. 只有当清单里确实没有任何关于用户的稳定信息时，才输出空数组；有一条相关内容就要归纳。
+8. 提炼优于归纳，归纳优于精简：清单里的每一条稳定偏好、决策、约定、环境信息都应落到某个画像项上。
+9. 请认真区别内容，不是画像的内容不要归纳。
+   典型不是画像的内容：一次性请求（"帮我改第3行"）、问句试探（"这个能用吗"）、过程叙述（"我先试了A又试了B"）、工具原始输出与凭据、对助手的临时指令（"现在开始做X"）。
+10. 只输出 JSON，不要解释、不要代码块：
 {"items":[{"topic":"主数据库","value":"PostgreSQL","group":"other","evidence_ids":[12,18],"confidence":"strong"}]}
-最多 ${PROFILE_ITEM_LIMIT} 项，宁缺毋滥。`
+最多 ${PROFILE_ITEM_LIMIT} 项（与注入预算一致），但在这个上限内应尽量填满：有 10 条可归纳的记忆，就应该产出 5~8 项，而不是 2 项。`
 
 /** 校验（单项丢弃）：返回合法项列表（非法项直接跳过）。 */
 export function validateProfileItems(obj: Record<string, unknown>, inputIds: ReadonlySet<number>): ProfileItem[] | null {

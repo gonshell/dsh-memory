@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory",
-  "version": "0.16.1",
+  "version": "0.16.2",
   "description": "Long-term memory plugin for DeepSeek Harness (short/mid/long-term + forgetting curve)",
   "type": "module",
   "main": "dist/index.mjs",
@@ -38,9 +38,9 @@
     "build:client": "node scripts/build-client.mjs",
     "dev": "pnpm build --watch",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.client.json",
-    "test": "node test/smoke.mjs && node test/render-xss.mjs && node test/migration-oneshot.mjs && node test/legacy-schema-migration.mjs && node test/profile-injection.mjs && node test/profile-scope-ignore.mjs && node test/rule-proposals.mjs",
+    "test": "node test/smoke.mjs && node test/render-xss.mjs && node test/migration-oneshot.mjs && node test/legacy-schema-migration.mjs && node test/profile-injection.mjs && node test/profile-scope-ignore.mjs && node test/rule-proposals.mjs && node test/profile-recalc.mjs",
     "pack": "pnpm build && pnpm pack",
-    "test:all": "node test/smoke.mjs && node test/render-xss.mjs && node test/noise-gate.mjs && node test/profile-aggregate.mjs && node test/migration-oneshot.mjs && node test/legacy-schema-migration.mjs && node test/profile-injection.mjs && node test/profile-scope-ignore.mjs && node test/rule-proposals.mjs",
+    "test:all": "node test/smoke.mjs && node test/render-xss.mjs && node test/noise-gate.mjs && node test/profile-aggregate.mjs && node test/migration-oneshot.mjs && node test/legacy-schema-migration.mjs && node test/profile-injection.mjs && node test/profile-scope-ignore.mjs && node test/rule-proposals.mjs && node test/profile-recalc.mjs",
     "preflight": "node scripts/preflight-release.mjs"
   },
   "engines": {

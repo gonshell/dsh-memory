@@ -796,7 +796,7 @@ const info = { descriptors: TYPERT.invocations }
 assert.equal(TYPERT.package, 'dsh-memory')
 assert.equal(TYPERT.face, 'host')
 assert.ok(reflectProvides.memoryRemote, 'memoryRemote service provided via reflect.provide')
-assert.equal(info.descriptors.length, 42) // v0.15.1 前 36 + T97~T99 规则端点 6
+assert.equal(info.descriptors.length, 43) // v0.15.1 前 36 + 规则 6 + #204 recalcProfile
 // endpoint coverage asserted via allDescriptors above
 const remote = new MemoryRemote(svc.ctx ?? { reflect: { provide: () => () => {} } }, svc.store)
 const listed = remote.listMemories({ page: 1, pageSize: 10 })
@@ -873,7 +873,8 @@ assert.deepEqual(allDescriptors, [
     'dsh-memory/setMemoryAnchor', 'dsh-memory/undoImport',
     'dsh-memory/adoptRuleProposal', 'dsh-memory/getRuleDenylist', 'dsh-memory/getRuleProposals',
     'dsh-memory/rejectRuleProposal', 'dsh-memory/revokeRuleDenylist', 'dsh-memory/rollbackRuleAdopt',
-].sort(), 'all 42 endpoints claimed by Typert descriptors (gateway dispatch)')
+    'dsh-memory/recalcProfile',
+].sort(), 'all 43 endpoints claimed by Typert descriptors (gateway dispatch)')
 // BUG #76: single source of truth — client routing sets must equal descriptors.
 assert.deepEqual([...GATEWAY_METHODS].sort(), TYPERT.invocations.map(d => d.method).sort(), 'GATEWAY_METHODS === typert descriptors')
 assert.deepEqual([...NO_ARG_METHODS].sort(), TYPERT.invocations.filter(d => d.parameters.length === 0).map(d => d.method).sort(), 'NO_ARG_METHODS === zero-param descriptors')

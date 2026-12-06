@@ -64,6 +64,10 @@ export interface ProfileDescInput {
   labels: ProfileLabel[]
   /** 项目画像：必须保留的已知陷阱原文。 */
   pits?: string[]
+  /** #205：项目记忆摘录（labels 为空时供 LLM 归纳；也参与 digest，防缓存串）。 */
+  memories?: string[]
+  /** #205：项目/用户记忆条数——仅当 0 条时才允许跳过 LLM。 */
+  memoryCount?: number
 }
 
 /** 校验长度（提示词目标 40~80/40~100；用户要求校验按 20~120/20~150）。 */
@@ -74,6 +78,7 @@ export function descLengthBounds(kind: 'user' | 'project'): [number, number] {
 /** 输入文本（标签 + 陷阱），供防编造比对。 */
 function allowedText(input: ProfileDescInput): string {
   const parts = input.labels.map((l) => `${l.name}:${l.value}`)
+  for (const m of input.memories ?? []) parts.push(m)
   if (input.kind === 'project' && input.scopeKey) parts.push(input.scopeKey)
   for (const p of input.pits ?? []) parts.push(p)
   return parts.join('\n').toLowerCase()
@@ -89,7 +94,8 @@ export function profileDigest(input: ProfileDescInput): string {
     .map((l) => `${l.slot_key ?? l.name}=${l.value}|${l.evidence}|${l.confidence}`)
     .sort()
   const pits = [...(input.pits ?? [])].sort()
-  const raw = JSON.stringify({ kind: input.kind, scopeKey: input.scopeKey ?? '', labels, pits, promptVersion: PROFILE_DESC_PROMPT_VERSION })
+  const mems = [...(input.memories ?? [])].map((m) => m.slice(0, 80)).sort()
+  const raw = JSON.stringify({ kind: input.kind, scopeKey: input.scopeKey ?? '', labels, pits, mems, promptVersion: PROFILE_DESC_PROMPT_VERSION })
   return createHash('sha256').update(raw).digest('hex').slice(0, 16)
 }
 
@@ -100,10 +106,11 @@ export function buildUserInput(labels: ProfileLabel[]): string {
 }
 
 /** DSH-18 §2.4.4 User 数据模板。 */
-export function buildProjectInput(labels: ProfileLabel[], project: { name: string; path: string }, pits: string[]): string {
+export function buildProjectInput(labels: ProfileLabel[], project: { name: string; path: string }, pits: string[], memories: string[] = []): string {
   const lines = labels.filter((l) => l.name !== '已知陷阱')
     .map((l) => `- ${l.name}：${l.value}（证据 ${l.evidence} 条）`)
   if (pits.length) lines.push(`- 已知陷阱：${pits.join('；')}（证据 ${pits.length} 条，高可信）`)
+  if (memories.length) lines.push(`- 项目记忆摘录：${memories.join('；')}`)
   return `【项目】${project.name}（${project.path}）\n【项目画像标签】\n${lines.join('\n')}\n\n请写成一句描述。`
 }
 
@@ -203,8 +210,9 @@ export async function generateProfileDesc(opts: {
   streamFn: (options: GenerateOptions) => AsyncIterable<StreamChunk>
   timeoutMs?: number
 }): Promise<string> {
-  // #188：没有任何画像标签（也无项目已知陷阱）时不该调 LLM——模型只会回占位句并可能泄漏控制标签。
-  if (!opts.input.labels.length && !(opts.input.pits ?? []).length) {
+  // #205：仅当输入记忆为 0 条（且无标签/陷阱）时才跳过 LLM；有记忆就必须归纳。
+  const memoryCount = opts.input.memoryCount ?? (opts.input.memories ?? []).length
+  if (!opts.input.labels.length && !(opts.input.pits ?? []).length && memoryCount === 0) {
     throw new Error('no profile labels: skip llm')
   }
   const timeoutMs = opts.timeoutMs ?? 5000
@@ -215,7 +223,7 @@ export async function generateProfileDesc(opts: {
     const system = opts.input.kind === 'user' ? USER_DESC_SYSTEM : PROJECT_DESC_SYSTEM
     const userText = opts.input.kind === 'user'
       ? buildUserInput(opts.input.labels)
-      : buildProjectInput(opts.input.labels, opts.project ?? { name: '', path: opts.input.scopeKey ?? '' }, opts.input.pits ?? [])
+      : buildProjectInput(opts.input.labels, opts.project ?? { name: '', path: opts.input.scopeKey ?? '' }, opts.input.pits ?? [], opts.input.memories ?? [])
     const messages: RequestMessage[] = [{ role: 'user', content: [{ type: 'text', text: userText }] }]
     const options: GenerateOptions = {
       provider: opts.route.provider, model: opts.route.model,

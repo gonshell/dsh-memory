@@ -153,7 +153,14 @@ function toast(text: string, undo?: () => void): void {
   window.setTimeout(() => { if (state.toast?.text === text) setState({ toast: null }) }, 10_000) // 约束4：批量操作影响多，撤销窗口 10 秒
 }
 
-async function loadProfile() {
+async function loadProfile(force = false) {
+  // #204：force=true 跳过缓存强制 LLM 重算（user + 所有有记忆项目），toast 反映真实结果
+  if (force) {
+    const rr = await rpc('recalcProfile')
+    const rv = (rr.value ?? {}) as { ok?: boolean; count?: number }
+    if (!rr.ok || !rv.ok) toast('重算失败，已保留上次结果')
+    else toast(`已重算（${rv.count ?? 0} 项）`)
+  }
   const [prof, cfg] = await Promise.all([rpc('getProfile'), rpc('getConsolidationConfig')])
   setState({
     profile: prof.ok ? prof.value : null,
@@ -913,6 +920,9 @@ function ProfileView() {
   // T97~T100：规则提议（story#39 R5.2）
   const [rules, setRules] = useState<any | null>(null)
   const [rulesOpen, setRulesOpen] = useState(false)
+  // #204：刷新强制重算 loading；#205：项目画像项
+  const [refreshing, setRefreshing] = useState(false)
+  const [projectItems, setProjectItems] = useState<Record<string, any>>({})
   async function loadItems() {
     const r = await rpc('getProfileItems', { kind: 'user' })
     if (r.ok && r.value) setItems(r.value)
@@ -953,6 +963,23 @@ function ProfileView() {
     const r = await rpc('getRuleProposals', { projectRoot: path })
     if (r.ok && r.value) setRules(r.value)
   }
+  // #205：项目画像项（每个有记忆项目单独拉取，触发 LLM 归纳并写 profile_items_cache）
+  async function loadProjectItems(projects: { scopeKey: string; memories?: number }[]) {
+    const next: Record<string, any> = {}
+    for (const p of projects) {
+      if (!p.scopeKey || !(p.memories ?? 0)) continue
+      const r = await rpc('getProfileItems', { kind: 'project', scopeKey: p.scopeKey })
+      if (r.ok && r.value) next[p.scopeKey] = r.value
+    }
+    setProjectItems(next)
+  }
+  async function refreshProfile() {
+    if (refreshing) return
+    setRefreshing(true)
+    try { await loadProfile(true); const current = (state.profile ?? null) as any; if (current?.projects) await loadProjectItems(current.projects) }
+    finally { setRefreshing(false) }
+  }
+
   async function adoptRule(id: number) {
     if (!window.confirm('采纳后会写入 AGENTS.md 的 dsh-memory 标记段（段外不动，可回滚）。继续？')) return
     const r = await rpc('adoptRuleProposal', { id })
@@ -1017,6 +1044,7 @@ function ProfileView() {
     const current = s.profile
     if (!current) return
     void (async () => {
+      void loadProjectItems((current.projects ?? []) as { scopeKey: string; memories?: number }[])
       const u = await rpc('generateProfileParagraph', { kind: 'user' })
       if (alive && u.ok && u.value) setUserDesc(String((u.value as { paragraph?: string }).paragraph ?? ''))
       for (const proj of (current.projects ?? []) as { scopeKey: string }[]) {
@@ -1046,8 +1074,8 @@ function ProfileView() {
     <div className="dsh-memory__card">
       <div className="dsh-memory__card-h">用户画像 <span className="dsh-memory__tag">跨项目随身</span>
         <span className="dsh-memory__meta">基于 {totalEvidence} 条记忆 · {strongCount} 项高可信{weakCount ? ` · ${weakCount} 项待确定` : ''}</span>
-        <button type="button" className="dsh-memory__link" style={{ marginLeft: 8 }} title="重新聚合画像"
-          onClick={() => { void loadProfile(); toast('画像已重新计算') }}>刷新</button></div>
+        <button type="button" className="dsh-memory__link" disabled={refreshing} style={{ marginLeft: 8 }}
+          title="强制重新归纳画像" onClick={() => void refreshProfile()}>{refreshing ? '计算中…' : '刷新'}</button></div>
       <div className="dsh-memory__card-b">
         <div className="dsh-memory__desc"><div className="dsh-memory__lb">描述段 · 注入给模型</div>
           <div className="dsh-memory__tx">{userDesc ?? prof?.paragraph ?? '—'}</div></div>
@@ -1137,33 +1165,50 @@ function ProfileView() {
       </div>
     </div> : null}
     <div className="dsh-memory__cogv">
-      <div className="dsh-memory__card-h">项目画像
-        <span className="dsh-memory__meta">{(prof?.projects ?? []).length ? `共 ${(prof?.projects ?? []).length} 个项目` : prof?.currentWorkspace ? '（当前工作区 · 0 条项目记忆）' : ''}</span></div>
-      {(prof?.projects ?? []).length ? <>{(prof?.projects ?? []).slice(0, projOpen ? undefined : 2).map((p: any) => <div key={p.scopeKey} className="dsh-memory__card">
-        <div className="dsh-memory__card-h">项目画像 · {p.name}
-          <span className="dsh-memory__meta">{p.scopeKey} · {p.memories} 条记忆{p.anchoredFiles ? ` · ${p.anchoredFiles} 条锚定` : ''}</span></div>
-        <div className="dsh-memory__card-b">
-          {/* T72: 项目画像描述段（原型 V4 .desc；LLM 生成，失败/未生成时用 getProfile 的模板/缓存） */}
-          <div className="dsh-memory__desc"><div className="dsh-memory__lb">描述段 · 注入给模型</div>
-            <div className="dsh-memory__tx">{projDesc[p.scopeKey] ?? (p as { desc?: string }).desc ?? '（该项目暂无足够记忆形成描述）'}</div></div>
-          {p.slots?.map((sl: any, idx: number) => <p key={idx} className="dsh-memory__note">{Object.entries(sl).map(([k2, v2]) => `${k2}：${v2}`).join('；')}</p>)}
-        </div>
-      </div>)}
-        {(prof?.projects ?? []).length > 2 ? <p style={{ padding: '0 0 8px' }}>
-          <button type="button" className="dsh-memory__link" onClick={() => setProjOpen(!projOpen)}>
-            {projOpen ? '收起项目' : `展开全部 ${(prof?.projects ?? []).length} 个项目`}
-          </button></p> : null}
-        </> : <>         {prof?.currentWorkspace ? <div className="dsh-memory__card">
-          <div className="dsh-memory__card-h">项目画像 · {prof.currentWorkspace.name}
-            <span className="dsh-memory__meta">{prof.currentWorkspace.path} · 0 条记忆</span></div>
-          <div className="dsh-memory__card-b">
-            <div className="dsh-memory__desc"><div className="dsh-memory__lb">描述段 · 注入给模型</div>
-              <div className="dsh-memory__tx">（该项目还没有记忆。在此工作区的会话中产生的偏好、决策与经验，将自动归入本项目画像。）</div></div>
-          </div>
-        </div> : <p className="dsh-memory__empty">
-          当前还没有项目级记忆。当你在项目目录下使用 DSH 时，系统会自动把记忆归到该项目。
-        </p>}
-      </>}
+      {(() => {
+        const workspaces = ((prof as any)?.workspaces ?? []) as { path: string; name: string; memories: number }[]
+        const projByKey = new Map<string, any>(((prof?.projects ?? []) as any[]).map((p) => [p.scopeKey, p]))
+        const withMem = workspaces.filter((w) => w.memories > 0).length
+        const visible = workspaces.slice(0, projOpen ? undefined : 2)
+        return <>
+          <div className="dsh-memory__card-h">项目画像
+            <span className="dsh-memory__meta">{workspaces.length ? `共 ${workspaces.length} 个工作区 · ${withMem} 个有记忆` : '（当前没有工作区）'}</span></div>
+          {visible.map((w) => {
+            const p = projByKey.get(w.path)
+            if (!p || w.memories === 0) {
+              return <div key={w.path} className="dsh-memory__card">
+                <div className="dsh-memory__card-h">项目画像 · {w.name}
+                  <span className="dsh-memory__meta">{w.path} · 0 条记忆</span></div>
+                <div className="dsh-memory__card-b">
+                  <div className="dsh-memory__desc"><div className="dsh-memory__lb">描述段 · 注入给模型</div>
+                    <div className="dsh-memory__tx">（该项目暂无记忆。在此工作区的会话中产生的偏好、决策与经验，将自动归入本项目画像。）</div></div>
+                </div>
+              </div>
+            }
+            const items = (projectItems[w.path]?.items ?? []) as any[]
+            return <div key={w.path} className="dsh-memory__card">
+              <div className="dsh-memory__card-h">项目画像 · {p.name}
+                <span className="dsh-memory__meta">{p.scopeKey} · {w.memories} 条记忆{p.anchoredFiles ? ` · ${p.anchoredFiles} 条锚定` : ''}</span></div>
+              <div className="dsh-memory__card-b">
+                <div className="dsh-memory__desc"><div className="dsh-memory__lb">描述段 · 注入给模型</div>
+                  <div className="dsh-memory__tx">{projDesc[p.scopeKey] ?? (p as { desc?: string }).desc ?? '（该项目暂无足够记忆形成描述）'}</div></div>
+                {p.slots?.map((sl: any, idx: number) => <p key={idx} className="dsh-memory__note">{Object.entries(sl).map(([k2, v2]) => `${k2}：${v2}`).join('；')}</p>)}
+                <div className="dsh-memory__lb">画像项 · LLM 归纳</div>
+                {items.length ? items.map((it, idx) => <div key={`${it.group}:${it.topic}:${idx}`} className="dsh-memory__slotrow">
+                  <span className="dsh-memory__sk">{it.topic || it.group}</span>
+                  <span className={`dsh-memory__sv${it.confidence === 'weak' ? ' dsh-memory__sv-weak' : ''}`}>{it.value}</span>
+                  <span className="dsh-memory__ev">证据 {(it.evidence_ids ?? []).length} 条</span>
+                </div>) : <p className="dsh-memory__note">暂无画像项（项目记忆过少或 LLM 不可用）</p>}
+              </div>
+            </div>
+          })}
+          {workspaces.length > 2 ? <p style={{ padding: '0 0 8px' }}>
+            <button type="button" className="dsh-memory__link" onClick={() => setProjOpen(!projOpen)}>
+              {projOpen ? '收起项目' : `展开全部 ${workspaces.length} 个工作区`}
+            </button></p> : null}
+          {!workspaces.length ? <p className="dsh-memory__empty">当前还没有工作区记忆。当你在项目目录下使用 DSH 时，系统会自动把记忆归到该项目。</p> : null}
+        </>
+      })()}
       {/* T76（DSH-18 §2.11.2）：AI 模型折叠单元——默认收起，收起态显示当前模型；下拉数据来自 DSH */}
       <div className="dsh-memory__card">
         <div className="dsh-memory__card-h" style={{ cursor: 'pointer' }} onClick={() => setLlmOpen(!llmOpen)}>

@@ -193,7 +193,7 @@ const slot = (slot_key, name, value, confidence = 'strong') => ({
   for (const o of others) assert.ok(input.some((r) => r.id === o.id), `AC8: 候选 #${o.id} 必进归纳输入（不被 50 条挤掉）`)
   const built = M.buildProfileItemsInput(input)
   for (const o of others) assert.ok(built.includes(`[${o.id}]`), `AC8: 输入文本含候选 #${o.id}`)
-  assert.equal(M.PROFILE_ITEMS_PROMPT_VERSION, 3, 'AC8: prompt 版本 bump（旧缓存失效）')
+  assert.equal(M.PROFILE_ITEMS_PROMPT_VERSION, 4, 'AC8/T101: prompt 版本 bump（旧缓存失效）')
   assert.ok(M.PROFILE_ITEMS_SYSTEM.includes('group=other'), 'AC8: prompt 允许自定义 other 主题')
   const target = others[0]
   const out = M.validateProfileItems({ items: [{ topic: 'API约定', value: '字段使用 camelCase', group: 'other', evidence_ids: [target.id], confidence: 'strong' }] }, new Set(input.map((r) => r.id)))

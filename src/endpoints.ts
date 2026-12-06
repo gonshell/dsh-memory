@@ -53,6 +53,7 @@ export const ENDPOINTS: EndpointDef[] = [
   { method: 'rollbackRuleAdopt', noArgs: false },
   { method: 'rejectRuleProposal', noArgs: false },
   { method: 'getRuleDenylist', noArgs: true },
+  { method: 'recalcProfile', noArgs: true }, // #204: force recalc user+projects
   { method: 'revokeRuleDenylist', noArgs: false },
 ]
 

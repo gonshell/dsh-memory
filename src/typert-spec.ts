@@ -209,8 +209,8 @@ export function createMemoryRemoteInfo() {
         service: 'memoryRemote', description: 'T72 (DSH-18 §2.4): lazy LLM-generated profile paragraph with source_digest cache and silent template fallback (never errors).',
         implementation: 'generateProfileParagraph', invocation: { kind: 'direct' },
         parameters: [{ name: 'input', wire: 'input', source: 'json',
-          codec: codec(() => z.object({ kind: z.enum(['user', 'project']).optional(), scopeKey: z.string().optional() }), 'dsh-memory/types#GenerateProfileDescInput'),
-          strictCodec: codec(() => z.object({ kind: z.enum(['user', 'project']).optional(), scopeKey: z.string().optional() }).strict(), 'dsh-memory/types#GenerateProfileDescInputStrict') }],
+          codec: codec(() => z.object({ kind: z.enum(['user', 'project']).optional(), scopeKey: z.string().optional(), force: z.boolean().optional() }), 'dsh-memory/types#GenerateProfileDescInput'),
+          strictCodec: codec(() => z.object({ kind: z.enum(['user', 'project']).optional(), scopeKey: z.string().optional(), force: z.boolean().optional() }).strict(), 'dsh-memory/types#GenerateProfileDescInputStrict') }],
         result: { mode: 'strict', typeSymbol: 'dsh-memory/types#GenerateProfileDescResult', create: () => z.object({
           paragraph: z.string(), source: z.enum(['llm', 'cache', 'template']),
         }) },
@@ -219,8 +219,8 @@ export function createMemoryRemoteInfo() {
         service: 'memoryRemote', description: 'T89 (DSH-18 §2.14): LLM-induced profile items (group/topic/value/evidence), regex fallback.',
         implementation: 'getProfileItems', invocation: { kind: 'direct' },
         parameters: [{ name: 'input', wire: 'input', source: 'json',
-          codec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional() }), 'dsh-memory/types#GetProfileItemsInput'),
-          strictCodec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional() }).strict(), 'dsh-memory/types#GetProfileItemsInputStrict') }],
+          codec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional(), force: z.boolean().optional() }), 'dsh-memory/types#GetProfileItemsInput'),
+          strictCodec: codec(() => z.object({ kind: z.string().optional(), scopeKey: z.string().optional(), force: z.boolean().optional() }).strict(), 'dsh-memory/types#GetProfileItemsInputStrict') }],
         result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ProfileItemsResult', create: () => z.object({
           kind: z.string(), scopeKey: z.string(),
           items: z.array(z.object({
@@ -230,6 +230,13 @@ export function createMemoryRemoteInfo() {
           })),
           source: z.enum(['llm', 'cache', 'regex-fallback']), digest: z.string(),
           emptyState: z.string().nullable(), promptVersion: z.number(),
+        }) },
+      },
+      'dsh-memory/recalcProfile': {
+        service: 'memoryRemote', description: '#204: force-recalculate profile items for user + all projects with memories (skip cache; keep old on failure).',
+        implementation: 'recalcProfile', invocation: { kind: 'direct' }, parameters: [],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#ProfileRecalcResult', create: () => z.object({
+          ok: z.boolean(), count: z.number(), targets: z.number(), failed: z.number(),
         }) },
       },
       'dsh-memory/getIgnoredProfileItems': {

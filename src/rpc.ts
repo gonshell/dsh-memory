@@ -69,7 +69,9 @@ import {
 } from './profile-items.ts'
 import { adoptRuleProposal, generateRuleProposals, listRuleDenylist, rejectRuleProposal, revokeRuleDenylist, rollbackRuleAdopt } from './rule.ts'
 import { generateProfileDesc, profileDigest, profileDescCacheValid, isTemplateLikeProfileText, validateProfileParagraph, type ProfileLabel } from './profile-llm.ts'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 
 /** T72/T76：LLM 调用选项（volatile 配置每次读取）。 */
 export interface LlmOptions { enabled: boolean; consolidate?: boolean; provider?: string; model?: string; timeoutMs: number }
@@ -280,7 +282,12 @@ export class MemoryRemote extends TypertRemoteService {
     const labels: ProfileLabel[] = slots.map((p) => ({
       slot_key: p.slot_key, name: p.name, value: p.value, evidence: p.evidence.length, confidence: p.confidence,
     }))
-    return { labels, template: renderProfileParagraph(slots), digest: profileDigest({ kind: 'user', labels }) }
+    const memories = rows.slice(0, 3).map((r) => r.text.slice(0, 120))
+    return {
+      labels, template: renderProfileParagraph(slots),
+      digest: profileDigest({ kind: 'user', labels, memories }),
+      memoryCount: rows.length, memories,
+    }
   }
 
   /** T72/T93: 项目画像描述段输入（共享 profile-source；技术栈/团队约定/已知陷阱 + 真实证据）。 */
@@ -290,8 +297,13 @@ export class MemoryRemote extends TypertRemoteService {
     const rows = this.store.activeMemories().filter((m) => !m.noise && isProjectRow(m, key))
     const name = key.split('/').filter(Boolean).pop() ?? key
     const computed = computeProjectProfile(rows, this.store.profileOverrides())
-    const digest = profileDigest({ kind: 'project', scopeKey: key, labels: computed.labels, pits: computed.pits })
-    return { name, path: key, ...computed, digest }
+    const memories = rows
+      .slice()
+      .sort((a, b) => b.updated_at - a.updated_at)
+      .slice(0, 3)
+      .map((r) => r.text.slice(0, 120))
+    const digest = profileDigest({ kind: 'project', scopeKey: key, labels: computed.labels, pits: computed.pits, memories })
+    return { name, path: key, ...computed, digest, memoryCount: rows.length, memories }
   }
 
   listMemories(input: { kind?: string; tier?: string; state?: string; query?: string; page?: number; pageSize?: number; includeNoise?: boolean } = {}) {
@@ -429,6 +441,8 @@ export class MemoryRemote extends TypertRemoteService {
   getProfile(): Profile & {
     paragraph: string; noiseSamples: { id: number; text: string; at: number }[]
     currentWorkspace: { path: string; name: string } | null
+    /** #205：全部工作区（有记忆 + sessions 里出现过的无记忆工作区），供 UI 覆盖展示。 */
+    workspaces: { path: string; name: string; memories: number; latestAt: number }[]
     other: { id: number; text: string; kind: string; value_score: number; updated_at: number }[]
     /** #195：同步画像项视图（命中 LLM items 缓存 or 6 槽位降级；零 LLM） */
     items: ProfileItem[]; itemsSource: 'cache' | 'regex-fallback' | 'none'; itemsDigest: string
@@ -484,6 +498,45 @@ export class MemoryRemote extends TypertRemoteService {
         }
       }
     } catch { /* fail-open */ }
+    // #205：工作区全集 = 记忆项目 ∪ sessions header cwd；无记忆也列出（UI 显示「暂无记忆」）
+    const workspaces: { path: string; name: string; memories: number; latestAt: number }[] = []
+    const seenWorkspace = new Set<string>()
+    for (const [key, list] of byWs) {
+      const p = normalizeWorkspaceKey(key) ?? key
+      seenWorkspace.add(p)
+      workspaces.push({
+        path: p, name: p.split('/').filter(Boolean).pop() ?? p, memories: list.length,
+        latestAt: list.reduce((n, r) => Math.max(n, r.updated_at), 0),
+      })
+    }
+    try {
+      const list = (this.sessions as unknown as { list?: () => { header?: { cwd?: string }; id?: string }[] })?.list?.() ?? []
+      for (const s of list) {
+        const cwd = s.header?.cwd
+        if (!cwd) continue
+        const p = normalizeWorkspaceKey(cwd)
+        if (!p || seenWorkspace.has(p)) continue
+        seenWorkspace.add(p)
+        workspaces.push({ path: p, name: p.split('/').filter(Boolean).pop() ?? p, memories: 0, latestAt: 0 })
+      }
+    } catch { /* fail-open */ }
+    // #205：~/.dsh/workspace 下的全部工作区也列入（无记忆时 UI 显示「暂无记忆」）
+    try {
+      const wsRoot = join(homedir(), '.dsh', 'workspace')
+      for (const e of readdirSync(wsRoot, { withFileTypes: true })) {
+        if (!e.isDirectory()) continue
+        const p = join(wsRoot, e.name)
+        const key = normalizeWorkspaceKey(p)
+        if (!key || seenWorkspace.has(key)) continue
+        seenWorkspace.add(key)
+        workspaces.push({ path: key, name: e.name, memories: 0, latestAt: 0 })
+      }
+    } catch { /* fail-open */ }
+    if (currentWorkspace && !seenWorkspace.has(currentWorkspace.path)) {
+      workspaces.push({ path: currentWorkspace.path, name: currentWorkspace.name, memories: 0, latestAt: 0 })
+    }
+    workspaces.sort((a, b) => b.memories - a.memories || b.latestAt - a.latestAt || a.path.localeCompare(b.path))
+
     // T72（DSH-18 §2.4）: 描述段——缓存指纹一致用 LLM 结果，否则模板（首屏不阻塞 LLM）。
     const userSlots = this.applySlotOverrides(profile.user)
     const labels: ProfileLabel[] = userSlots.map((p) => ({
@@ -510,7 +563,7 @@ export class MemoryRemote extends TypertRemoteService {
       .map((m) => ({ id: m.id, text: m.text, kind: m.kind, value_score: m.value_score, updated_at: m.updated_at }))
     const syncItems = this.buildSyncProfileItems()
     return {
-      ...profile, user: userSlots, projects, paragraph, noiseSamples, currentWorkspace, other,
+      ...profile, user: userSlots, projects, paragraph, noiseSamples, currentWorkspace, workspaces, other,
       items: syncItems.items, itemsSource: syncItems.source, itemsDigest: syncItems.digest,
     }
   }
@@ -519,9 +572,10 @@ export class MemoryRemote extends TypertRemoteService {
    * T89（DSH-18 §2.14）：画像项 LLM 归纳。缓存命中 → 复用；否则 LLM（6s/400tok）；
    * 失败/关闭 → 6 槽位正则降级。返回 items + source + emptyState。
    */
-  async getProfileItems(input: { kind?: string; scopeKey?: string } = {}) {
+  async getProfileItems(input: { kind?: string; scopeKey?: string; force?: boolean } = {}) {
     const kind: 'user' | 'project' = input.kind === 'project' ? 'project' : 'user'
     const scopeKey = kind === 'project' ? (normalizeWorkspaceKey(input.scopeKey) ?? '') : ''
+    const force = !!input.force
     // #194：项目画像行按 project+cwd+repo 同 scope_key 归并；#196：排除按 memoryId 忽略的候选
     const ignoredIds = new Set(this.store.ignoredMemoryIds())
     const rows = this.store.activeMemories()
@@ -535,7 +589,16 @@ export class MemoryRemote extends TypertRemoteService {
     const inputIds = new Set(inputRows.map((r) => r.id))
     const digest = profileItemsDigest(inputRows, kind, scopeKey)
     const cached = this.store.getProfileItemsCache(kind, scopeKey)
-    if (cached && cached.digest === digest) {
+    // #204：force 时跳过缓存；旧项仅用于失败兜底（不写回）
+    const oldItems = (() => {
+      if (!cached) return null
+      try {
+        let it = sanitizeProfileItems(JSON.parse(cached.items_json) as ProfileItem[])
+        it = this.applyProfileOverrides(it)
+        return this.filterIgnoredItems(it, kind, scopeKey)
+      } catch { return null }
+    })()
+    if (!force && cached && cached.digest === digest) {
       try {
         let items = JSON.parse(cached.items_json) as ProfileItem[]
         items = sanitizeProfileItems(items) // #188-P3-2：旧缓存可能含泄漏标签，读时统一清洗
@@ -547,7 +610,8 @@ export class MemoryRemote extends TypertRemoteService {
     }
     let items: ProfileItem[] | null = null
     let source: 'llm' | 'regex-fallback' = 'regex-fallback'
-    if (inputRows.length >= 3) {
+    // #205：只要有输入记忆就必须归纳（0 条才跳过）；不再用 >=3 的宽松跳过
+    if (inputRows.length > 0) {
       try {
         const llmOpts = this.currentLlm()
         const llm = llmOpts.enabled ? getLlmService(this.ctx) : undefined
@@ -571,6 +635,12 @@ export class MemoryRemote extends TypertRemoteService {
         diag('profile-items/error', { kind, scopeKey, message: err instanceof Error ? err.message : String(err) })
       }
     }
+    // #204：force 失败 → 保留上次结果（不覆盖缓存）；无旧项才退回规则
+    if (force && (!items || !items.length)) {
+      if (oldItems && oldItems.length) {
+        return { kind, scopeKey, items: oldItems, source: 'cache' as const, digest, emptyState: profileItemsEmptyState(rows.length, oldItems), promptVersion: PROFILE_ITEMS_PROMPT_VERSION }
+      }
+    }
     if (!items || !items.length) {
       // 降级：用户→6 槽位正则；项目→项目槽位（tech_stack/known_pit）（#172）
       const fb = kind === 'project'
@@ -583,8 +653,33 @@ export class MemoryRemote extends TypertRemoteService {
     // #198：缓存**原始项**（未按 ignored 过滤），读取时再过滤；避免 restore 时缓存里已缺项
     const cacheItems = this.applyProfileOverrides(items ?? [])
     const visibleItems = this.filterIgnoredItems(cacheItems, kind, scopeKey)
-    this.store.setProfileItemsCache(kind, scopeKey, digest, JSON.stringify(cacheItems))
+    // #204：force 失败不写缓存（上面已优先返回旧项）；force 成功/普通路径写回
+    if (!force || source === 'llm') this.store.setProfileItemsCache(kind, scopeKey, digest, JSON.stringify(cacheItems))
     return { kind, scopeKey, items: visibleItems, source, digest, emptyState: profileItemsEmptyState(rows.length, visibleItems), promptVersion: PROFILE_ITEMS_PROMPT_VERSION }
+  }
+
+  /** #204：手动刷新——强制重算 user + 全部有记忆项目（跳过缓存，写新 digest）；失败保留旧缓存。 */
+  async recalcProfile() {
+    const rows = this.store.activeMemories().filter((m) => !m.noise && !m.valid_to)
+    const targets: { kind: 'user' | 'project'; scopeKey: string }[] = []
+    if (rows.length) targets.push({ kind: 'user', scopeKey: '' })
+    const keys = new Set<string>()
+    for (const m of rows) {
+      if (m.scope_key && PROFILE_PROJECT_SCOPES.includes(String(m.scope_type ?? ''))) {
+        const k = normalizeWorkspaceKey(m.scope_key)
+        if (k) keys.add(k)
+      }
+    }
+    for (const k of keys) targets.push({ kind: 'project', scopeKey: k })
+    let count = 0
+    let failed = 0
+    for (const t of targets) {
+      const r = await this.getProfileItems({ kind: t.kind, scopeKey: t.scopeKey, force: true })
+      if (r.source === 'llm') count += r.items.length
+      else failed++
+    }
+    diag('profile-items/recalc', { targets: targets.length, count, failed })
+    return { ok: failed === 0, count, targets: targets.length, failed }
   }
 
   /** #196：服务端应用 ignored（topic=='' 整组；否则精确匹配 group+topic）。 */
@@ -685,27 +780,32 @@ export class MemoryRemote extends TypertRemoteService {
    * T72（DSH-18 §2.4）：惰性生成描述段（打开「认知」Tab 时调用）。
    * 缓存命中 → 直接复用；否则 LLM（5s 超时）+ 输出校验；任何失败静默退回模板，绝不报错。
    */
-  async generateProfileParagraph(input: { kind?: string; scopeKey?: string } = {}) {
+  async generateProfileParagraph(input: { kind?: string; scopeKey?: string; force?: boolean } = {}) {
     const kind: 'user' | 'project' = input.kind === 'project' ? 'project' : 'user'
     const scopeKey = kind === 'project' ? String(input.scopeKey ?? '') : ''
+    const force = !!input.force
     let labels: ProfileLabel[]
     let template: string
     let digest: string
     let pits: string[] = []
+    let memories: string[] = []
+    let memoryCount = 0
     let project: { name: string; path: string } | undefined
     if (kind === 'user') {
       const src = this.userDescSource()
       labels = src.labels; template = src.template; digest = src.digest
+      memories = src.memories; memoryCount = src.memoryCount
     } else {
       const src = this.projectDescSource(scopeKey)
       labels = src.labels; template = src.template; digest = src.digest; pits = src.pits
+      memories = src.memories; memoryCount = src.memoryCount
       project = { name: src.name, path: src.path }
     }
     const cached = this.store.getProfileDesc(kind, scopeKey)
-    if (cached && cached.digest === digest) {
+    if (!force && cached && cached.digest === digest) {
       // bug#113：缓存命中也要按「当前标签」重新校验（weak 槽位必须带「待确认」）——
       // 不合格则视为 miss，重新生成/退回模板，避免旧缓存绕过校验。
-      const input = kind === 'user' ? { kind, labels } : { kind, scopeKey, labels, pits }
+      const input = kind === 'user' ? { kind, labels, memories, memoryCount } : { kind, scopeKey, labels, pits, memories, memoryCount }
       if (profileDescCacheValid(cached.text, input, template)) {
         // #188-P3-1：返回清洗/归一化后的文本（profileDescCacheValid 只给 boolean）
         const checked = validateProfileParagraph(cached.text, input)
@@ -729,7 +829,7 @@ export class MemoryRemote extends TypertRemoteService {
       diag('profile-llm/start', { kind, scopeKey, route, providers, providerRegistered: route ? providers.includes(route.provider) : null })
       if (!route) throw new Error('no model route')
       const desc = await generateProfileDesc({
-        input: kind === 'user' ? { kind, labels } : { kind, scopeKey, labels, pits },
+        input: kind === 'user' ? { kind, labels, memories, memoryCount } : { kind, scopeKey, labels, pits, memories, memoryCount },
         project,
         route,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- host stream bound to its runtime
