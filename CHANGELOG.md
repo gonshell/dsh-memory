@@ -12,6 +12,9 @@
   - 客户端对每个有记忆项目单独调用项目画像项并渲染；`getProfile` 新增 `workspaces`（记忆项目 ∪ sessions cwd ∪ `~/.dsh/workspace/*`），认知 Tab 列出全部工作区：有记忆=画像卡片+项目画像项，无记忆=「暂无记忆」空态；标题显示「共 N 个工作区 · M 个有记忆」。
 - **#204（P1）刷新按钮空操作**：新增 `recalcProfile` RPC（user+全部有记忆项目强制 LLM 重算、跳过缓存、写新 digest）；`getProfileItems` 增 `force`（失败保留旧缓存/旧项，不覆盖）；客户端 `loadProfile(force)`：成功 toast「已重算（N 项）」，失败「重算失败，已保留上次结果」；刷新期间按钮禁用并显示「计算中…」；diag `profile-items/recalc`。
 - **T101 prompt 重写**：按 DSH-18 §2.14.4 ①-b 全文替换 `PROFILE_ITEMS_SYSTEM`（提炼优于归纳，归纳优于精简；规则 7 收紧；新增规则 8/9；结尾「尽量填满」）；`PROFILE_ITEMS_PROMPT_VERSION 3→4` 旧缓存自动失效。目标 58 条记忆 → 6~8 项，且不纳入「帮我改第3行」类非画像内容。
+- **#206（P1，复审发现，批内修）**：`getProfile` typert strict result 补 `workspaces` + `currentWorkspace`（此前 gateway 解析被剥离 → 客户端项目画像区恒空）；profile-recalc 契约测试改为断言 parse 后 workspaces 仍在。
+- **#207（P2，复审发现，批内修）**：`getProfile()` 用户/项目描述段 digest 与输入同步纳入 `memories/memoryCount`；`profile-injection` 用户/项目注入同样用共享 `profileMemorySnippets` 与同一 digest/input——修「UI 显示 LLM 描述、getProfile/注入回退模板」的不一致（#203 所见即所得回归）；补 generateProfileParagraph→getProfile→注入一致用例。
+- **#208（P2，复审发现，批内修）**：`refreshProfile()` 在 recalcProfile 后补 `loadItems()`，用户画像项列表随刷新更新（#204 原始现象残留）。
 - **测试**：新增 `test/profile-recalc.mjs`（TDD 红→绿）：2 条项目记忆也 LLM+缓存 project、无记忆不调 LLM、workspaces 含空工作区、force 成功写 digest、失败保旧、prompt 版本/关键句/客户端真实 toast/「计算中…」、endpoint 43 strict codec；纳入 test/test:all。
 
 ---

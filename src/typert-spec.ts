@@ -194,6 +194,8 @@ export function createMemoryRemoteInfo() {
             slots: z.array(z.record(z.string(), z.any())), memories: z.number(), anchoredFiles: z.number(),
             desc: z.string().optional() })),
           paragraph: z.string(),
+          currentWorkspace: z.object({ path: z.string(), name: z.string() }).nullable(),
+          workspaces: z.array(z.object({ path: z.string(), name: z.string(), memories: z.number(), latestAt: z.number() })),
           other: z.array(z.object({ id: z.number(), text: z.string(), kind: z.string(), value_score: z.number(), updated_at: z.number() })),
           // #195：同步画像项视图（缓存 LLM 项 or 6 槽位降级；零 LLM）
           items: z.array(z.object({

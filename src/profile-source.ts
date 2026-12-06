@@ -30,6 +30,15 @@ export function isProjectRow(row: { scope_type?: string; scope_key?: string | nu
   return PROFILE_PROJECT_SCOPES.includes(String(row.scope_type ?? '')) && normalizeWorkspaceKey(row.scope_key) === key
 }
 
+/** #207：画像描述/注入共用的记忆摘录（必须与 rpc 的 digest 完全同源）。 */
+export function profileMemorySnippets<T extends { text: string; updated_at: number }>(rows: T[], limit = 3): string[] {
+  return rows
+    .slice()
+    .sort((a, b) => b.updated_at - a.updated_at)
+    .slice(0, limit)
+    .map((r) => r.text.slice(0, 120))
+}
+
 /** 过滤出属于指定项目（同 scope_key 的 project/cwd/repo）的记忆行。 */
 export function projectRowsForKey<T extends { scope_type?: string; scope_key?: string | null }>(rows: T[], scopeKey: string | undefined | null): T[] {
   const key = normalizeWorkspaceKey(scopeKey)

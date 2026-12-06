@@ -61,7 +61,7 @@ export function probeLlm(ctx: unknown, llmOptions?: { enabled: boolean; provider
 
 import { runConsolidation, applyConsolidationSelection, type SessionLookup, type ConsolidateSelection } from './consolidate.ts'
 import { aggregateProfile, applySlotOverrides, renderProfileParagraph, renderProjectParagraph, type Profile, type ProfileSlot } from './profile.ts'
-import { computeProjectProfile, isProjectRow, normalizeWorkspaceKey, PROFILE_PROJECT_SCOPES } from './profile-source.ts'
+import { computeProjectProfile, isProjectRow, normalizeWorkspaceKey, profileMemorySnippets, PROFILE_PROJECT_SCOPES } from './profile-source.ts'
 import {
   selectProfileItemInput, buildProfileItemsInput, profileItemsDigest, validateProfileItems,
   mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots,
@@ -282,7 +282,7 @@ export class MemoryRemote extends TypertRemoteService {
     const labels: ProfileLabel[] = slots.map((p) => ({
       slot_key: p.slot_key, name: p.name, value: p.value, evidence: p.evidence.length, confidence: p.confidence,
     }))
-    const memories = rows.slice(0, 3).map((r) => r.text.slice(0, 120))
+    const memories = profileMemorySnippets(rows)
     return {
       labels, template: renderProfileParagraph(slots),
       digest: profileDigest({ kind: 'user', labels, memories }),
@@ -297,11 +297,7 @@ export class MemoryRemote extends TypertRemoteService {
     const rows = this.store.activeMemories().filter((m) => !m.noise && isProjectRow(m, key))
     const name = key.split('/').filter(Boolean).pop() ?? key
     const computed = computeProjectProfile(rows, this.store.profileOverrides())
-    const memories = rows
-      .slice()
-      .sort((a, b) => b.updated_at - a.updated_at)
-      .slice(0, 3)
-      .map((r) => r.text.slice(0, 120))
+    const memories = profileMemorySnippets(rows)
     const digest = profileDigest({ kind: 'project', scopeKey: key, labels: computed.labels, pits: computed.pits, memories })
     return { name, path: key, ...computed, digest, memoryCount: rows.length, memories }
   }
@@ -473,7 +469,7 @@ export class MemoryRemote extends TypertRemoteService {
         // T72（DSH-18 §2.4）: 项目描述段——缓存指纹一致复用 LLM 文案，否则模板兜底。
         const descSource = this.projectDescSource(scopeKey)
         const descCache = this.store.getProfileDesc('project', scopeKey)
-        const descInput = { kind: 'project' as const, scopeKey, labels: descSource.labels, pits: descSource.pits }
+        const descInput = { kind: 'project' as const, scopeKey, labels: descSource.labels, pits: descSource.pits, memories: descSource.memories, memoryCount: descSource.memoryCount }
         // v0.14.63-P3-1：项目描述段缓存命中同样返回清洗/归一化后的文本（不只做 boolean 校验）
         const descChecked = descCache && descCache.digest === descSource.digest && profileDescCacheValid(descCache.text, descInput, descSource.template)
           ? validateProfileParagraph(descCache.text, descInput)
@@ -542,12 +538,13 @@ export class MemoryRemote extends TypertRemoteService {
     const labels: ProfileLabel[] = userSlots.map((p) => ({
       slot_key: p.slot_key, name: p.name, value: p.value, evidence: p.evidence.length, confidence: p.confidence,
     }))
-    const digest = profileDigest({ kind: 'user', labels })
+    const userMemories = profileMemorySnippets(rows)
+    const digest = profileDigest({ kind: 'user', labels, memories: userMemories })
     const userCache = this.store.getProfileDesc('user')
     // #114：缓存与模板都必须能过当前标签校验（weak 含「待确认」/长度/防编造）
     const userTpl = renderProfileParagraph(userSlots)
     // #188-P3-1：命中缓存也必须返回清洗/归一化后的文本（不能返回原文，防旧缓存带 think 标签）
-    const userInput = { kind: 'user' as const, labels }
+    const userInput = { kind: 'user' as const, labels, memories: userMemories, memoryCount: rows.length }
     const userChecked = userCache && userCache.digest === digest && profileDescCacheValid(userCache.text, userInput, userTpl)
       ? validateProfileParagraph(userCache.text, userInput)
       : null

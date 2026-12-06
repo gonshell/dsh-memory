@@ -105,6 +105,34 @@ const seedProject = (store, scopeKey = '/workspace') => [
   store.close()
 }
 
+// ── #207：UI 描述段与注入必须同一份 LLM 输出（digest 都含 memories）──────
+{
+  const store = M.openStore(join(root, 'p207.db'))
+  store.add({ text: '统一使用 pnpm 管理依赖', kind: 'preference', value_score: 0.9, source_session: 's1' })
+  store.add({ text: '回答尽量简洁', kind: 'preference', value_score: 0.9, source_session: 's2' })
+  store.add({ text: '项目 SQLite 存数据', kind: 'semantic', scope_type: 'project', scope_key: '/workspace', value_score: 0.9 })
+  const userDesc = '日常更倾向使用 pnpm 来管理依赖，并希望回答尽量简洁。'
+  const projDesc = '项目使用 SQLite 存储数据，技术栈保持简单稳定。'
+  const llm = {
+    listProviders: () => [{ id: 'fake-provider' }],
+    stream: (opts) => {
+      const text = opts.purpose === 'memory-profile' ? (String(opts.messages?.[0]?.content?.[0]?.text ?? '').includes('【项目】') ? projDesc : userDesc) : '{"items":[]}'
+      return (async function* () { for (const c of fakeChunks(text)) yield c })()
+    },
+  }
+  const remote = makeRemote(store, llm, { list: () => [{ id: 's1', header: { cwd: '/workspace' } }] })
+  const gu = await remote.generateProfileParagraph({ kind: 'user', force: true })
+  assert.equal(gu.paragraph, userDesc, '#207: 用户 LLM 描述写入缓存')
+  assert.equal(remote.getProfile().paragraph, userDesc, '#207: getProfile.paragraph 命中同一 LLM 缓存（不退回模板）')
+  assert.equal(M.buildUserProfileText(store, 120)?.text, userDesc, '#207: 注入 user 与 UI 同一份 LLM 文本')
+  const gp = await remote.generateProfileParagraph({ kind: 'project', scopeKey: '/workspace', force: true })
+  assert.equal(gp.paragraph, projDesc, '#207: 项目 LLM 描述写入缓存')
+  const proj = (remote.getProfile().projects ?? []).find((p) => p.scopeKey === '/workspace')
+  assert.equal(proj?.desc, projDesc, '#207: 项目 desc 命中同一 LLM 缓存')
+  assert.equal(M.buildProjectProfileText(store, '/workspace', 120)?.text, projDesc, '#207: 注入 project 与 UI 同一份 LLM 文本')
+  store.close()
+}
+
 // ── ③ T101 prompt 全文/版本/客户端真实提示 ───────────────────────────────
 {
   assert.ok(M.PROFILE_ITEMS_SYSTEM.includes('提炼优于归纳，归纳优于精简'), 'T101: 核心原则句')
@@ -117,6 +145,7 @@ const seedProject = (store, scopeKey = '/workspace') => [
   assert.ok(client.includes('计算中…'), '#204: 按钮重算期间显示「计算中…」')
   assert.ok(client.includes('已重算（'), '#204: 成功 toast 真实项数')
   assert.ok(client.includes('重算失败，已保留上次结果'), '#204: 失败 toast')
+  assert.ok(client.includes('await loadItems() // #208'), '#208: 刷新后重新加载用户画像项列表')
 }
 
 // ── 契约 ────────────────────────────────────────────────────────────────
@@ -133,7 +162,13 @@ const seedProject = (store, scopeKey = '/workspace') => [
     assert.ok(d?.result?.create, `契约: ${ep}`)
     d.result.create().parse(value)
   }
-  parse('getProfile', prof)
+  const parsedProf = (() => {
+    const d = info.descriptors.find((x) => x.method === 'getProfile')
+    assert.ok(d?.result?.create, '契约: getProfile descriptor')
+    return d.result.create().parse(prof)
+  })()
+  assert.ok(Array.isArray(parsedProf.workspaces) && parsedProf.workspaces.length >= 1, '#206: strict result 保留 workspaces（不被剥离）')
+  assert.ok('currentWorkspace' in parsedProf, '#206: strict result 保留 currentWorkspace')
   parse('recalcProfile', recalc)
   assert.equal(info.descriptors.length, 43, '契约: 端点 42 + recalcProfile = 43')
   store.close()

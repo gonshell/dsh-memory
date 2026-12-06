@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import type { MemoryStore } from './store.ts'
 import { aggregateProfile, applySlotOverrides, renderProfileParagraph, renderProjectParagraph } from './profile.ts'
-import { computeProjectProfile, normalizeWorkspaceKey, projectRowsForKey } from './profile-source.ts'
+import { computeProjectProfile, normalizeWorkspaceKey, profileMemorySnippets, projectRowsForKey } from './profile-source.ts'
 export { normalizeWorkspaceKey } from './profile-source.ts'
 import {
   profileDigest, profileDescCacheValid, validateProfileParagraph, type ProfileLabel,
@@ -56,15 +56,17 @@ export function buildUserProfileText(store: MemoryStore, budgetChars: number): I
   const labels: ProfileLabel[] = slots.map((p) => ({
     slot_key: p.slot_key, name: p.name, value: p.value, evidence: p.evidence.length, confidence: p.confidence,
   }))
-  const digest = profileDigest({ kind: 'user', labels })
+  const memories = profileMemorySnippets(rows)
+  const digest = profileDigest({ kind: 'user', labels, memories })
   const template = renderProfileParagraph(slots, budgetChars)
   if (!template) return null
   // 缓存描述可用时优先（与 getProfile 同校验；长度超预算则退回模板，仍整句安全）
   let text = template
   try {
     const cached = store.getProfileDesc('user')
-    if (cached && cached.digest === digest && profileDescCacheValid(cached.text, { kind: 'user', labels }, template)) {
-      const checked = validateProfileParagraph(cached.text, { kind: 'user', labels })
+    const input = { kind: 'user' as const, labels, memories, memoryCount: rows.length }
+    if (cached && cached.digest === digest && profileDescCacheValid(cached.text, input, template)) {
+      const checked = validateProfileParagraph(cached.text, input)
       if (checked.ok && [...checked.text].length <= budgetChars) text = checked.text
     }
   } catch { /* fail-open：缓存异常退回模板 */ }
@@ -85,13 +87,14 @@ export function buildProjectProfileText(
   if (!computed.labels.length && !computed.pits.length) return null
   const labels = computed.labels
   const pits = computed.pits
-  const digest = profileDigest({ kind: 'project', scopeKey: key, labels, pits })
+  const memories = profileMemorySnippets(rows)
+  const digest = profileDigest({ kind: 'project', scopeKey: key, labels, pits, memories })
   const template = renderProjectParagraph(labels, pits, budgetChars)
   if (!template) return null
   let text = template
   try {
     const cached = store.getProfileDesc('project', key)
-    const input = { kind: 'project' as const, scopeKey: key, labels, pits }
+    const input = { kind: 'project' as const, scopeKey: key, labels, pits, memories, memoryCount: rows.length }
     if (cached && cached.digest === digest && profileDescCacheValid(cached.text, input, template)) {
       const checked = validateProfileParagraph(cached.text, input)
       if (checked.ok && [...checked.text].length <= budgetChars) text = checked.text

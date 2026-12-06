@@ -976,8 +976,12 @@ function ProfileView() {
   async function refreshProfile() {
     if (refreshing) return
     setRefreshing(true)
-    try { await loadProfile(true); const current = (state.profile ?? null) as any; if (current?.projects) await loadProjectItems(current.projects) }
-    finally { setRefreshing(false) }
+    try {
+      await loadProfile(true)
+      const current = (state.profile ?? null) as any
+      await loadItems() // #208：刷新后用户画像项列表也必须更新
+      if (current?.projects) await loadProjectItems(current.projects)
+    } finally { setRefreshing(false) }
   }
 
   async function adoptRule(id: number) {
