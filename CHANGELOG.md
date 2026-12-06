@@ -10,6 +10,7 @@
   - `getProfileItems` force 路径把「LLM 返回合法 JSON 但 items=[]」当成失败（1 条记忆的项目/无稳定项项目很常见），导致 `recalcProfile` 部分目标失败 → 整体 toast「重算失败」。改为：**合法空数组 = LLM 已回答成功**（source=llm/items=[]，不强行回退、不判失败）。
   - `recalcProfile` 预检 LLM 开关/路由：未启用 → message「LLM 未启用（设置页开启后重试）」；无路由 →「未配置可用模型」；其他失败 →「N 个目标未更新（LLM 异常/输出非法/超时）」；diag 同步记录 message。
   - 客户端失败 toast 追加明确原因：`重算失败，已保留上次结果（原因）`。
+- **#209（P2，复审发现，批内修）**：LLM 返回合法 JSON 但 items **全部校验失败**（如证据全编造）此前被当成「合法空数组」，会写空缓存并清空旧画像项。修复：用 parse 后**原始 items 长度**区分——raw=[] → 合法空数组成功（source=llm/items=[]）；raw 非空但 validate 后为空 → 输出非法（llmAnswered=false，force 保留旧缓存/旧项、recalc failed+message、diag invalid 含 rawItems/checkedCount）；补「全非法不覆盖旧缓存」用例。
 - 测试：profile-recalc 增「合法空数组算成功」「非法输出 ok=false + message」「LLM 未启用 message」用例；全量 test:all 通过。
 
 ---

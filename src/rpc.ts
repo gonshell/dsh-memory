@@ -622,13 +622,24 @@ export class MemoryRemote extends TypertRemoteService {
             temperature: 0.3, maxTokens: 400, purpose: 'memory-profile-items', signal: AbortSignal.timeout(6000),
           }))
           const parsed = parseJsonObject(raw)
+          const rawItems = parsed && Array.isArray((parsed as { items?: unknown }).items)
+            ? (parsed as { items: unknown[] }).items.length
+            : -1
           const checked = parsed ? validateProfileItems(parsed, inputIds) : null
-          if (checked) {
+          // #209：区分「原始空数组（合法成功）」与「原始非空但全部校验失败（输出非法）」
+          if (checked && rawItems === 0) {
+            llmAnswered = true
+            items = []
+            source = 'llm'
+            diag('profile-items/llm', { kind, scopeKey, count: 0, empty: true })
+          } else if (checked && checked.length > 0) {
             llmAnswered = true
             items = rankAndCapProfileItems(computeConfidence(mergeProfileItems(checked), inputRows))
             source = 'llm'
             diag('profile-items/llm', { kind, scopeKey, count: items.length })
-          } else diag('profile-items/invalid', { kind, scopeKey })
+          } else {
+            diag('profile-items/invalid', { kind, scopeKey, rawItems, checkedCount: checked?.length ?? 0 })
+          }
         }
       } catch (err) {
         diag('profile-items/error', { kind, scopeKey, message: err instanceof Error ? err.message : String(err) })

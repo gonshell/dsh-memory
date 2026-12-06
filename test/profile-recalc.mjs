@@ -124,6 +124,24 @@ const seedProject = (store, scopeKey = '/workspace') => [
   const recalcInvalid = await remoteInvalid.recalcProfile()
   assert.equal(recalcInvalid.ok, false, '#209: 非法输出重算失败')
   assert.ok(String(recalcInvalid.message ?? '').includes('未更新'), '#209: 失败 message 明确（未更新原因）')
+  // 原始非空但全部校验失败（编造 evidence）≠ 合法空数组：必须失败且不清空旧缓存
+  {
+    const store2 = M.openStore(join(root, 'p209-invalid-items.db'))
+    seedProject(store2)
+    const good = makeLlm((opts) => itemsFromPrompt(opts))
+    const warmRemote = makeRemote(store2, good.llm, sessions)
+    const warm = await warmRemote.getProfileItems({ kind: 'user' })
+    assert.ok(warm.items.length >= 1, '#209: 先有有效旧缓存')
+    const oldCache = store2.getProfileItemsCache('user', '')
+    const bogus = { listProviders: () => [{ id: 'fake-provider' }], stream: () => (async function* () { for (const c of fakeChunks(JSON.stringify({ items: [{ topic: '编造', value: 'x', group: 'other', evidence_ids: [999999], confidence: 'strong' }] }))) yield c })() }
+    const badRemote = makeRemote(store2, bogus, sessions)
+    const recalc = await badRemote.recalcProfile()
+    assert.equal(recalc.ok, false, '#209: 原始非空全非法 → recalc 失败（不是合法空数组）')
+    assert.ok(String(recalc.message ?? '').includes('未更新'), '#209: 全非法失败 message 明确')
+    const cacheAfter = store2.getProfileItemsCache('user', '')
+    assert.equal(cacheAfter?.items_json, oldCache?.items_json, '#209: 全非法不覆盖旧缓存')
+    store2.close()
+  }
   // LLM 未启用：明确提示，而不是笼统失败
   const disabled = new M.MemoryRemote(fakeCtx(empty.llm), store, new M.MemoryService(store, M.DEFAULT_OPTIONS), sessions, () => ({ enabled: false, timeoutMs: 5000 }))
   const recalcDisabled = await disabled.recalcProfile()
