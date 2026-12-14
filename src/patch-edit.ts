@@ -18,6 +18,21 @@ export function hasDshMemoryEntry(text: string): boolean {
   return /^\s*-\s*id:\s*dsh-memory\s*$/m.test(text)
 }
 
+/**
+ * #213 补充：bundle 安装的 profile patch 里没有 dsh-memory 条目时，创建一个顶层条目覆盖它。
+ * 规则：按 id 的 patch 会**替换整个 config** → 必须带当前生效 config（含其它字段）；
+ * 用 JSON flow map 作为 YAML 值，避免引入 YAML 依赖；保留原文件字节并追加。
+ */
+export function createDshMemoryEntryPatchText(text: string, name: string, config: Record<string, unknown>): string {
+  const header = '# dsh-memory manual route (created by plugin; #213)\n'
+  // 块状 config：后续 updateLlmRoute/updateLlmConsolidate 的定向文本编辑才能继续工作
+  const cfgLines = Object.entries(config).map(([k, v]) => `    ${k}: ${JSON.stringify(v)}`).join('\n')
+  const block = `- id: dsh-memory\n  name: ${JSON.stringify(name || 'dsh-memory')}\n  config:\n${cfgLines}\n`
+  const stripped = text.replace(/#[^\n]*/g, '').trim()
+  if (!stripped || stripped === '[]') return `${header}${block}`
+  return `${text.replace(/\s+$/, '')}\n\n${header}${block}`
+}
+
 function indentOf(line: string): number {
   return line.length - line.trimStart().length
 }

@@ -1053,7 +1053,7 @@ function ProfileView() {
       await loadLlm()
       // bug#108：仅内存生效时必须如实提示（重启会回退）；#213 不得静默回退
       if (value.persisted === false) {
-        setLlmError('AI 模型设置未能写入 cordis.patch.yml；已保存到本机配置库（重启后插件仍使用该模型，但 DSH 设置页不会同步）')
+        setLlmError('保存失败：未能写入 cordis.patch.yml；已保存到本机配置库（重启后插件仍使用该模型，但 DSH 设置页不会同步）')
       } else {
         setLlmError(null)
         toast(sel ? `已手动指定 ${sel.provider} / ${sel.model}` : '已恢复使用 DSH 默认模型')
@@ -1062,7 +1062,7 @@ function ProfileView() {
       setLlmSource(prev) // 保存失败回退
       const detail = value.error?.message ?? r.error?.message
       await loadLlm() // 保留/恢复上次已保存值，避免 UI 与真实配置不一致
-      setLlmError(`保存 AI 模型设置失败：${detail ?? '宿主未提供 settings 或写入被拒绝'}`) // 成功 load 会清空，故失败错误最后写
+      setLlmError(detail ? (detail.startsWith('保存失败：') ? detail : `保存失败：${detail}`) : '保存失败：宿主未提供 settings 或写入被拒绝') // 成功 load 会清空，故失败错误最后写
     }
   }
   useEffect(() => {

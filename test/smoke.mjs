@@ -776,8 +776,13 @@ const noEntryCtx = {
 }
 const noEntryRemote = new MemoryRemote(noEntryCtx, svc.store, undefined, undefined, () => ({ enabled: true, timeoutMs: 5000 }))
 const noEntryRes = await noEntryRemote.setLlmRoute({ provider: 'workbuddy', model: 'hy4flash-free' })
-assert.equal(noEntryRes.persisted, false, '#111: 未找到 entry 时 persisted=false（不谎报）')
-assert.equal(readFileSync(noEntryPatch, 'utf8'), '- id: other\n  name: other\n  config:\n    a: 1\n', '#111: 未找到 entry 时不改文件')
+// #213 补充：bundle 安装的 profile patch 没有 dsh-memory 条目 → 创建覆盖条目（重述生效 config），不再直接失败
+assert.equal(noEntryRes.ok, true, '#213: 无 entry 时创建 profile patch 条目成功')
+assert.equal(noEntryRes.persisted, true, '#213: 创建条目后 persisted=true')
+const noEntryPatched = readFileSync(noEntryPatch, 'utf8')
+assert.ok(noEntryPatched.includes('- id: dsh-memory'), '#213: profile patch 创建 dsh-memory 覆盖条目')
+assert.ok(noEntryPatched.includes('llmProvider: "workbuddy"') && noEntryPatched.includes('llmModel: "hy4flash-free"'), '#213: 新条目含 llmProvider/llmModel')
+assert.ok(noEntryPatched.includes('- id: other') && noEntryPatched.includes('a: 1'), '#213: 原 patch 条目/字节保留')
 assert.ok(clientSrc.includes('LLM 整理（实验）') && clientSrc.includes("rpc('setLlmConsolidate'"), '#109: 面板暴露开关（如实说明）')
 // 端点契约：新端点结果必须能过 strict codec
 const genDesc = TYPERT.invocations.find((d) => d.method === 'generateProfileParagraph')

@@ -4,6 +4,17 @@
 
 ---
 
+## v0.16.10 (2026-12-14) — #213 根因补充：bundle 安装保存路径（profile patch 无 entry）
+
+- **根因**：插件以 bundle 安装时 profile 的 `cordis.patch.yml` 没有 dsh-memory 条目（配置由包内 bundle patch insert）；旧保存路径「无 entry 直接失败 / settings.update 找不到目标」只写内存，刷新/重启丢失，且不写 meta。
+- **保存 fallback**：已有 entry → 定向 patch 编辑；否则 settings.update；仍失败 → **在 profile patch 创建顶层 dsh-memory 覆盖条目**（重述当前生效 config + llmProvider/llmModel，保留其它字段）；仍失败 → `meta.llm_manual_route`（启动时 currentLlm 兜底）。全失败恢复旧值并返回 `保存失败：…`，客户端保留原值显示局部错误，禁止静默。
+- **patch 创建**：`createDshMemoryEntryPatchText` 块状 YAML config（后续清除/consolidate 定向编辑可继续）；保留原 patch 字节/条目；无 YAML 依赖。
+- **UI**：`persisted:false` 提示改为「保存失败：未能写入 cordis.patch.yml；已保存到本机配置库…」；失败文案统一「保存失败：<原因>」且不重复前缀。
+- **测试**：llm-route 增 bundle（patch 无 entry + settings 失败）→ 创建条目/保留 config/不重复/清除；全失败（meta 也失败）→ error + source 不变 + 无 meta；smoke #111 更新为创建条目；全量 test:all 通过。
+- **规格**：DSH-18 §2.11.2 保存判据同步修订。
+
+---
+
 ## v0.16.9 (2026-12-14) — #213 AI 模型手动指定修复
 
 - **默认/下拉**：客户端跳过 0 模型 provider（`firstUsable`），provider 下拉只显示有模型的；不再默认选中 `deepseek-official`（0 模型）。

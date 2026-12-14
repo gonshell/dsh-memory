@@ -54,3 +54,36 @@ v0.16.9 单批：TDD→双 tsc/build/test:all/preflight→审查→build#50→te
 - 原因：`ProfileView` 不渲染 `actionError`；LLM 失败写全局 → 认知页看不到、切洞察页才出现；成功不清 → 残留。
 - 修复：AI 模型单元新增局部 `llmError` 状态并在卡片内 `role=alert` 渲染；`loadLlm` 失败写局部、成功清空；`chooseLlm` 校验/保存失败写局部（失败路径先 `loadLlm` 恢复再写，避免被清空）；成功后清空；`persisted:false` 同样局部提示。LLM 路径不再写全局 `actionError`，全局洞察不再显示/残留该错误。
 - 测试：`llm-route.mjs` 增加静态断言：局部错误渲染、loadLlm/chooseLlm 代码块无 `actionError`、存在 `setLlmError(null)`。
+
+## 2026-12-14 根因补充：bundle 安装保存路径（#213 补）
+
+### 现象与根因
+`diag.log`: `[llm/settings-unsupported] {"reason":"dsh-memory entry not found in patch"}` 多次。
+插件以 **bundle** 安装（`profile.bundles` 含 `dsh-memory`，配置由包内 `cordis.patch.yml` 的 `insert` 注入），profile 的 `cordis.patch.yml` 没有 dsh-memory 条目：
+- 旧实现 patch 路径发现无 entry 即失败（或 settings.update 找不到目标）→ 只写内存/meta 并返回 `persisted:false`；
+- 用户以为保存成功，刷新/重启后丢失；`meta.llm_manual_route` 未建立（旧保存路径不写 meta）。
+
+### 新保存顺序（v0.16.10）
+1. profile patch **已有** `dsh-memory` entry → 定向文本编辑（保持原逻辑，不触发 loader 重载）。
+2. 否则尝试 `settings.update('dsh-memory', …)`；bundle 场景通常会失败。
+3. 仍失败 → **在 profile patch 创建顶层覆盖条目**：
+   ```yaml
+   - id: dsh-memory
+     name: dsh-memory
+     config:        # 重述当前生效 config（避免按 id patch 替换丢字段）+ llmProvider/llmModel
+       enabled: true
+       ...
+       llmProvider: "..."
+       llmModel: "..."
+   ```
+   生效 config 从 `configEditor.configuration()` 的 dsh-memory entry 读取（`entry.options.config`，回退 inherited/override）；不引入 YAML 依赖，值用 JSON 标量/流式写法。
+4. 仍失败 → 写 `meta.llm_manual_route`；`currentLlm` 在配置无手动路由时读取（**启动时兜底**）。
+5. 全部失败 → 恢复旧 `manualRoute`/meta，返回 `{ok:false,error:{message:'保存失败：…'}}`；客户端保留原值并显示「保存失败：<原因>」。
+6. `persisted:false`（仅 meta 生效）明确提示「保存失败：未能写入 cordis.patch.yml；已保存到本机配置库（重启后仍使用，但 DSH 设置页不会同步）」——不静默。
+
+### 测试
+- `test/llm-route.mjs` 增：bundle 场景（patch 无 entry + settings.update 抛错）→ 创建覆盖条目、保留原 patch 条目、重述 config 字段（enabled/topK/extractMode/llmProfile）与路由、meta 同步、再次保存/清除走已有条目且不重复；全失败（setMeta 抛错）→ ok=false + 「保存失败：…」+ 不改 source + 无 meta。
+- `test/smoke.mjs` #111 旧断言更新为「无 entry 时创建条目并 persisted=true」；原 patch 条目/字节保留。
+
+### 规格同步
+DSH-18 §2.11.2「保存选择 ctx.settings.update 写回 profile patch」判据已不可测（bundle 安装无 profile entry），已改为保存路径顺序 + 持久化验收（刷新/重启仍 manual）。

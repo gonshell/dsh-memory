@@ -165,11 +165,40 @@ export class MemoryRemote extends TypertRemoteService {
     return null
   }
 
-  private persistManualMeta(provider: string, model: string): void {
+  private persistManualMeta(provider: string, model: string): boolean {
     try {
       if (provider && model) this.store.setMeta('llm_manual_route', { provider, model })
       else this.store.removeMeta('llm_manual_route')
-    } catch { /* fail-open：DB 兜底失败不影响 patch 主路径 */ }
+      return true
+    } catch { return false }
+  }
+
+  /** #213 补充：从 configEditor 读取 dsh-memory 当前生效 config（创建 profile patch 覆盖时需重述全量）。 */
+  private effectiveDshMemoryConfig(editor: unknown): Record<string, unknown> {
+    try {
+      const ed = editor as { configuration?: () => { entry?: { options?: { id?: string; config?: unknown } }; inherited?: unknown; override?: unknown }[]; entries?: () => { options?: { id?: string; config?: unknown } }[] } | undefined
+      const rows = ed?.configuration?.() ?? []
+      const row = rows.find((r) => r?.entry?.options?.id === 'dsh-memory')
+      const cfg = row?.entry?.options?.config
+      if (cfg && typeof cfg === 'object' && !Array.isArray(cfg)) return { ...(cfg as Record<string, unknown>) }
+      if (row) {
+        const merged = { ...(row.inherited && typeof row.inherited === 'object' ? row.inherited as Record<string, unknown> : {}), ...(row.override && typeof row.override === 'object' ? row.override as Record<string, unknown> : {}) }
+        if (Object.keys(merged).length) return merged
+      }
+      const entries = ed?.entries?.() ?? []
+      const e = entries.find((x) => x?.options?.id === 'dsh-memory')
+      if (e?.options?.config && typeof e.options.config === 'object' && !Array.isArray(e.options.config)) return { ...(e.options.config as Record<string, unknown>) }
+    } catch { /* fail-open */ }
+    return {}
+  }
+
+  private effectiveDshMemoryName(editor: unknown): string {
+    try {
+      const ed = editor as { configuration?: () => { entry?: { options?: { id?: string; name?: string } } }[] } | undefined
+      const row = (ed?.configuration?.() ?? []).find((r) => r?.entry?.options?.id === 'dsh-memory')
+      if (row?.entry?.options?.name) return row.entry.options.name
+    } catch { /* ignore */ }
+    return 'dsh-memory'
   }
 
   /** T76：AI 模型设置数据（优先级：手动指定 > DSH 全局默认 > 未配置）。 */
@@ -272,21 +301,32 @@ export class MemoryRemote extends TypertRemoteService {
         }
       } catch { /* 校验服务不可用时 fail-open，交给持久化路径 */ }
     }
-    // 1) 写回 profile patch（cordis.patch.yml）：直接做**定向文本编辑**，不走 configEditor.edit。
-    //    实测 configEditor.edit 对 `- insert:` 注入的 entry 会写错到下一个 top-level entry
-    //    （曾造成重复 typert-gateway entry → 网关重载 → dsh web 断开重连）。
-    try {
-      const editor = ctxAny.get?.('configEditor') as { documentPath?: string } | undefined
-      const path = editor?.documentPath
-      if (path) {
+    // 保存前快照：总失败时恢复（UI/内存/meta 都保留原值，绝不静默半成功）
+    const prevManual = this.manualRoute
+    let prevMeta: unknown
+    try { prevMeta = this.store.getMeta('llm_manual_route') } catch { prevMeta = undefined }
+    const restore = () => {
+      this.manualRoute = prevManual
+      try {
+        if (prevMeta == null) this.store.removeMeta('llm_manual_route')
+        else this.store.setMeta('llm_manual_route', prevMeta)
+      } catch { /* best-effort */ }
+    }
+    const editor = ctxAny.get?.('configEditor') as { documentPath?: string; configuration?: () => unknown[]; entries?: () => unknown[] } | undefined
+    const path = editor?.documentPath
+    let hadEntry = false
+    if (path) {
+      try {
+        const fs = await import('node:fs/promises')
+        hadEntry = /^\s*-\s*id:\s*dsh-memory\s*$/m.test(await fs.readFile(path, 'utf8'))
+      } catch { hadEntry = false }
+    }
+    // 1) 已有 dsh-memory 条目：定向文本编辑（不触发 loader 重载/重连）
+    if (path && hadEntry) {
+      try {
         const fs = await import('node:fs/promises')
         const { updateLlmRouteInPatchText } = await import('./patch-edit.ts')
         const before = await fs.readFile(path, 'utf8')
-        const { hasDshMemoryEntry } = await import('./patch-edit.ts')
-        if (!hasDshMemoryEntry(before)) {
-          diag('llm/settings-unsupported', { reason: 'dsh-memory entry not found in patch' })
-          return { ok: false, persisted: false, error: { message: 'cordis.patch.yml 中未找到 dsh-memory 配置段，无法写入；请检查插件安装' } } // #111：不得谎报已持久化
-        }
         const after = updateLlmRouteInPatchText(before, provider, model)
         if (after !== before) {
           // bug#103：写前备份（可回滚），原子替换
@@ -300,12 +340,16 @@ export class MemoryRemote extends TypertRemoteService {
         diag('llm/settings-saved', { via: 'patch-file', path, llmProvider: provider || null, llmModel: model || null })
         probeLlm(this.ctx, this.currentLlm())
         return { ok: true, persisted: true }
+      } catch (err) {
+        diag('llm/settings-error', { via: 'patch-file', message: err instanceof Error ? err.message : String(err) })
       }
+    } else if (path) {
+      // #213 补充：bundle 安装的 profile patch 里没有 dsh-memory entry → 不立即失败，走 settings/创建条目兜底
+      diag('llm/patch-entry-missing', { path, fallback: 'settings-then-create-entry' })
+    } else {
       diag('llm/settings-unsupported', { reason: 'no configEditor.documentPath' })
-    } catch (err) {
-      diag('llm/settings-error', { via: 'patch-file', message: err instanceof Error ? err.message : String(err) })
     }
-    // 2) 兜底：settings.update（非 patch 注入的部署可用）
+    // 2) settings.update（非 bundle/非 patch 注入部署可用；bundle 安装会失败）
     try {
       const settings = ctxAny.get?.('settings') as { update?: (ns: string, p: object) => Promise<void> } | undefined
       if (typeof settings?.update === 'function') {
@@ -320,12 +364,41 @@ export class MemoryRemote extends TypertRemoteService {
     } catch (err) {
       diag('llm/settings-error', { via: 'settings', message: err instanceof Error ? err.message : String(err) })
     }
-    // 3) 最后兜底：至少本进程内生效（下次重启失效），并记录原因
-    this.manualRoute = provider && model ? { provider, model } : null
-    this.persistManualMeta(provider, model)
-    diag('llm/settings-memory-only', { llmProvider: provider || null, llmModel: model || null })
-    probeLlm(this.ctx, this.currentLlm())
-    return { ok: true, persisted: false } // bug#108：明确告知未持久化
+    // 3) bundle 安装 + settings 失败：在 profile patch 创建 dsh-memory 覆盖条目（重述完整生效 config）
+    if (path && !hadEntry && provider && model) {
+      try {
+        const fs = await import('node:fs/promises')
+        const { createDshMemoryEntryPatchText } = await import('./patch-edit.ts')
+        const before = await fs.readFile(path, 'utf8')
+        const effective = this.effectiveDshMemoryConfig(editor)
+        const config = { ...effective, llmProvider: provider, llmModel: model }
+        const name = this.effectiveDshMemoryName(editor)
+        const after = createDshMemoryEntryPatchText(before, name, config)
+        try { await fs.copyFile(path, `${path}.bak-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`) } catch { /* best-effort */ }
+        const tmp = `${path}.tmp`
+        await fs.writeFile(tmp, after, { mode: 0o600 })
+        await fs.rename(tmp, path)
+        this.manualRoute = provider && model ? { provider, model } : null
+        this.persistManualMeta(provider, model)
+        diag('llm/settings-saved', { via: 'patch-create', path, llmProvider: provider || null, llmModel: model || null, presetKeys: Object.keys(effective) })
+        probeLlm(this.ctx, this.currentLlm())
+        return { ok: true, persisted: true }
+      } catch (err) {
+        diag('llm/settings-error', { via: 'patch-create', message: err instanceof Error ? err.message : String(err) })
+      }
+    }
+    // 4) 最后兜底：写 memory.db meta，启动时 currentLlm 读取；清除且无 patch 条目时直接视为已清除
+    const metaOk = this.persistManualMeta(provider, model)
+    if (metaOk) {
+      this.manualRoute = provider && model ? { provider, model } : null
+      diag('llm/settings-memory-only', { llmProvider: provider || null, llmModel: model || null, clearedNoEntry: !provider && !hadEntry })
+      probeLlm(this.ctx, this.currentLlm())
+      // 仅 meta 生效：保持 bug#108 语义 persisted=false（未写 cordis.patch.yml），客户端如实提示
+      return { ok: true, persisted: false }
+    }
+    restore()
+    diag('llm/settings-failed', { llmProvider: provider || null, llmModel: model || null })
+    return { ok: false, persisted: false, error: { message: '保存失败：无法写入 cordis.patch.yml / settings / memory.db（请检查配置写入权限）' } }
   }
 
   /** T72: 默认模型路由（插件配置优先，否则取宿主 agentDefaultModel 当前选择）。 */

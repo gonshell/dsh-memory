@@ -2,7 +2,7 @@
  * v0.16.9 TDD（bug #213）：AI 模型手动指定——跳过 0 模型 provider、精确报错、保存/重启保持、全局洞察同源。
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -45,6 +45,7 @@ const makeRemote = (store, defaultRoute) => new M.MemoryRemote(fakeCtx(defaultRo
   assert.ok(/firstUsable.*models|models.*firstUsable/s.test(src), '#213: firstUsable 基于 models 非空')
   assert.ok(src.includes("models.length > 0"), '#213: 下拉过滤 0 模型 provider')
   assert.ok(src.includes('未配置模型'), '#213: 无模型 provider 的精确报错')
+  assert.ok(src.includes('保存失败：'), '#213补: UI 保存失败文案为「保存失败：<原因>」')
   assert.ok(!src.includes('宿主未返回可用 provider/model 列表'), '#213: 误导性错误文案已移除')
   // #214：AI 模型错误局部渲染；load/choose 不再写全局 actionError，成功后清空
   const llmBlock = src.slice(src.indexOf('async function loadLlm'), src.indexOf('useEffect(() => {\n    let alive'))
@@ -98,6 +99,62 @@ const makeRemote = (store, defaultRoute) => new M.MemoryRemote(fakeCtx(defaultRo
   const afterClear = await restarted.getLlmOptions()
   assert.equal(afterClear.source, 'default', '#213: 清除后回 DSH 默认')
   assert.equal((await makeRemote(store).getLlmOptions()).source, 'default', '#213: 重启后仍 default')
+  store.close()
+}
+
+// ── #213 补充：bundle 安装（profile patch 无 entry）+ settings 失败 → 创建覆盖条目保留全量 config ──
+{
+  const store = M.openStore(join(root, 'bundle.db'))
+  const patchPath = join(root, 'bundle.patch.yml')
+  writeFileSync(patchPath, '# user patch\n- id: other-plugin\n  name: other-plugin\n  config:\n    a: 1\n')
+  const bundleCtx = {
+    reflect: { provide: () => () => {} },
+    get: (name) => {
+      if (name === 'configEditor') return {
+        documentPath: patchPath,
+        configuration: () => [{ entry: { options: { id: 'dsh-memory', name: 'dsh-memory', config: { enabled: true, topK: 4, extractMode: 'llm', llmProfile: true } } }, inherited: {}, override: {} }],
+      }
+      if (name === 'settings') return { update: async () => { throw new Error('Configuration for dsh-memory is overridden by a home patch or command-line overlay') } }
+      if (name === 'llm') return fakeLlm
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'workbuddy', model: 'hy4flash' }) }
+      return undefined
+    },
+  }
+  const remote = new M.MemoryRemote(bundleCtx, store, undefined, undefined, () => ({ enabled: true, timeoutMs: 5000 }))
+  const saved = await remote.setLlmRoute({ provider: 'deepseek-account', model: 'deepseek-chat' })
+  assert.equal(saved.ok, true, '#213补: settings 失败后创建 patch 条目成功')
+  assert.equal(saved.persisted, true, '#213补: 创建条目后 persisted=true')
+  const text = readFileSync(patchPath, 'utf8')
+  assert.ok(text.includes('- id: dsh-memory'), '#213补: profile patch 出现 dsh-memory 条目')
+  assert.ok(text.includes('enabled: true') && text.includes('topK: 4') && text.includes('extractMode: "llm"') && text.includes('llmProfile: true'), '#213补: 覆盖条目重述当前生效 config（不丢其它字段）')
+  assert.ok(text.includes('llmProvider: "deepseek-account"') && text.includes('llmModel: "deepseek-chat"'), '#213补: 覆盖条目含路由')
+  assert.ok(text.includes('- id: other-plugin') && text.includes('a: 1'), '#213补: 原 patch 保留')
+  assert.equal(store.getMeta('llm_manual_route')?.provider, 'deepseek-account', '#213补: meta 兜底同步写入')
+  assert.equal((await remote.getLlmOptions()).source, 'manual', '#213补: 保存后 manual')
+  // 再次保存/清除：已创建条目 → 走定向 patch 编辑，不重复创建
+  const cleared = await remote.setLlmRoute({ provider: null, model: null })
+  assert.equal(cleared.ok, true, '#213补: 清除成功')
+  const after = readFileSync(patchPath, 'utf8')
+  assert.equal((after.match(/- id: dsh-memory/g) ?? []).length, 1, '#213补: 不重复创建条目')
+  assert.ok(!after.includes('llmProvider') && !after.includes('llmModel'), '#213补: 清除移除路由')
+  assert.ok(after.includes('enabled: true') && after.includes('topK: 4'), '#213补: 清除后其它 config 保留')
+  assert.equal((await remote.getLlmOptions()).source, 'default', '#213补: 清除后回 default')
+  store.close()
+}
+
+// ── 所有持久化路径都失败：返回明确失败 + 恢复原值（禁止静默半成功） ────────
+{
+  const store = M.openStore(join(root, 'fail.db'))
+  const remote = makeRemote(store)
+  remote.setLlmRoute = remote.setLlmRoute.bind(remote)
+  const origSetMeta = store.setMeta.bind(store)
+  store.setMeta = () => { throw new Error('disk full') }
+  const failed = await remote.setLlmRoute({ provider: 'deepseek-account', model: 'deepseek-chat' })
+  store.setMeta = origSetMeta
+  assert.equal(failed.ok, false, '#213补: meta 也失败时返回 ok=false')
+  assert.ok(failed.error?.message.startsWith('保存失败：'), `#213补: 失败原因明确：${failed.error?.message}`)
+  assert.ok(store.getMeta('llm_manual_route') == null, '#213补: 失败不留下 meta')
+  assert.equal((await remote.getLlmOptions()).source, 'default', '#213补: 失败保留原值（source 不变）')
   store.close()
 }
 
