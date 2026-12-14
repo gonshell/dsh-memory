@@ -4,6 +4,16 @@
 
 ---
 
+## v0.16.11 (2026-12-14) — #213 补充：三写入方法统一自动创建 + 只读失败返回 UI
+
+- **统一自动创建**：`setLlmRoute`/`setLlmConsolidate`/`setExtractMode` 在 profile patch 无 dsh-memory 条目时都会用 `createDshMemoryEntryPatchText` 创建覆盖条目（重述当前生效 config + 本次字段）；不再 `return ok:false` 让用户「检查插件安装」。
+- **报错与 UI**：移除「请检查插件安装」误导文案；consolidate/extract 结果加可选 `error`，失败时 UI 显示具体「保存失败：<原因>」。
+- **只读/不可写 profile patch**：不再用 meta 静默成功；恢复旧 route/meta，返回 `保存失败：无法写入 cordis.patch.yml（请检查文件权限或磁盘）`，UI 保留原值；仅无 patch 目标时保留 meta 兜底（`persisted:false` 明确提示）。
+- **diag**：`llm/settings-saved {via:"patch-file-created"|"patch-file"}`；consolidate/extract 对应 via。
+- **测试**：llm-route 增无 entry 的 consolidate/extract 创建（共用 1 条目、保留 config、运行时生效）、只读 patch 失败（ok=false/无 meta/source 不变/文案）、strict error、diag via；全量 test:all 通过。
+
+---
+
 ## v0.16.10 (2026-12-14) — #213 根因补充：bundle 安装保存路径（profile patch 无 entry）
 
 - **根因**：插件以 bundle 安装时 profile 的 `cordis.patch.yml` 没有 dsh-memory 条目（配置由包内 bundle patch insert）；旧保存路径「无 entry 直接失败 / settings.update 找不到目标」只写内存，刷新/重启丢失，且不写 meta。

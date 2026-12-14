@@ -87,3 +87,19 @@ v0.16.9 单批：TDD→双 tsc/build/test:all/preflight→审查→build#50→te
 
 ### 规格同步
 DSH-18 §2.11.2「保存选择 ctx.settings.update 写回 profile patch」判据已不可测（bundle 安装无 profile entry），已改为保存路径顺序 + 持久化验收（刷新/重启仍 manual）。
+
+## 2026-12-14 补充（v0.16.11）：统一三个写入方法 + 只读失败 + 无「请检查插件安装」
+
+### 统一
+- `setLlmRoute`、`setLlmConsolidate`、`setExtractMode` 共用同一保存策略：已有 entry 定向 patch 编辑 → 否则 settings.update → 否则 `createDshMemoryEntryPatchText(editor, path, extra)`（重述 `configEditor.configuration()` 的生效 config + 本次字段，块状 YAML，原子写/备份）→ 仅无 patch 目标时 memory-only。
+- diag：`llm/settings-saved { via:"patch-file" | "patch-file-created" }`；consolidate/extract 对应 `llm/consolidate-saved`/`extract/mode-saved` 的 `patch-file-created`。
+- `setLlmConsolidate`/`setExtractMode` 结果增加可选 `error:{message}`（strict）；失败时 UI 展示服务端具体错误，不再只给通用「失败」。
+- 移除误导文案「请检查插件安装」；条目缺失时静默创建（不提示安装问题），成功后正常「已保存」。
+
+### 只读/不可写 patch
+- profile patch 路径存在但读取/写入/创建失败（如只读、磁盘错误）→ **不**再落 meta 静默成功：恢复旧 route/meta，返回 `{ok:false,persisted:false,error:{message:'保存失败：无法写入 cordis.patch.yml（请检查文件权限或磁盘）'}}`；UI 保留原值并显示「保存失败：<原因>」。
+- 仅当没有 profile patch 目标（无 `configEditor.documentPath`）且 settings 不可用时才使用 meta 内存兜底（`persisted:false`，明确提示）。
+- 验收映射：空 profile 保存模型 → 创建条目；条目含 llmProvider/llmModel + 全部原字段；重启仍 manual；已有条目仅改两字段；只读返回明确错误/原值不变；diag `via=patch-file-created`/`patch-file`。
+
+### 测试
+`llm-route` 新增：`setLlmConsolidate`/`setExtractMode` 无 entry 创建（共用条目、保留 config、运行时生效）；不可写 patch（目录）保存模型 → `ok=false` + 保存失败文案 + 无 meta + source 不变；diag `patch-file-created`；strict error 契约。全量 test:all 通过。

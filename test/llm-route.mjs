@@ -2,7 +2,7 @@
  * v0.16.9 TDD（bug #213）：AI 模型手动指定——跳过 0 模型 provider、精确报错、保存/重启保持、全局洞察同源。
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -124,6 +124,7 @@ const makeRemote = (store, defaultRoute) => new M.MemoryRemote(fakeCtx(defaultRo
   const saved = await remote.setLlmRoute({ provider: 'deepseek-account', model: 'deepseek-chat' })
   assert.equal(saved.ok, true, '#213补: settings 失败后创建 patch 条目成功')
   assert.equal(saved.persisted, true, '#213补: 创建条目后 persisted=true')
+  assert.ok(readFileSync(join(root, 'diag.log'), 'utf8').includes('"via":"patch-file-created"'), '#213补: diag via=patch-file-created')
   const text = readFileSync(patchPath, 'utf8')
   assert.ok(text.includes('- id: dsh-memory'), '#213补: profile patch 出现 dsh-memory 条目')
   assert.ok(text.includes('enabled: true') && text.includes('topK: 4') && text.includes('extractMode: "llm"') && text.includes('llmProfile: true'), '#213补: 覆盖条目重述当前生效 config（不丢其它字段）')
@@ -158,6 +159,61 @@ const makeRemote = (store, defaultRoute) => new M.MemoryRemote(fakeCtx(defaultRo
   store.close()
 }
 
+// ── #213 补充：setLlmConsolidate / setExtractMode 同样支持无 entry 创建 + 只读失败返回 UI ──
+{
+  const store = M.openStore(join(root, 'bundle-more.db'))
+  const patchPath = join(root, 'bundle-more.patch.yml')
+  writeFileSync(patchPath, '- id: other-plugin\n  name: other-plugin\n  config:\n    a: 1\n')
+  const ctx = {
+    reflect: { provide: () => () => {} },
+    get: (name) => {
+      if (name === 'configEditor') return {
+        documentPath: patchPath,
+        configuration: () => [{ entry: { options: { id: 'dsh-memory', name: 'dsh-memory', config: { enabled: true, topK: 4 } } }, inherited: {}, override: {} }],
+      }
+      if (name === 'settings') return { update: async () => { throw new Error('settings unavailable') } }
+      if (name === 'llm') return fakeLlm
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'workbuddy', model: 'hy4flash' }) }
+      return undefined
+    },
+  }
+  const remote = new M.MemoryRemote(ctx, store, undefined, undefined, () => ({ enabled: true, timeoutMs: 5000 }))
+  const c1 = await remote.setLlmConsolidate({ enabled: true })
+  assert.equal(c1.ok, true, '#213补: 无 entry 开启 LLM 整理成功')
+  assert.equal(c1.persisted, true, '#213补: consolidate 创建条目 persisted=true')
+  let text = readFileSync(patchPath, 'utf8')
+  assert.ok(text.includes('- id: dsh-memory') && text.includes('llmConsolidate: true') && text.includes('topK: 4'), '#213补: consolidate 无 entry 创建条目并保留 config')
+  const e1 = await remote.setExtractMode({ mode: 'regex' })
+  assert.equal(e1.ok, true, '#213补: 无 entry 切换抽取方式成功')
+  assert.equal(e1.persisted, true, '#213补: extract 创建/更新条目 persisted=true')
+  text = readFileSync(patchPath, 'utf8')
+  assert.equal((text.match(/- id: dsh-memory/g) ?? []).length, 1, '#213补: consolidate/extract 共用一个条目')
+  assert.ok(text.includes('extractMode: regex') && text.includes('llmConsolidate: true'), '#213补: extract 写入且不丢 consolidate')
+  assert.equal((await remote.getLlmOptions()).consolidate, true, '#213补: consolidate 运行时生效')
+  assert.equal((await remote.getLlmOptions()).extractMode, 'regex', '#213补: extract 运行时生效')
+  // 只读/不可写 patch：模型保存必须返回 UI 错误、保留原值，不能用 meta 静默成功
+  const store2 = M.openStore(join(root, 'readonly.db'))
+  const dirPath = join(root, 'patch-is-a-dir')
+  mkdirSync(dirPath)
+  const roCtx = {
+    reflect: { provide: () => () => {} },
+    get: (name) => {
+      if (name === 'configEditor') return { documentPath: dirPath }
+      if (name === 'settings') return { update: async () => { throw new Error('settings unavailable') } }
+      if (name === 'llm') return fakeLlm
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'workbuddy', model: 'hy4flash' }) }
+      return undefined
+    },
+  }
+  const roRemote = new M.MemoryRemote(roCtx, store2, undefined, undefined, () => ({ enabled: true, timeoutMs: 5000 }))
+  const ro = await roRemote.setLlmRoute({ provider: 'deepseek-account', model: 'deepseek-chat' })
+  assert.equal(ro.ok, false, '#213补: 不可写 patch 时保存失败（不静默 meta 成功）')
+  assert.ok(ro.error?.message?.startsWith('保存失败：'), `#213补: 只读错误文案：${ro.error?.message}`)
+  assert.ok(store2.getMeta('llm_manual_route') == null, '#213补: 只读失败不写 meta')
+  assert.equal((await roRemote.getLlmOptions()).source, 'default', '#213补: 只读失败保留原值')
+  store.close(); store2.close()
+}
+
 // ── 契约：setLlmRoute 结果带可选 error；strict codec 通过 ──────────────────
 {
   const store = M.openStore(join(root, 'contract.db'))
@@ -169,6 +225,11 @@ const makeRemote = (store, defaultRoute) => new M.MemoryRemote(fakeCtx(defaultRo
   assert.ok(d.result.create().parse(bad) != null, '#213: 失败结果（含 error）通过 strict codec')
   const ok = await remote.setLlmRoute({ provider: 'deepseek-account', model: 'deepseek-reasoner' })
   assert.ok(d.result.create().parse(ok) != null, '#213: 成功结果通过 strict codec')
+  const dCons = info.descriptors.find((x) => x.method === 'setLlmConsolidate')
+  const dExt = info.descriptors.find((x) => x.method === 'setExtractMode')
+  assert.ok(dCons?.result?.create && dExt?.result?.create, '#213补: consolidate/extract descriptor')
+  assert.ok(dCons.result.create().parse({ ok: false, persisted: false, error: { message: '保存失败：x' } }) != null, '#213补: consolidate 失败结果 strict')
+  assert.ok(dExt.result.create().parse({ ok: false, persisted: false, error: { message: '保存失败：x' } }) != null, '#213补: extract 失败结果 strict')
   store.close()
 }
 

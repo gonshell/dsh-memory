@@ -1283,11 +1283,11 @@ function ConsolidationSection() {
   async function toggleLlmConsolidate() {
     const next = !(llmCfg?.consolidate ?? false)
     const r = await rpc('setLlmConsolidate', { enabled: next })
-    if (r.ok && (r.value as { ok?: boolean })?.ok) {
-      const v = r.value as { persisted?: boolean }
+    const value = (r.value ?? {}) as { ok?: boolean; persisted?: boolean; error?: { message?: string } }
+    if (r.ok && value.ok) {
       await loadLlmCfg()
-      toast(v.persisted === false ? '已在本机生效（未能写入配置，重启后会回退）' : `LLM 整理已${next ? '开启' : '关闭'}`)
-    } else setState({ actionError: '保存 LLM 整理开关失败' })
+      toast(value.persisted === false ? '保存失败：未能写入配置，仅本机生效（重启后会回退）' : `LLM 整理已${next ? '开启' : '关闭'}`)
+    } else setState({ actionError: value.error?.message ?? r.error?.message ?? '保存 LLM 整理开关失败' })
   }
   // T88：清理旧版低价值/碎片记忆（软归档，可回滚）
   async function cleanupLegacy() {
@@ -1311,11 +1311,11 @@ function ConsolidationSection() {
   async function toggleExtractMode() {
     const next = llmCfg?.extractMode === 'regex' ? 'llm' : 'regex'
     const r = await rpc('setExtractMode', { mode: next })
-    if (r.ok && (r.value as { ok?: boolean })?.ok) {
+    const value = (r.value ?? {}) as { ok?: boolean; persisted?: boolean; error?: { message?: string } }
+    if (r.ok && value.ok) {
       await loadLlmCfg()
-      const v = r.value as { persisted?: boolean }
-      toast(v.persisted === false ? '已在本机生效（未能写入配置，重启后会回退）' : `抽取方式已切换为${next === 'llm' ? 'LLM' : '规则'}`)
-    } else setState({ actionError: '切换抽取方式失败' })
+      toast(value.persisted === false ? '保存失败：未能写入配置，仅本机生效（重启后会回退）' : `抽取方式已切换为${next === 'llm' ? 'LLM' : '规则'}`)
+    } else setState({ actionError: value.error?.message ?? r.error?.message ?? '切换抽取方式失败' })
   }
   useEffect(() => { void loadProfile(); void loadLlmCfg() }, [])
   const cfg = s.consolidCfg

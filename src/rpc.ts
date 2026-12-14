@@ -315,6 +315,7 @@ export class MemoryRemote extends TypertRemoteService {
     const editor = ctxAny.get?.('configEditor') as { documentPath?: string; configuration?: () => unknown[]; entries?: () => unknown[] } | undefined
     const path = editor?.documentPath
     let hadEntry = false
+    let patchFailed = false
     if (path) {
       try {
         const fs = await import('node:fs/promises')
@@ -341,6 +342,7 @@ export class MemoryRemote extends TypertRemoteService {
         probeLlm(this.ctx, this.currentLlm())
         return { ok: true, persisted: true }
       } catch (err) {
+        patchFailed = true
         diag('llm/settings-error', { via: 'patch-file', message: err instanceof Error ? err.message : String(err) })
       }
     } else if (path) {
@@ -366,26 +368,22 @@ export class MemoryRemote extends TypertRemoteService {
     }
     // 3) bundle 安装 + settings 失败：在 profile patch 创建 dsh-memory 覆盖条目（重述完整生效 config）
     if (path && !hadEntry && provider && model) {
-      try {
-        const fs = await import('node:fs/promises')
-        const { createDshMemoryEntryPatchText } = await import('./patch-edit.ts')
-        const before = await fs.readFile(path, 'utf8')
-        const effective = this.effectiveDshMemoryConfig(editor)
-        const config = { ...effective, llmProvider: provider, llmModel: model }
-        const name = this.effectiveDshMemoryName(editor)
-        const after = createDshMemoryEntryPatchText(before, name, config)
-        try { await fs.copyFile(path, `${path}.bak-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`) } catch { /* best-effort */ }
-        const tmp = `${path}.tmp`
-        await fs.writeFile(tmp, after, { mode: 0o600 })
-        await fs.rename(tmp, path)
+      const created = await this.createDshMemoryPatchEntry(editor, path, { llmProvider: provider, llmModel: model })
+      if (created.ok) {
         this.manualRoute = provider && model ? { provider, model } : null
         this.persistManualMeta(provider, model)
-        diag('llm/settings-saved', { via: 'patch-create', path, llmProvider: provider || null, llmModel: model || null, presetKeys: Object.keys(effective) })
+        diag('llm/settings-saved', { via: 'patch-file-created', path, llmProvider: provider || null, llmModel: model || null })
         probeLlm(this.ctx, this.currentLlm())
         return { ok: true, persisted: true }
-      } catch (err) {
-        diag('llm/settings-error', { via: 'patch-create', message: err instanceof Error ? err.message : String(err) })
       }
+      patchFailed = true
+      diag('llm/settings-error', { via: 'patch-create', message: created.error ?? 'create failed' })
+    }
+    // #213 补充：profile patch 存在但写入/创建失败（如只读）→ 必须返回 UI 并保留原值，不得用 meta 静默成功
+    if (path && patchFailed) {
+      restore()
+      diag('llm/settings-failed', { llmProvider: provider || null, llmModel: model || null, reason: 'patch-write-failed' })
+      return { ok: false, persisted: false, error: { message: '保存失败：无法写入 cordis.patch.yml（请检查文件权限或磁盘）' } }
     }
     // 4) 最后兜底：写 memory.db meta，启动时 currentLlm 读取；清除且无 patch 条目时直接视为已清除
     const metaOk = this.persistManualMeta(provider, model)
@@ -399,6 +397,28 @@ export class MemoryRemote extends TypertRemoteService {
     restore()
     diag('llm/settings-failed', { llmProvider: provider || null, llmModel: model || null })
     return { ok: false, persisted: false, error: { message: '保存失败：无法写入 cordis.patch.yml / settings / memory.db（请检查配置写入权限）' } }
+  }
+
+  /** #213 补充：profile patch 无 dsh-memory 条目时创建覆盖条目（重述生效 config + extra 字段）；原子写入。 */
+  private async createDshMemoryPatchEntry(
+    editor: unknown, path: string, extra: Record<string, unknown>,
+  ): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const fs = await import('node:fs/promises')
+      const { createDshMemoryEntryPatchText } = await import('./patch-edit.ts')
+      const before = await fs.readFile(path, 'utf8')
+      const effective = this.effectiveDshMemoryConfig(editor)
+      const config = { ...effective, ...extra }
+      const name = this.effectiveDshMemoryName(editor)
+      const after = createDshMemoryEntryPatchText(before, name, config)
+      try { await fs.copyFile(path, `${path}.bak-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`) } catch { /* best-effort */ }
+      const tmp = `${path}.tmp`
+      await fs.writeFile(tmp, after, { mode: 0o600 })
+      await fs.rename(tmp, path)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
   }
 
   /** T72: 默认模型路由（插件配置优先，否则取宿主 agentDefaultModel 当前选择）。 */
@@ -1262,32 +1282,34 @@ export class MemoryRemote extends TypertRemoteService {
   async setLlmConsolidate(input: { enabled?: boolean } = {}) {
     const enabled = input.enabled === true
     const ctxAny = this.ctx as unknown as { get?: (n: string) => unknown }
-    try {
-      const editor = ctxAny.get?.('configEditor') as { documentPath?: string } | undefined
-      const path = editor?.documentPath
-      if (path) {
+    const editor = ctxAny.get?.('configEditor') as { documentPath?: string; configuration?: () => unknown[]; entries?: () => unknown[] } | undefined
+    const path = editor?.documentPath
+    let hadEntry = false
+    let patchFailed = false
+    if (path) {
+      try {
         const fs = await import('node:fs/promises')
-        const { updateLlmConsolidateInPatchText } = await import('./patch-edit.ts')
+        const { updateLlmConsolidateInPatchText, hasDshMemoryEntry } = await import('./patch-edit.ts')
         const before = await fs.readFile(path, 'utf8')
-        const { hasDshMemoryEntry } = await import('./patch-edit.ts')
-        if (!hasDshMemoryEntry(before)) {
-          diag('llm/consolidate-unsupported', { reason: 'dsh-memory entry not found in patch' })
-          return { ok: false, persisted: false } // #111
+        hadEntry = hasDshMemoryEntry(before)
+        if (hadEntry) {
+          const after = updateLlmConsolidateInPatchText(before, enabled)
+          if (after !== before) {
+            try { await fs.copyFile(path, `${path}.bak-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`) } catch { /* best-effort */ }
+            const tmp = `${path}.tmp`
+            await fs.writeFile(tmp, after, { mode: 0o600 })
+            await fs.rename(tmp, path)
+          }
+          llmRuntimeState.consolidateOverride = enabled
+          diag('llm/consolidate-saved', { via: 'patch-file', enabled })
+          probeLlm(this.ctx, this.currentLlm())
+          return { ok: true, persisted: true }
         }
-        const after = updateLlmConsolidateInPatchText(before, enabled)
-        if (after !== before) {
-          try { await fs.copyFile(path, `${path}.bak-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`) } catch { /* best-effort */ }
-          const tmp = `${path}.tmp`
-          await fs.writeFile(tmp, after, { mode: 0o600 })
-          await fs.rename(tmp, path)
-        }
-        llmRuntimeState.consolidateOverride = enabled
-        diag('llm/consolidate-saved', { via: 'patch-file', enabled })
-        probeLlm(this.ctx, this.currentLlm())
-        return { ok: true, persisted: true }
+        diag('llm/consolidate-patch-entry-missing', { path, fallback: 'settings-then-create-entry' })
+      } catch (err) {
+        patchFailed = true
+        diag('llm/consolidate-error', { via: 'patch-file', message: err instanceof Error ? err.message : String(err) })
       }
-    } catch (err) {
-      diag('llm/consolidate-error', { via: 'patch-file', message: err instanceof Error ? err.message : String(err) })
     }
     try {
       const settings = ctxAny.get?.('settings') as { update?: (ns: string, p: object) => Promise<void> } | undefined
@@ -1300,6 +1322,22 @@ export class MemoryRemote extends TypertRemoteService {
     } catch (err) {
       diag('llm/consolidate-error', { via: 'settings', message: err instanceof Error ? err.message : String(err) })
     }
+    // #213 补充：bundle 安装无 entry → 创建覆盖条目（重述完整 config + llmConsolidate）
+    if (path && !hadEntry) {
+      const created = await this.createDshMemoryPatchEntry(editor, path, { llmConsolidate: enabled })
+      if (created.ok) {
+        llmRuntimeState.consolidateOverride = enabled
+        diag('llm/consolidate-saved', { via: 'patch-file-created', enabled })
+        probeLlm(this.ctx, this.currentLlm())
+        return { ok: true, persisted: true }
+      }
+      patchFailed = true
+      diag('llm/consolidate-error', { via: 'patch-create', message: created.error ?? 'create failed' })
+    }
+    if (path && patchFailed) {
+      diag('llm/consolidate-failed', { enabled, reason: 'patch-write-failed' })
+      return { ok: false, persisted: false, error: { message: '保存失败：无法写入 cordis.patch.yml（请检查文件权限或磁盘）' } }
+    }
     llmRuntimeState.consolidateOverride = enabled
     diag('llm/consolidate-memory-only', { enabled })
     return { ok: true, persisted: false }
@@ -1311,32 +1349,35 @@ export class MemoryRemote extends TypertRemoteService {
    */
   async setExtractMode(input: { mode?: string } = {}) {
     const mode = input.mode === 'regex' ? 'regex' : input.mode === 'llm' ? 'llm' : null
-    if (!mode) return { ok: false, persisted: false }
+    if (!mode) return { ok: false, persisted: false, error: { message: '保存失败：抽取方式不合法' } }
     const ctxAny = this.ctx as unknown as { get?: (n: string) => unknown }
-    try {
-      const editor = ctxAny.get?.('configEditor') as { documentPath?: string } | undefined
-      const path = editor?.documentPath
-      if (path) {
+    const editor = ctxAny.get?.('configEditor') as { documentPath?: string; configuration?: () => unknown[]; entries?: () => unknown[] } | undefined
+    const path = editor?.documentPath
+    let hadEntry = false
+    let patchFailed = false
+    if (path) {
+      try {
         const fs = await import('node:fs/promises')
         const { hasDshMemoryEntry, updateExtractModeInPatchText } = await import('./patch-edit.ts')
         const before = await fs.readFile(path, 'utf8')
-        if (!hasDshMemoryEntry(before)) {
-          diag('extract/mode-unsupported', { reason: 'dsh-memory entry not found in patch' })
-          return { ok: false, persisted: false }
+        hadEntry = hasDshMemoryEntry(before)
+        if (hadEntry) {
+          const after = updateExtractModeInPatchText(before, mode)
+          if (after !== before) {
+            try { await fs.copyFile(path, `${path}.bak-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`) } catch { /* best-effort */ }
+            const tmp = `${path}.tmp`
+            await fs.writeFile(tmp, after, { mode: 0o600 })
+            await fs.rename(tmp, path)
+          }
+          llmRuntimeState.extractModeOverride = mode
+          diag('extract/mode-saved', { via: 'patch-file', mode })
+          return { ok: true, persisted: true }
         }
-        const after = updateExtractModeInPatchText(before, mode)
-        if (after !== before) {
-          try { await fs.copyFile(path, `${path}.bak-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`) } catch { /* best-effort */ }
-          const tmp = `${path}.tmp`
-          await fs.writeFile(tmp, after, { mode: 0o600 })
-          await fs.rename(tmp, path)
-        }
-        llmRuntimeState.extractModeOverride = mode
-        diag('extract/mode-saved', { via: 'patch-file', mode })
-        return { ok: true, persisted: true }
+        diag('extract/mode-patch-entry-missing', { path, fallback: 'settings-then-create-entry' })
+      } catch (err) {
+        patchFailed = true
+        diag('extract/mode-error', { message: err instanceof Error ? err.message : String(err) })
       }
-    } catch (err) {
-      diag('extract/mode-error', { message: err instanceof Error ? err.message : String(err) })
     }
     try {
       const settings = ctxAny.get?.('settings') as { update?: (ns: string, p: object) => Promise<void> } | undefined
@@ -1347,6 +1388,21 @@ export class MemoryRemote extends TypertRemoteService {
         return { ok: true, persisted: true }
       }
     } catch { /* fall through */ }
+    // #213 补充：bundle 安装无 entry → 创建覆盖条目（重述完整 config + extractMode）
+    if (path && !hadEntry) {
+      const created = await this.createDshMemoryPatchEntry(editor, path, { extractMode: mode })
+      if (created.ok) {
+        llmRuntimeState.extractModeOverride = mode
+        diag('extract/mode-saved', { via: 'patch-file-created', mode })
+        return { ok: true, persisted: true }
+      }
+      patchFailed = true
+      diag('extract/mode-error', { via: 'patch-create', message: created.error ?? 'create failed' })
+    }
+    if (path && patchFailed) {
+      diag('extract/mode-failed', { mode, reason: 'patch-write-failed' })
+      return { ok: false, persisted: false, error: { message: '保存失败：无法写入 cordis.patch.yml（请检查文件权限或磁盘）' } }
+    }
     llmRuntimeState.extractModeOverride = mode
     diag('extract/mode-memory-only', { mode })
     return { ok: true, persisted: false }

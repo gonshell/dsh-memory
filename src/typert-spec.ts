@@ -431,7 +431,7 @@ export function createMemoryRemoteInfo() {
         parameters: [{ name: 'input', wire: 'input', source: 'json',
           codec: codec(() => z.object({ mode: z.enum(['llm', 'regex']).optional() }), 'dsh-memory/types#SetExtractModeInput'),
           strictCodec: codec(() => z.object({ mode: z.enum(['llm', 'regex']).optional() }).strict(), 'dsh-memory/types#SetExtractModeInputStrict') }],
-        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#SetExtractModeResult', create: () => z.object({ ok: z.boolean(), persisted: z.boolean() }) },
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#SetExtractModeResult', create: () => z.object({ ok: z.boolean(), persisted: z.boolean(), error: z.object({ message: z.string() }).optional() }) },
       },
       'dsh-memory/setLlmConsolidate': {
         service: 'memoryRemote', description: '#109: enable/disable LLM-based consolidation capabilities (persisted to profile patch).',
@@ -439,7 +439,7 @@ export function createMemoryRemoteInfo() {
         parameters: [{ name: 'input', wire: 'input', source: 'json',
           codec: codec(() => z.object({ enabled: z.boolean().optional() }), 'dsh-memory/types#SetLlmConsolidateInput'),
           strictCodec: codec(() => z.object({ enabled: z.boolean().optional() }).strict(), 'dsh-memory/types#SetLlmConsolidateInputStrict') }],
-        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#SetLlmConsolidateResult', create: () => z.object({ ok: z.boolean(), persisted: z.boolean() }) },
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#SetLlmConsolidateResult', create: () => z.object({ ok: z.boolean(), persisted: z.boolean(), error: z.object({ message: z.string() }).optional() }) },
       },
       'dsh-memory/setLlmRoute': {
         service: 'memoryRemote', description: 'T76: set/clear the manual LLM route (null clears → use DSH default) via settings.',
