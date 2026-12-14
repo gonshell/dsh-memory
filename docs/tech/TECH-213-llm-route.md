@@ -2,7 +2,7 @@
 doc: TECH-213-llm-route
 zentao: bug #213（story #38；认知页 AI 模型手动指定）
 version: v0.16.9（候选）
-status: implemented（TDD 红→绿，待审查）
+status: implemented（含复审 #214 批内修复；待复验）
 updated: 2026-12-14
 owner: AI-开发者
 ---
@@ -48,3 +48,9 @@ owner: AI-开发者
 
 ## 批次
 v0.16.9 单批：TDD→双 tsc/build/test:all/preflight→审查→build#50→testtask#26；仅部署 dsh-harness-test；proxy 不在本批操作范围。
+
+## 复审补充：#214 错误状态生命周期（批内修）
+
+- 原因：`ProfileView` 不渲染 `actionError`；LLM 失败写全局 → 认知页看不到、切洞察页才出现；成功不清 → 残留。
+- 修复：AI 模型单元新增局部 `llmError` 状态并在卡片内 `role=alert` 渲染；`loadLlm` 失败写局部、成功清空；`chooseLlm` 校验/保存失败写局部（失败路径先 `loadLlm` 恢复再写，避免被清空）；成功后清空；`persisted:false` 同样局部提示。LLM 路径不再写全局 `actionError`，全局洞察不再显示/残留该错误。
+- 测试：`llm-route.mjs` 增加静态断言：局部错误渲染、loadLlm/chooseLlm 代码块无 `actionError`、存在 `setLlmError(null)`。

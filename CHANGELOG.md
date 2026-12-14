@@ -11,6 +11,8 @@
 - **服务端校验**：`setLlmRoute` 校验 provider 存在、有模型、model 在列表（当前默认/已生效路由放行）；失败返回 `{ok:false,error:{message}}` 且不持久化；strict 契约增加可选 error。
 - **持久化兜底**：patch 写入成功仍为第一路径；同时写 `meta.llm_manual_route`（清除时删），`currentLlm` 在配置无手动路由时兜底 → patch 写入失败/进程重启后仍保持 manual；`persisted:false` 明确提示未写入 cordis.patch.yml。
 - **全局洞察**：共用同一 `getLlmOptions` 数据/错误路径，不再出现旧报错；错误只在真实失败时显示。
+- **P3 修正**：`persisted:false` 文案改为「已保存到本机配置库；重启后仍使用，但 DSH 设置页不同步」（与 meta 兜底行为一致）；patch 无 dsh-memory entry 时返回具体 error。
+- **#214（P2，复审发现，批内修）**：LLM 错误从全局 `actionError` 改为 AI 模型单元局部 `llmError`（认知 Tab 可见）；`loadLlm`/`chooseLlm` 成功清空、保存失败最后写入；不再写入全局状态，洞察页不再出现/残留旧 LLM 错误；补静态断言（局部渲染、无全局 actionError、成功清理）。
 - **测试**：新增 `test/llm-route.mjs`（0 模型拒绝/精确文案/不写 meta/不改 source、坏 model/provider、合法保存+模拟重启保持、清除、strict 契约、客户端静态）；全量 test:all 通过。
 
 ---

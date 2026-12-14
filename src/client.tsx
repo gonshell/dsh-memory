@@ -1017,10 +1017,13 @@ function ProfileView() {
   const [llmManual, setLlmManual] = useState<{ provider: string; model: string } | null>(null)
   // 本地选择态（radio 先选中再保存，保存失败时回退；避免「点了没反应」）
   const [llmSource, setLlmSource] = useState<'default' | 'manual'>('default')
+  // #214：AI 模型错误必须是本单元局部错误——不写入全局 actionError，避免只在洞察页出现/成功后残留
+  const [llmError, setLlmError] = useState<string | null>(null)
   async function loadLlm() {
     const r = await rpc('getLlmOptions')
-    if (!r.ok || !r.value) { setState({ actionError: '读取 AI 模型设置失败（getLlmOptions）' }); return }
+    if (!r.ok || !r.value) { setLlmError('读取 AI 模型设置失败（getLlmOptions）'); return }
     const v = r.value as any
+    setLlmError(null)
     setLlm(v)
     setLlmSource(v.source === 'manual' ? 'manual' : 'default')
     // #213：初始候选必须跳过 models=0 的 provider；优先已保存手动值 → 第一个有模型的 provider → DSH 默认
@@ -1039,7 +1042,7 @@ function ProfileView() {
       const msg = badProvider && (!p || !Array.isArray(p.models) || p.models.length === 0)
         ? `所选 provider（${badProvider}）未配置模型，请选择其他 provider`
         : '请选择 provider 与 model'
-      setState({ actionError: msg })
+      setLlmError(msg)
       return
     }
     const prev: 'default' | 'manual' = llmSource
@@ -1050,13 +1053,16 @@ function ProfileView() {
       await loadLlm()
       // bug#108：仅内存生效时必须如实提示（重启会回退）；#213 不得静默回退
       if (value.persisted === false) {
-        setState({ actionError: 'AI 模型设置未能写入 cordis.patch.yml（仅本机生效，重启后会回退）；请检查插件配置写入权限' })
-      } else toast(sel ? `已手动指定 ${sel.provider} / ${sel.model}` : '已恢复使用 DSH 默认模型')
+        setLlmError('AI 模型设置未能写入 cordis.patch.yml；已保存到本机配置库（重启后插件仍使用该模型，但 DSH 设置页不会同步）')
+      } else {
+        setLlmError(null)
+        toast(sel ? `已手动指定 ${sel.provider} / ${sel.model}` : '已恢复使用 DSH 默认模型')
+      }
     } else {
       setLlmSource(prev) // 保存失败回退
       const detail = value.error?.message ?? r.error?.message
-      setState({ actionError: `保存 AI 模型设置失败：${detail ?? '宿主未提供 settings 或写入被拒绝'}` })
       await loadLlm() // 保留/恢复上次已保存值，避免 UI 与真实配置不一致
+      setLlmError(`保存 AI 模型设置失败：${detail ?? '宿主未提供 settings 或写入被拒绝'}`) // 成功 load 会清空，故失败错误最后写
     }
   }
   useEffect(() => {
@@ -1221,6 +1227,7 @@ function ProfileView() {
             <span style={{ fontSize: 12, color: '#868d98' }}>{llmOpen ? '收起 ▾' : '更改 ▸'}</span>
           </span>
         </div>
+        {llmError ? <p className="dsh-memory__error" role="alert" style={{ margin: '6px 0' }}>{llmError}</p> : null}
         {!llmOpen ? null : <div className="dsh-memory__card-b">
           <p className="dsh-memory__note" style={{ padding: '0 0 10px' }}>记忆插件调用大模型时使用的模型</p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1232,7 +1239,7 @@ function ProfileView() {
             <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
               <input type="radio" name="dsh-llm-src" checked={llmSource === 'manual'} onChange={() => {
                 if (llmManual && llmManual.provider && llmManual.model) void chooseLlm(llmManual)
-                else setState({ actionError: '无法手动指定：宿主没有返回任何已配置模型的 provider，请先在 DSH 中配置模型' })
+                else setLlmError('无法手动指定：宿主没有返回任何已配置模型的 provider，请先在 DSH 中配置模型')
               }} />
               <span><b>手动指定</b></span>
             </label>

@@ -46,6 +46,13 @@ const makeRemote = (store, defaultRoute) => new M.MemoryRemote(fakeCtx(defaultRo
   assert.ok(src.includes("models.length > 0"), '#213: 下拉过滤 0 模型 provider')
   assert.ok(src.includes('未配置模型'), '#213: 无模型 provider 的精确报错')
   assert.ok(!src.includes('宿主未返回可用 provider/model 列表'), '#213: 误导性错误文案已移除')
+  // #214：AI 模型错误局部渲染；load/choose 不再写全局 actionError，成功后清空
+  const llmBlock = src.slice(src.indexOf('async function loadLlm'), src.indexOf('useEffect(() => {\n    let alive'))
+  assert.ok(llmBlock.length > 1000, '#214: 定位 loadLlm/chooseLlm 代码块')
+  assert.ok(llmBlock.includes('setLlmError'), '#214: LLM 单元使用局部错误状态')
+  assert.ok(!llmBlock.includes('actionError'), '#214: loadLlm/chooseLlm 不写全局 actionError')
+  assert.ok(src.includes('{llmError ? <p className="dsh-memory__error" role="alert"'), '#214: 认知 Tab AI 模型单元内渲染错误')
+  assert.ok(/setLlmError\(null\)/.test(llmBlock), '#214: 成功路径清理局部错误')
   store.close()
 }
 

@@ -285,7 +285,7 @@ export class MemoryRemote extends TypertRemoteService {
         const { hasDshMemoryEntry } = await import('./patch-edit.ts')
         if (!hasDshMemoryEntry(before)) {
           diag('llm/settings-unsupported', { reason: 'dsh-memory entry not found in patch' })
-          return { ok: false, persisted: false } // #111：不得谎报已持久化
+          return { ok: false, persisted: false, error: { message: 'cordis.patch.yml 中未找到 dsh-memory 配置段，无法写入；请检查插件安装' } } // #111：不得谎报已持久化
         }
         const after = updateLlmRouteInPatchText(before, provider, model)
         if (after !== before) {
