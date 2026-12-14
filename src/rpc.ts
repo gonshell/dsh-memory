@@ -145,7 +145,31 @@ export class MemoryRemote extends TypertRemoteService {
     if (this.manualRoute !== undefined) {
       return { ...base, consolidate, provider: this.manualRoute?.provider, model: this.manualRoute?.model }
     }
+    // #213：若 patch/settings 未持久化成功，至少用 memory.db 的兜底路由；
+    // 仅在当前配置没有手动路由时生效（不覆盖显式配置）。
+    if (!(base.provider && base.model)) {
+      const saved = this.savedManualRoute()
+      if (saved) return { ...base, consolidate, provider: saved.provider, model: saved.model }
+    }
     return { ...base, consolidate }
+  }
+
+  /** #213：手动路由的 DB 兜底（meta llm_manual_route）；patch 写入失败也不丢保存。 */
+  private savedManualRoute(): { provider: string; model: string } | null {
+    try {
+      const m = this.store.getMeta('llm_manual_route') as { provider?: unknown; model?: unknown } | null
+      if (m && typeof m.provider === 'string' && typeof m.model === 'string' && m.provider && m.model) {
+        return { provider: m.provider, model: m.model }
+      }
+    } catch { /* fail-open */ }
+    return null
+  }
+
+  private persistManualMeta(provider: string, model: string): void {
+    try {
+      if (provider && model) this.store.setMeta('llm_manual_route', { provider, model })
+      else this.store.removeMeta('llm_manual_route')
+    } catch { /* fail-open：DB 兜底失败不影响 patch 主路径 */ }
   }
 
   /** T76：AI 模型设置数据（优先级：手动指定 > DSH 全局默认 > 未配置）。 */
@@ -205,7 +229,48 @@ export class MemoryRemote extends TypertRemoteService {
     const safe = (await import('./patch-edit.ts')).isSafeRouteToken
     if ((provider && !safe(provider)) || (model && !safe(model)) || Boolean(provider) !== Boolean(model)) {
       diag('llm/route-invalid', { provider, model })
-      return { ok: false, persisted: false }
+      return { ok: false, persisted: false, error: { message: 'provider/model 不合法或缺少模型' } }
+    }
+    // #213：选中 provider 必须真实存在且有模型；错误要具体，不能静默回退
+    if (provider && model) {
+      try {
+        const llm = getLlmService(this.ctx) as unknown as {
+          listProviders?: () => { id?: string }[]
+          listModels?: (id: string) => Promise<{ id?: string }[]>
+        } | undefined
+        const list = typeof llm?.listProviders === 'function' ? (llm.listProviders() ?? []) : []
+        if (list.length) {
+          const hit = list.find((p) => String(p?.id ?? '') === provider)
+          if (!hit) {
+            diag('llm/route-invalid', { provider, model, reason: 'provider-not-found' })
+            return { ok: false, persisted: false, error: { message: `所选 provider（${provider}）不存在，请重新选择` } }
+          }
+          if (typeof llm?.listModels === 'function') {
+            let models: { id?: string }[] | null = null
+            try { models = await llm.listModels(provider) } catch { models = null }
+            if (models) {
+              const ids = models.map((m) => String(m?.id ?? '')).filter(Boolean)
+              // 当前 DSH 默认/已生效路由可能不在列表里（getLlmOptions 会 ensureModel 兜底展示）→ 允许保存；
+              // 其它情况：provider 无任何模型或 model 不在列表 → 精确报错。
+              const extras = new Set<string>()
+              try {
+                const def = getDefaultSelection(this.ctx)
+                if (def && String(def.provider) === provider && def.model) extras.add(String(def.model))
+                const cur = this.currentLlm()
+                if (cur.provider === provider && cur.model) extras.add(String(cur.model))
+              } catch { /* ignore */ }
+              if (!ids.length && !extras.has(model)) {
+                diag('llm/route-invalid', { provider, model, reason: 'provider-has-no-models' })
+                return { ok: false, persisted: false, error: { message: `所选 provider（${provider}）未配置模型，请选择其他 provider` } }
+              }
+              if (ids.length && !ids.includes(model) && !extras.has(model)) {
+                diag('llm/route-invalid', { provider, model, reason: 'model-not-found' })
+                return { ok: false, persisted: false, error: { message: `provider（${provider}）未提供模型「${model}」，请重新选择` } }
+              }
+            }
+          }
+        }
+      } catch { /* 校验服务不可用时 fail-open，交给持久化路径 */ }
     }
     // 1) 写回 profile patch（cordis.patch.yml）：直接做**定向文本编辑**，不走 configEditor.edit。
     //    实测 configEditor.edit 对 `- insert:` 注入的 entry 会写错到下一个 top-level entry
@@ -231,6 +296,7 @@ export class MemoryRemote extends TypertRemoteService {
           await fs.rename(tmp, path)
         }
         this.manualRoute = provider && model ? { provider, model } : null
+        this.persistManualMeta(provider, model)
         diag('llm/settings-saved', { via: 'patch-file', path, llmProvider: provider || null, llmModel: model || null })
         probeLlm(this.ctx, this.currentLlm())
         return { ok: true, persisted: true }
@@ -245,6 +311,7 @@ export class MemoryRemote extends TypertRemoteService {
       if (typeof settings?.update === 'function') {
         await settings.update('dsh-memory', provider && model ? { llmProvider: provider, llmModel: model } : { llmProvider: '', llmModel: '' })
         this.manualRoute = provider && model ? { provider, model } : null
+        this.persistManualMeta(provider, model)
         diag('llm/settings-saved', { via: 'settings', llmProvider: provider || null, llmModel: model || null })
         probeLlm(this.ctx, this.currentLlm())
         return { ok: true, persisted: true }
@@ -255,6 +322,7 @@ export class MemoryRemote extends TypertRemoteService {
     }
     // 3) 最后兜底：至少本进程内生效（下次重启失效），并记录原因
     this.manualRoute = provider && model ? { provider, model } : null
+    this.persistManualMeta(provider, model)
     diag('llm/settings-memory-only', { llmProvider: provider || null, llmModel: model || null })
     probeLlm(this.ctx, this.currentLlm())
     return { ok: true, persisted: false } // bug#108：明确告知未持久化

@@ -447,7 +447,7 @@ export function createMemoryRemoteInfo() {
         parameters: [{ name: 'input', wire: 'input', source: 'json',
           codec: codec(() => z.object({ provider: z.string().nullable().optional(), model: z.string().nullable().optional() }), 'dsh-memory/types#SetLlmRouteInput'),
           strictCodec: codec(() => z.object({ provider: z.string().nullable().optional(), model: z.string().nullable().optional() }).strict(), 'dsh-memory/types#SetLlmRouteInputStrict') }],
-        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#SetLlmRouteResult', create: () => z.object({ ok: z.boolean(), persisted: z.boolean() }) },
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#SetLlmRouteResult', create: () => z.object({ ok: z.boolean(), persisted: z.boolean(), error: z.object({ message: z.string() }).optional() }) },
       },
       'dsh-memory/profileConfirmSlot': {
         service: 'memoryRemote', description: 'Resolve a weak/conflicting slot (keep/switch, SPEC §2.5).',

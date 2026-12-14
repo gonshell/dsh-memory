@@ -1023,31 +1023,40 @@ function ProfileView() {
     const v = r.value as any
     setLlm(v)
     setLlmSource(v.source === 'manual' ? 'manual' : 'default')
-    // 手动指定的初始候选：已保存的手动值 → 第一个 provider 的模型 → DSH 默认模型（兜底）
-    const first = v.providers?.[0]
-    setLlmManual(v.custom ?? (first && first.models?.length
-      ? { provider: first.id, model: first.models[0] }
+    // #213：初始候选必须跳过 models=0 的 provider；优先已保存手动值 → 第一个有模型的 provider → DSH 默认
+    const firstUsable = (v.providers ?? []).find((p: any) => Array.isArray(p.models) && p.models.length > 0)
+    setLlmManual(v.custom ?? (firstUsable
+      ? { provider: firstUsable.id, model: firstUsable.models[0] }
       : v.defaultRoute ? { provider: v.defaultRoute.provider, model: v.defaultRoute.model } : null))
   }
   useEffect(() => { void loadProfile(); void loadLlm() }, [])
   const prof = s.profile
   async function chooseLlm(sel: { provider: string; model: string } | null) {
     if (sel && (!sel.provider || !sel.model)) {
-      setState({ actionError: '请选择 provider 与 model（宿主未返回可用模型列表）' })
+      // #213：区分「没有 provider」与「该 provider 没有模型」；不再用旧的无 provider/model 文案误导
+      const badProvider = sel.provider
+      const p = (llm?.providers ?? []).find((x: any) => x.id === badProvider)
+      const msg = badProvider && (!p || !Array.isArray(p.models) || p.models.length === 0)
+        ? `所选 provider（${badProvider}）未配置模型，请选择其他 provider`
+        : '请选择 provider 与 model'
+      setState({ actionError: msg })
       return
     }
     const prev: 'default' | 'manual' = llmSource
     setLlmSource(sel ? 'manual' : 'default') // 先反馈选中，再保存
     const r = await rpc('setLlmRoute', sel ? { provider: sel.provider, model: sel.model } : { provider: null, model: null })
-    const value = (r.value ?? {}) as { ok?: boolean; persisted?: boolean }
+    const value = (r.value ?? {}) as { ok?: boolean; persisted?: boolean; error?: { message?: string } }
     if (r.ok && value.ok) {
       await loadLlm()
-      // bug#108：仅内存生效时必须如实提示（重启会回退）
-      if (value.persisted === false) toast('已在本机生效，但未能写入配置（重启后会回退）')
-      else toast(sel ? `已手动指定 ${sel.provider} / ${sel.model}` : '已恢复使用 DSH 默认模型')
+      // bug#108：仅内存生效时必须如实提示（重启会回退）；#213 不得静默回退
+      if (value.persisted === false) {
+        setState({ actionError: 'AI 模型设置未能写入 cordis.patch.yml（仅本机生效，重启后会回退）；请检查插件配置写入权限' })
+      } else toast(sel ? `已手动指定 ${sel.provider} / ${sel.model}` : '已恢复使用 DSH 默认模型')
     } else {
       setLlmSource(prev) // 保存失败回退
-      setState({ actionError: '保存 AI 模型设置失败（宿主未提供 settings 或写入被拒绝）' })
+      const detail = value.error?.message ?? r.error?.message
+      setState({ actionError: `保存 AI 模型设置失败：${detail ?? '宿主未提供 settings 或写入被拒绝'}` })
+      await loadLlm() // 保留/恢复上次已保存值，避免 UI 与真实配置不一致
     }
   }
   useEffect(() => {
@@ -1223,7 +1232,7 @@ function ProfileView() {
             <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
               <input type="radio" name="dsh-llm-src" checked={llmSource === 'manual'} onChange={() => {
                 if (llmManual && llmManual.provider && llmManual.model) void chooseLlm(llmManual)
-                else setState({ actionError: '宿主未返回可用 provider/model 列表，无法手动指定' })
+                else setState({ actionError: '无法手动指定：宿主没有返回任何已配置模型的 provider，请先在 DSH 中配置模型' })
               }} />
               <span><b>手动指定</b></span>
             </label>
@@ -1234,7 +1243,7 @@ function ProfileView() {
                   const m = { provider: e.target.value, model: p?.models?.[0] ?? '' }
                   setLlmManual(m); void chooseLlm(m)
                 }} style={{ fontSize: 13, padding: '5px 8px' }}>
-                {(llm?.providers ?? []).map((p: any) => <option key={p.id} value={p.id}>{p.id}</option>)}
+                {((llm?.providers ?? []).filter((p: any) => Array.isArray(p.models) && p.models.length > 0)).map((p: any) => <option key={p.id} value={p.id}>{p.id}</option>)}
               </select>
               <select value={llmManual.model}
                 onChange={(e) => { const m = { provider: llmManual.provider, model: e.target.value }; setLlmManual(m); void chooseLlm(m) }}

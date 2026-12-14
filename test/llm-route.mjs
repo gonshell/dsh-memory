@@ -1,0 +1,112 @@
+/**
+ * v0.16.9 TDD（bug #213）：AI 模型手动指定——跳过 0 模型 provider、精确报错、保存/重启保持、全局洞察同源。
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const root = mkdtempSync(join(tmpdir(), 'dsh-llm213-'))
+process.env.DSH_HOME = join(root, 'home')
+process.env.DSH_MEMORY_DB = join(root, 'main.db')
+const M = await import('../dist/index.mjs')
+
+const providerModels = {
+  'deepseek-official': [],
+  'deepseek-account': ['deepseek-chat', 'deepseek-reasoner'],
+  'workbuddy': ['hy4flash', 'hy4flash-free'],
+}
+const fakeLlm = {
+  listProviders: () => Object.keys(providerModels).map((id) => ({ id })),
+  listModels: async (id) => providerModels[id].map((x) => ({ id: x })),
+  stream: () => (async function* () {})(),
+}
+const fakeCtx = (defaultRoute = { provider: 'workbuddy', model: 'hy4flash' }) => ({
+  reflect: { provide: () => () => {} },
+  get: (name) => name === 'llm' ? fakeLlm
+    : name === 'agentDefaultModel' ? { currentSelection: () => defaultRoute }
+      : undefined,
+})
+const makeRemote = (store, defaultRoute) => new M.MemoryRemote(fakeCtx(defaultRoute), store, undefined, undefined,
+  () => ({ enabled: true, timeoutMs: 5000 }))
+
+// ── 默认数据：第一个 provider 0 模型；应识别出可用 provider ───────────────────
+{
+  const store = M.openStore(join(root, 'options.db'))
+  const remote = makeRemote(store)
+  const v = await remote.getLlmOptions()
+  assert.equal(v.providers[0].id, 'deepseek-official', '#213: 服务端仍返回完整 providers（含 0 模型）')
+  assert.equal(v.providers[0].models.length, 0, '#213: 首个 provider 0 模型')
+  assert.equal(v.source, 'default', '#213: 初始 source=default')
+  assert.deepEqual(v.defaultRoute, { provider: 'workbuddy', model: 'hy4flash' }, '#213: defaultRoute 可读')
+  // 客户端默认选中第一个有模型 provider，而不是 providers[0]
+  const src = readFileSync(new URL('../src/client.tsx', import.meta.url), 'utf8')
+  assert.ok(src.includes('firstUsable'), '#213: 客户端用 firstUsable 初始化')
+  assert.ok(/firstUsable.*models|models.*firstUsable/s.test(src), '#213: firstUsable 基于 models 非空')
+  assert.ok(src.includes("models.length > 0"), '#213: 下拉过滤 0 模型 provider')
+  assert.ok(src.includes('未配置模型'), '#213: 无模型 provider 的精确报错')
+  assert.ok(!src.includes('宿主未返回可用 provider/model 列表'), '#213: 误导性错误文案已移除')
+  store.close()
+}
+
+// ── 校验：0 模型 provider 精确报错；不写入；不改变当前来源 ────────────────────
+{
+  const store = M.openStore(join(root, 'validate.db'))
+  const remote = makeRemote(store)
+  const noModel = await remote.setLlmRoute({ provider: 'deepseek-official', model: 'deepseek-chat' })
+  assert.equal(noModel.ok, false, '#213: 0 模型 provider 拒绝保存')
+  assert.ok(noModel.error?.message.includes('deepseek-official') && noModel.error?.message.includes('未配置模型'), `#213: 报错指出 provider 未配置模型：${noModel.error?.message}`)
+  assert.ok(store.getMeta('llm_manual_route') == null, '#213: 失败不写兜底路由')
+  assert.equal((await remote.getLlmOptions()).source, 'default', '#213: 失败不改变 source')
+  const badModel = await remote.setLlmRoute({ provider: 'deepseek-account', model: 'nope' })
+  assert.equal(badModel.ok, false, '#213: 不存在的 model 拒绝')
+  assert.ok(badModel.error?.message.includes('deepseek-account') && badModel.error?.message.includes('nope'), '#213: 报错指出 provider/model')
+  const badProvider = await remote.setLlmRoute({ provider: 'no-such-provider', model: 'x' })
+  assert.equal(badProvider.ok, false, '#213: 不存在的 provider 拒绝')
+  assert.ok(badProvider.error?.message.includes('不存在'), '#213: 报错指出 provider 不存在')
+  store.close()
+}
+
+// ── 保存成功：patch 不可用时仍内存+DB 兜底；新实例（模拟重启）仍 manual ──────
+{
+  const store = M.openStore(join(root, 'save.db'))
+  const remote = makeRemote(store)
+  const saved = await remote.setLlmRoute({ provider: 'deepseek-account', model: 'deepseek-chat' })
+  assert.equal(saved.ok, true, '#213: 合法 provider/model 保存成功')
+  assert.equal(saved.persisted, false, '#213: 无 configEditor/settings 时如实 persisted=false')
+  const after = await remote.getLlmOptions()
+  assert.equal(after.source, 'manual', '#213: 保存后立即 manual（不跳回默认）')
+  assert.deepEqual(after.custom, { provider: 'deepseek-account', model: 'deepseek-chat' }, '#213: custom 生效')
+  const meta = store.getMeta('llm_manual_route')
+  assert.deepEqual(meta, { provider: 'deepseek-account', model: 'deepseek-chat' }, '#213: memory.db meta 有手动路由兜底')
+  // 模拟进程重启：新 MemoryRemote，基础配置无 provider/model，从 meta 恢复
+  const restarted = makeRemote(store)
+  const afterRestart = await restarted.getLlmOptions()
+  assert.equal(afterRestart.source, 'manual', '#213: 重启后仍 manual（不静默回退 default）')
+  assert.deepEqual(afterRestart.current, { provider: 'deepseek-account', model: 'deepseek-chat' }, '#213: 重启后 current=手动路由')
+  // 清除
+  const cleared = await restarted.setLlmRoute({ provider: null, model: null })
+  assert.equal(cleared.ok, true, '#213: 清除成功')
+  assert.ok(store.getMeta('llm_manual_route') == null, '#213: 清除删除 meta 兜底')
+  const afterClear = await restarted.getLlmOptions()
+  assert.equal(afterClear.source, 'default', '#213: 清除后回 DSH 默认')
+  assert.equal((await makeRemote(store).getLlmOptions()).source, 'default', '#213: 重启后仍 default')
+  store.close()
+}
+
+// ── 契约：setLlmRoute 结果带可选 error；strict codec 通过 ──────────────────
+{
+  const store = M.openStore(join(root, 'contract.db'))
+  const remote = makeRemote(store)
+  const info = M.createMemoryRemoteInfo()
+  const d = info.descriptors.find((x) => x.method === 'setLlmRoute')
+  assert.ok(d?.result?.create, '#213: setLlmRoute descriptor')
+  const bad = await remote.setLlmRoute({ provider: 'deepseek-official', model: 'x' })
+  assert.ok(d.result.create().parse(bad) != null, '#213: 失败结果（含 error）通过 strict codec')
+  const ok = await remote.setLlmRoute({ provider: 'deepseek-account', model: 'deepseek-reasoner' })
+  assert.ok(d.result.create().parse(ok) != null, '#213: 成功结果通过 strict codec')
+  store.close()
+}
+
+rmSync(root, { recursive: true, force: true })
+console.log('llm-route: PASS（#213 跳过 0 模型 provider/精确报错/保存+重启保持/契约）')

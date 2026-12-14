@@ -4,6 +4,17 @@
 
 ---
 
+## v0.16.9 (2026-12-14) — #213 AI 模型手动指定修复
+
+- **默认/下拉**：客户端跳过 0 模型 provider（`firstUsable`），provider 下拉只显示有模型的；不再默认选中 `deepseek-official`（0 模型）。
+- **报错**：移除误导性「宿主未返回可用 provider/model 列表」；无可用 provider / 所选 provider 未配置模型 / 模型不存在均给出具体原因；保存失败恢复上次状态并展示服务端错误，不静默回退。
+- **服务端校验**：`setLlmRoute` 校验 provider 存在、有模型、model 在列表（当前默认/已生效路由放行）；失败返回 `{ok:false,error:{message}}` 且不持久化；strict 契约增加可选 error。
+- **持久化兜底**：patch 写入成功仍为第一路径；同时写 `meta.llm_manual_route`（清除时删），`currentLlm` 在配置无手动路由时兜底 → patch 写入失败/进程重启后仍保持 manual；`persisted:false` 明确提示未写入 cordis.patch.yml。
+- **全局洞察**：共用同一 `getLlmOptions` 数据/错误路径，不再出现旧报错；错误只在真实失败时显示。
+- **测试**：新增 `test/llm-route.mjs`（0 模型拒绝/精确文案/不写 meta/不改 source、坏 model/provider、合法保存+模拟重启保持、清除、strict 契约、客户端静态）；全量 test:all 通过。
+
+---
+
 ## v0.16.8 (2026-12-14) — #212 画像注入 Markdown 列表 + 预算 600
 
 - **注入内层改 Markdown 列表**：`## 用户画像` / `## 项目画像 · <name>` + 每条 `- topic：value`；weak 行末 `（待确认）`；手改项正常入列、不标 `[手改]`；外层 `<profile>` / untrusted 警告 / 转义不变。
