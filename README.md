@@ -10,7 +10,7 @@ A standalone [Cordis](https://github.com/cordiverse/cordis) plugin for **DeepSee
 - **Retention**: three tiers (S/M/L), forgetting curve `R(t)`, reinforcement only when a memory is actually used, soft-delete + audit + rollback.
 - **Recall**: first-turn index injection with byte budget, keyword search (FTS5), explain/why-this-memory diagnostics.
 - **Profile**: user & project profiles aggregated into slots, with optional LLM-written descriptions and template fallback.
-- **Profile injection**: first-turn untrusted profile snapshot (≤120 user + ≤120 current-project chars; whole-sentence truncation; digest-based updates; no LLM in the hook).
+- **Profile injection**: first-turn untrusted profile snapshot in Markdown list form (`## 用户画像` / `## 项目画像 · name`, `- topic：value`; weak ends with `（待确认）`; whole-item truncation, profile total ≤600; digest-based updates; no LLM in the hook).
 - **Rules (R5.2)**: repeated cross-session conventions become rule proposals (deterministic trigger/evidence gate; optional validated LLM phrasing with template fallback); adopt writes only the `dsh-memory` marker section of a whitelisted `AGENTS.md` after explicit confirmation, with audit + rollback + denylist.
 - **Consolidation**: verify / merge / anchor / archive pipeline; optional LLM for verify, merge, topic anchor and noise (5s timeout, JSON validation, anti-fabrication, graceful fallback).
 - **Anchor navigation**: file/topic anchors, inline editing with optimistic lock + audit + rollback.
@@ -49,8 +49,8 @@ Add to the `dsh-memory` entry in `~/.dsh/profiles/web/cordis.patch.yml`:
     topK: 4
     injectBudgetChars: 4000
     profileInjection: first-turn   # first-turn | off
-    userProfileBudgetChars: 120    # 20~120（用户+项目合计 ≤240）
-    projectProfileBudgetChars: 120
+    userProfileBudgetChars: 600    # 20~600（用户+项目合计 ≤600）
+    projectProfileBudgetChars: 600
     ruleMinEvidence: 3             # 规则提议：证据数下限
     ruleMinSessions: 2             # 规则提议：跨会话数下限
     ruleCooldownDays: 7            # 同 hash 冷却期

@@ -169,12 +169,14 @@ const seedProject = (store, scopeKey = '/workspace') => [
   const gu = await remote.generateProfileParagraph({ kind: 'user', force: true })
   assert.equal(gu.paragraph, userDesc, '#207: 用户 LLM 描述写入缓存')
   assert.equal(remote.getProfile().paragraph, userDesc, '#207: getProfile.paragraph 命中同一 LLM 缓存（不退回模板）')
-  assert.equal(M.buildUserProfileText(store, 120)?.text, userDesc, '#207: 注入 user 与 UI 同一份 LLM 文本')
+  const injU = M.buildUserProfileText(store, 600)
+  assert.ok(injU?.markdown.includes('## 用户画像') && injU?.markdown.includes('pnpm') && injU?.markdown.includes('简洁'), '#212: 注入 user 改为画像项 Markdown（含值）；UI 描述段仍为 LLM 文本')
   const gp = await remote.generateProfileParagraph({ kind: 'project', scopeKey: '/workspace', force: true })
   assert.equal(gp.paragraph, projDesc, '#207: 项目 LLM 描述写入缓存')
   const proj = (remote.getProfile().projects ?? []).find((p) => p.scopeKey === '/workspace')
   assert.equal(proj?.desc, projDesc, '#207: 项目 desc 命中同一 LLM 缓存')
-  assert.equal(M.buildProjectProfileText(store, '/workspace', 120)?.text, projDesc, '#207: 注入 project 与 UI 同一份 LLM 文本')
+  const injP = M.buildProjectProfileText(store, '/workspace', 600)
+  assert.ok(injP?.markdown.startsWith('## 项目画像 · workspace') && injP?.markdown.includes('SQLite'), '#212: 注入 project 改为画像项 Markdown；UI desc 仍为 LLM 文本')
   store.close()
 }
 

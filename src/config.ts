@@ -31,8 +31,8 @@ export const Config = z.object({
   /** T93（story #63 AC5）：画像注入时机——first-turn（默认，首轮+digest 变化追加）| off。 */
   profileInjection: z.union([z.const('first-turn'), z.const('off')]).default('first-turn'),
   /** T93/T94（AC2/AC4/AC5）：画像注入字符预算，默认 120/120（合计 ≤240）。 */
-  userProfileBudgetChars: z.number().default(120),
-  projectProfileBudgetChars: z.number().default(120),
+  userProfileBudgetChars: z.number().default(600),
+  projectProfileBudgetChars: z.number().default(600),
   /** T97~T99（story#39 R5.2）：规则提议阈值/LLM 参与开关。 */
   ruleMinEvidence: z.number().default(3),
   ruleMinSessions: z.number().default(2),
@@ -153,8 +153,8 @@ export const DEFAULT_OPTIONS: MemoryOptions = {
   llmTimeoutMs: 5000,
   extractMode: 'llm',
   profileInjection: 'first-turn',
-  userProfileBudgetChars: 120,
-  projectProfileBudgetChars: 120,
+  userProfileBudgetChars: 600,
+  projectProfileBudgetChars: 600,
   ruleMinEvidence: 3,
   ruleMinSessions: 2,
   ruleCooldownDays: 7,
@@ -163,8 +163,9 @@ export const DEFAULT_OPTIONS: MemoryOptions = {
 
 /** T93/T94：单画像预算 clamp（非法值回退 120；范围 20~120——AC5 要求用户+项目合计 ≤240，单侧不可超过 120）。 */
 export function clampProfileBudget(v: unknown): number {
-  const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : 120
-  return Math.min(120, Math.max(20, n))
+  // #212：画像预算 120→600（每条/合计见 profile-injection 的 600 总预算）
+  const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : 600
+  return Math.min(600, Math.max(20, n))
 }
 
 export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {

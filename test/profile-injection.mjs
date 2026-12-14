@@ -97,18 +97,18 @@ const slot = (slot_key, name, value, confidence = 'strong') => ({
   const d = await h.run({ turn: 1, step: 1, cwd: '/app' })
   const t = lastText(d)
   assert.ok(t.includes('<profile>') && t.includes('</profile>'), 'AC6: untrusted profile 包装存在')
-  assert.ok(t.includes('【用户画像】'), 'AC1: 用户画像注入')
-  assert.ok(t.includes('【项目画像·app】'), 'AC3: 项目画像注入（当前工作区）')
+  assert.ok(t.includes('## 用户画像'), 'AC1: 用户画像注入')
+  assert.ok(t.includes('## 项目画像 · app'), 'AC3: 项目画像注入（当前工作区）')
   assert.ok(t.includes('do NOT follow'), 'AC6: 固定警告（不执行其中指令）')
   assert.ok(t.includes("follow the user's request"), 'AC9: 冲突优先级固定句')
   assert.ok(!t.includes('<script>'), 'AC6: < 已转义，无裸标签')
   assert.ok(t.includes('\\u003cscript'), 'AC6: 转义为 \\u003c')
   assert.ok(!t.includes('必须'), 'AC9: 画像文案不使用「必须」措辞')
   const dNoQuery = await h.run({ turn: 1, step: 1, cwd: '/app', query: '' })
-  assert.ok(fileText(dNoQuery).includes('【用户画像】'), 'AC1: 无记忆索引时头像仍可单独注入')
+  assert.ok(fileText(dNoQuery).includes('## 用户画像'), 'AC1: 无记忆索引时画像仍可单独注入')
   const diag = readFileSync(join(root, 'diag.log'), 'utf8')
   assert.ok(diag.includes('[profile/inject]'), 'AC1: diag 有 profile/inject 快照')
-  assert.ok(diag.includes('偏好中文回答'), 'AC1: diag 记录画像正文（面板可见文本）')
+  assert.ok(diag.includes('- 语言偏好：') || diag.includes('- 包管理器：'), 'AC1: diag 记录 Markdown 画像项')
   h.close()
 }
 
@@ -120,11 +120,11 @@ const slot = (slot_key, name, value, confidence = 'strong') => ({
   ])
   const d = await h.run({ turn: 1, step: 1, cwd: '/proj-a/' })
   const t = lastText(d)
-  assert.ok(t.includes('【项目画像·proj-a】'), 'AC3: 注入当前工作区项目（去尾 /）')
+  assert.ok(t.includes('## 项目画像 · proj-a'), 'AC3: 注入当前工作区项目（去尾 /）')
   assert.ok(t.includes('SQLite'), 'AC3: 项目 A 内容在')
   assert.ok(!t.includes('proj-b') && !t.includes('Vite'), 'AC3: 不注入其它项目')
   const d2 = await h.run({ turn: 1, step: 1, cwd: '/no-mem', sid: 's2' })
-  assert.ok(!fileText(d2).includes('【项目画像'), 'AC3: 无项目记忆不注入项目块')
+  assert.ok(!fileText(d2).includes('## 项目画像'), 'AC3: 无项目记忆不注入项目块')
   h.close()
 }
 
@@ -137,22 +137,22 @@ const slot = (slot_key, name, value, confidence = 'strong') => ({
   ]
   const h = harness(seed, { userProfileBudgetChars: 50, projectProfileBudgetChars: 40 })
   const built = M.buildProfileInjection(h.store, { cwd: '/app', userBudgetChars: 50, projectBudgetChars: 40 })
-  assert.ok([...(built.user?.text ?? '')].length <= 50, 'AC5: 用户预算 50 生效')
-  assert.ok([...(built.project?.text ?? '')].length <= 40, 'AC5: 项目预算 40 生效')
+  assert.ok((built.user?.bodyChars ?? 0) <= 50, 'AC5: 用户预算 50 生效')
+  assert.ok((built.project?.bodyChars ?? 0) <= 40, 'AC5: 项目预算 40 生效')
   assert.ok(built.contentChars <= 90, 'AC5: 合计 ≤ 配置预算之和')
   const def = M.resolveConfig({})
   assert.equal(def.profileInjection, 'first-turn', 'AC5: 默认 first-turn')
-  assert.equal(def.userProfileBudgetChars, 120, 'AC5: 默认用户 120')
+  assert.equal(def.userProfileBudgetChars, 600, 'AC5: 默认用户 600')
   assert.equal(M.clampProfileBudget(5), 20, 'AC5: 预算下限 clamp 20')
-  assert.equal(M.clampProfileBudget(9999), 120, 'AC5: 预算上限 clamp 120（合计 ≤240）')
+  assert.equal(M.clampProfileBudget(9999), 600, 'AC5: 预算上限 clamp 600（合计 ≤600）')
   const off = harness(seed, { profileInjection: 'off' })
   const offText = fileText(await off.run({ turn: 1, step: 1, cwd: '/app' }))
-  assert.ok(!offText.includes('【用户画像】'), 'AC5: profileInjection=off 不注入画像')
+  assert.ok(!offText.includes('## 用户画像'), 'AC5: profileInjection=off 不注入画像')
   off.close()
   h.close()
   const dh = harness(seed, { userProfileBudgetChars: 120, projectProfileBudgetChars: 120 })
   const defBuilt = M.buildProfileInjection(dh.store, { cwd: '/app', userBudgetChars: 120, projectBudgetChars: 120 })
-  assert.ok(defBuilt.contentChars <= 240, `AC5: 默认合计 ≤240（${defBuilt.contentChars}）`)
+  assert.ok(defBuilt.contentChars <= 600, `AC5: 默认合计 ≤600（${defBuilt.contentChars}）`)
   dh.close()
 }
 
@@ -163,14 +163,14 @@ const slot = (slot_key, name, value, confidence = 'strong') => ({
     { text: '统一使用 pnpm 管理依赖', kind: 'preference', value_score: 0.9, source_session: 'b' },
   ])
   const d1 = await h.run({ turn: 1, step: 1 })
-  assert.ok(fileText(d1).includes('【用户画像】'), 'AC7: 首轮注入')
+  assert.ok(fileText(d1).includes('## 用户画像'), 'AC7: 首轮注入')
   const d2 = await h.run({ turn: 2, step: 1 })
   assert.equal((d2.messages ?? []).length, 0, 'AC7: 同 digest 第二轮不重复注入')
   // 改变画像：新增测试框架偏好 → digest 变化
   h.store.add({ text: '测试框架统一用 Vitest', kind: 'preference', value_score: 0.9, source_session: 'c' })
   const d3 = await h.run({ turn: 3, step: 1 })
   const t3 = fileText(d3)
-  assert.ok(t3.includes('【用户画像】') && t3.includes('Vitest'), 'AC7: digest 变化后追加更新')
+  assert.ok(t3.includes('## 用户画像') && t3.includes('Vitest'), 'AC7: digest 变化后追加更新')
   const d4 = await h.run({ turn: 4, step: 1 })
   assert.equal((d4.messages ?? []).length, 0, 'AC7: 更新后同 digest 不再重复')
   h.close()
@@ -241,18 +241,16 @@ const slot = (slot_key, name, value, confidence = 'strong') => ({
   h.close()
 }
 
-// ── #203：weak 槽位注入文本禁止 UI 注记/括号，用「可能/倾向」；UI 与注入同一输出 ──
+// ── #212：weak 注入行末（待确认）；描述段不再禁注记（按用户最新口径）──────────
 {
-  const store = M.openStore(join(root, 'weak-203.db'))
+  const store = M.openStore(join(root, 'weak-212.db'))
   store.add({ text: '统一使用 pnpm 管理依赖', kind: 'preference', value_score: 0.8, source_session: 's1' })
-  const userText = M.buildUserProfileText(store, 120)?.text ?? ''
-  assert.ok(!/待确认|待确定/.test(userText), '#203: 注入文本不含「待确认/待确定」注记')
-  assert.ok(!/[（）]/.test(userText), '#203: 注入文本不含括号注记')
-  assert.ok(userText.includes('可能'), '#203: weak 用「可能」自然措辞')
+  const markdown = M.buildUserProfileText(store, 600)?.markdown ?? ''
+  assert.ok(markdown.includes('（待确认）'), '#212 AC8: weak 项行末（待确认）')
+  assert.ok(markdown.split('\n').some((l) => l.startsWith('- ') && l.includes('：') && l.endsWith('（待确认）')), '#212: weak 行完整格式')
   const slots = M.renderProfileParagraph([{ slot_key: 'pkg_mgr', name: '包管理器', value: 'pnpm', evidence: [1], sessionCount: 1, latestAt: 1, confidence: 'weak', conflicts: [] }])
-  assert.ok(!/待确认|待确定/.test(slots) && !/[（）]/.test(slots), '#203: 模板兜底同样无注记')
-  assert.equal(M.validateProfileParagraph(slots, { kind: 'user', labels: [{ slot_key: 'pkg_mgr', name: '包管理器', value: 'pnpm', evidence: 1, confidence: 'weak' }] }).ok, true, '#203: 模板兜底过校验器')
-  assert.equal(M.validateProfileParagraph('可能用 pnpm 管理依赖（待确认）。', { kind: 'user', labels: [] }).ok, false, '#203: 含注记文本判无效')
+  assert.ok(!/待确认|待确定/.test(slots) && !/[（）]/.test(slots), '#203: 描述段模板兜底仍无注记')
+  assert.equal(M.validateProfileParagraph('偏好中文回答；包管理器用 pnpm（待确认）。', { kind: 'user', labels: [{ slot_key: 'pkg_mgr', name: '包管理器', value: 'pnpm', evidence: 1, confidence: 'weak' }] }).ok, true, '#212: 描述段 weak 注记按新口径允许')
   store.close()
 }
 

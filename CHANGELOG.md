@@ -4,6 +4,16 @@
 
 ---
 
+## v0.16.8 (2026-12-14) — #212 画像注入 Markdown 列表 + 预算 600
+
+- **注入内层改 Markdown 列表**：`## 用户画像` / `## 项目画像 · <name>` + 每条 `- topic：value`；weak 行末 `（待确认）`；手改项正常入列、不标 `[手改]`；外层 `<profile>` / untrusted 警告 / 转义不变。
+- **预算**：`userProfileBudgetChars`/`projectProfileBudgetChars` 120→600（20~600，默认 600）；画像合计 `PROFILE_TOTAL_BUDGET_CHARS=600`（user 优先，project 用剩余），索引 1200 不变；总上限 1800。
+- **整条截断**：按转义后整行计预算，超预算整条移除，绝不切半句。
+- **数据源**：注入从描述段改为画像项（#210 单一数据源；含手改、过滤 ignored）；项目优先项目 items cache，否则 labels/pits 降级；`buildProfileInjection` 的 `text`/diag `user`/`project` 均为 Markdown。
+- **测试**：新增 `test/profile-inject-markdown.mjs`（8 条 AC：结构/diag/预算整条/600 配置/包装/手改/weak）；`profile-injection`/`profile-recalc` 旧格式与 #207 注入断言按 #212 更新；全量 test:all 通过。
+
+---
+
 ## v0.16.7 (2026-12-06) — #210 单一数据流：描述段读画像项 + digest 含画像项
 
 - **描述段输入源改为画像项列表**（含手改），不再用 6 固定槽位：新增 `buildUserItemsInput`（topic：value + 证据N条/用户手改/高可信/待确认）；`USER_DESC_SYSTEM` 按 DSH-18 §2.14.6 重订全文（手改必须写入且措辞确定、weak 用（待确认）、40~80/至多120字）。

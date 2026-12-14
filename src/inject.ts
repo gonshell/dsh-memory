@@ -157,10 +157,11 @@ export function registerFirstTurnInjection(
             // AC1：画像正文快照（面板可见文本；非记忆原文/ID），供 diag 验证与现场排查
             diag('profile/inject', {
               turn: payload.turn, step: payload.step, session: sid,
-              userChars: built.user?.text.length ?? 0,
-              projectChars: built.project?.text.length ?? 0,
+              userChars: built.user?.bodyChars ?? 0,
+              projectChars: built.project?.bodyChars ?? 0,
               totalChars: built.contentChars, digest: built.digest,
-              user: built.user?.text ?? null, project: built.project?.text ?? null,
+              // #212：diag user/project 字段=Markdown 列表（含 "- 主题："）
+              user: built.user?.markdown ?? null, project: built.project?.markdown ?? null,
             })
           }
         }
