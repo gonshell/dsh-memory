@@ -1221,7 +1221,7 @@ assert.equal(validateExtraction({ memories: [{ text: '太短', kind: 'semantic',
 assert.equal(validateExtraction({ memories: [{ text: '这是一条足够长的记忆内容', kind: 'summary', value: 0.5, reason: 'r' }] }), null, 'T86: kind 不在枚举拒绝')
 assert.equal(validateExtraction({ memories: [{ text: '这是一条足够长的记忆内容', kind: 'semantic', value: 1.5, reason: 'r' }] }), null, 'T86: value>1 拒绝')
 assert.equal(validateExtraction({ memories: [{ text: '这是一条足够长的记忆内容', kind: 'semantic', value: 0.5, reason: '' }] }), null, 'T86: reason 空拒绝')
-const okExtract = validateExtraction({ memories: [{ text: '项目决定使用 SQLite 存储记忆，因为零依赖', kind: 'semantic', value: 0.8, reason: '明确决策且长期有效' }] })
+const okExtract = validateExtraction({ memories: [{ text: '项目决定使用 SQLite 存储记忆，因为零依赖。', kind: 'semantic', value: 0.8, reason: '明确决策且长期有效' }] })
 assert.ok(okExtract && okExtract.length === 1 && okExtract[0].value === 0.8, 'T86: 合法输出通过')
 assert.equal(shouldExtractWithLlm({ human: '继续' }), false, 'T63: <10 字跳过 LLM')
 assert.equal(shouldExtractWithLlm({ human: '这里开始操作禅道产品，考虑建项目逐步迭代', assistant: '好的，按项目逐步推进。' }), true, 'T63: >=10 字调用 LLM')

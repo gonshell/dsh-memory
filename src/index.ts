@@ -425,7 +425,7 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
 
 // Re-export pure helpers for testing (no default export; loader still sees
 // apply/name/inject on the namespace, so inject metadata stays intact).
-export { sanitizeText, blocksToText } from './capture.ts'
+export { sanitizeText, blocksToText, registerCapture } from './capture.ts'
 export { extractCandidates, scoreValue, reconstructabilityReason } from './extract.ts'
 export { noiseGate, looksLikeInstruction, looksLikeStatement, looksLikeQuestion } from './noise.ts'
 export { MemoryService, wrapUntrusted, wrapUntrustedIndex } from './service.ts'
@@ -460,7 +460,7 @@ export { resolveConsolidateEnabled, resolveExtractMode, llmRuntimeState } from '
 export { decompressZstdFrames } from './history.ts'
 export { selectProfileItemInput, selectOtherCandidates, buildProfileItemsInput, profileItemsDigest, validateProfileItems, mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots, profileItemsEmptyState, sanitizeProfileItems, ITEM_GROUPS, PROFILE_ITEM_LIMIT, PROFILE_ITEMS_SYSTEM, PROFILE_ITEMS_PROMPT_VERSION, profileItemsTimeoutMs, mergeManualOverrides } from './profile-items.ts'
 export { validateProfileEdit } from './rpc.ts'
-export { EXTRACT_SYSTEM, validateExtraction, shouldExtractWithLlm, buildExtractInput, extractTurnMemories, toCandidates } from './llm-extract.ts'
+export { EXTRACT_SYSTEM, validateExtraction, shouldExtractWithLlm, buildExtractInput, extractTurnMemories, toCandidates, memoryTextCompleteness, isCompleteMemoryText } from './llm-extract.ts'
 export { createMemoryRemoteInfo } from './typert-spec.ts'
 export { registerHttpRoutes, HTTP_ENDPOINTS } from './http.ts'
 

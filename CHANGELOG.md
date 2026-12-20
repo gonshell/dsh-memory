@@ -4,6 +4,16 @@
 
 ---
 
+## v0.16.13 (2026-12-20) — #216 抽取文本完整性 + 输入边界回归
+
+- **输出完整性校验（第 5 条）**：`memoryTextCompleteness`/`isCompleteMemoryText`——不得以闭括号/分隔标点开头；括号计数配对；不得以的/和/或/及/等/（结尾；必须以。！？结尾（允许尾引号）。失败项**单项丢弃** + `diag extract/drop-incomplete`，不整批失败；结构非法项仍按原契约 fallback。
+- **输入边界（T66）**：核对真实 DSH 事件形状并补回归：抽取只取 user/message text（source=user）+ assistant/message text；tool-call 参数、tool/result 输出、reasoning 均不进入 turn/LLM 输入（T66 锁定）。
+- **prompt**：增补「完整陈述句/不截取半句/不把工具参数输出当素材」。
+- **#34**：不自动删除（保留证据）；新抽取不再产生同类碎片；已有记录可由噪声识别/人工处理。
+- **测试**：新增 `test/extract-216.mjs`（T65 完整性/T66 边界/混合项/全无效）；smoke 合法样例补句末标点；全量 test:all 通过。
+
+---
+
 ## v0.16.12 (2026-12-20) — #215 工作区列表唯一来源（DSH Workspace 实体）
 
 - **根因**：`getProfile` 用记忆 `scope_key`（project/cwd/repo）+ sessions cwd + `~/.dsh/workspace/*` 反推工作区，临时 cwd 成为伪工作区（40 vs DSH 8）；`normalizeWorkspaceKey` 仅裁剪尾斜杠。

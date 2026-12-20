@@ -41,9 +41,34 @@ export const EXTRACT_SYSTEM = `你负责判断一轮对话里有没有值得长�
 【输出】只输出 JSON，不要 markdown 代码块：
 {"memories":[{"text":"去个人化的事实陈述","kind":"preference|semantic|lesson","value":0.0-1.0,"reason":"为什么值得记"}]}
 没有则输出 {"memories":[]}
-最多 3 条，宁缺毋滥。`
+最多 3 条，宁缺毋滥。
+每条 text 必须是完整陈述句（含句末标点），不得截取半句，也不得把工具参数/输出当素材。`
 
 const KINDS: ReadonlySet<string> = new Set(['preference', 'semantic', 'lesson'])
+
+/**
+ * #216 / DSH-18 §2.13.2 第 5 条：文本完整性。返回 null=完整，否则返回原因。
+ * 规则：不得以闭括号/分隔标点开头；括号必须配对；不得以的/和/或/及/等/（结尾；
+ * 必须以完整句尾（。！？）结束（可带尾引号）。
+ */
+export function memoryTextCompleteness(text: string): string | null {
+  const t = (text ?? '').trim()
+  if (!t) return 'empty'
+  if (/^[）)\]}，、；;,]/.test(t)) return 'starts-with-closing-punctuation'
+  const pairs: [string, string][] = [['（', '）'], ['(', ')'], ['[', ']'], ['{', '}']]
+  const count = (ch: string) => [...t].filter((c) => c === ch).length
+  for (const [open, close] of pairs) {
+    if (count(open) !== count(close)) return 'unbalanced-brackets'
+  }
+  if (/[的和或及等（(]$/.test(t)) return 'ends-with-fragment'
+  const ending = t.replace(/[\s"'”’」』]+$/u, '')
+  if (!/[。！？]$/.test(ending)) return 'missing-sentence-ending'
+  return null
+}
+
+export function isCompleteMemoryText(text: string): boolean {
+  return memoryTextCompleteness(text) === null
+}
 
 /**
  * 成本控制：用户消息 <10 字（"继续"/"好"）、该轮无用户文本、或纯工具轮（助手无可见文本）
@@ -66,7 +91,8 @@ export function validateExtraction(obj: Record<string, unknown>): ExtractedMemor
   if (!Array.isArray(list)) return null
   if (list.length > 3) return null
   const out: ExtractedMemory[] = []
-  for (const item of list) {
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i]
     if (!item || typeof item !== 'object') return null
     const m = item as Record<string, unknown>
     const text = typeof m.text === 'string' ? m.text.trim() : ''
@@ -78,6 +104,12 @@ export function validateExtraction(obj: Record<string, unknown>): ExtractedMemor
     if (!Number.isFinite(value) || value < 0 || value > 1) return null
     const reason = typeof m.reason === 'string' ? m.reason.trim() : ''
     if (!reason) return null
+    // #216：第 5 条完整性——失败项丢弃，不影响同批其它项（不整批失败）
+    const bad = memoryTextCompleteness(text)
+    if (bad) {
+      diag('extract/drop-incomplete', { index: i, reason: bad, kind, length: len })
+      continue
+    }
     out.push({ text, kind: kind as ExtractedKind, value, reason })
   }
   return out
