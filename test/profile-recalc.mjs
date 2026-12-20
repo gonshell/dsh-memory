@@ -32,8 +32,17 @@ const makeLlm = (resolveItems) => {
   return { llm, state }
 }
 const fakeCtx = (llm) => ({ reflect: { provide: () => () => {} }, get: (n) => n === 'llm' ? llm : n === 'agentDefaultModel' ? { currentSelection: () => ({ provider: 'fake-provider', model: 'fake-model' }) } : undefined })
-const makeRemote = (store, llm, sessions) => new M.MemoryRemote(fakeCtx(llm), store, new M.MemoryService(store, M.DEFAULT_OPTIONS), sessions,
-  () => ({ enabled: true, provider: 'fake-provider', model: 'fake-model', timeoutMs: 5000 }))
+const makeRemote = (store, llm, sessions) => {
+  const list = sessions?.list?.() ?? []
+  const paths = [...new Set(list.map((s) => s.header?.cwd).filter(Boolean))]
+  const ctx = fakeCtx(llm)
+  const origGet = ctx.get
+  ctx.get = (n) => n === 'workspaceRegistry'
+    ? { list: () => paths.map((p, i) => ({ id: `w${i}`, path: p, title: p.split('/').filter(Boolean).pop() ?? p })) }
+    : origGet(n)
+  return new M.MemoryRemote(ctx, store, new M.MemoryService(store, M.DEFAULT_OPTIONS), sessions,
+    () => ({ enabled: true, provider: 'fake-provider', model: 'fake-model', timeoutMs: 5000 }))
+}
 const itemsFromPrompt = (opts) => {
   const ids = String(opts.messages?.[0]?.content?.[0]?.text ?? '').match(/\[(\d+)\]/g)?.map((x) => Number(x.slice(1, -1))) ?? []
   return { items: [{ topic: '部署约定', value: 'Docker Compose 部署', group: 'other', evidence_ids: ids.length ? [ids[0]] : [], confidence: 'strong' }] }
@@ -203,7 +212,7 @@ const seedProject = (store, scopeKey = '/workspace') => [
   const store = M.openStore(join(root, 'contract.db'))
   seedProject(store)
   const { llm } = makeLlm((opts) => itemsFromPrompt(opts))
-  const remote = makeRemote(store, llm, { list: () => [] })
+  const remote = makeRemote(store, llm, { list: () => [{ id: 'wc', header: { cwd: '/workspace' } }] })
   const prof = remote.getProfile()
   const recalc = await remote.recalcProfile()
   const info = M.createMemoryRemoteInfo()

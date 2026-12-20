@@ -610,6 +610,32 @@ export class MemoryRemote extends TypertRemoteService {
     return this.store.getConsolidationConfig()
   }
 
+  /**
+   * #215（DSH-18 §3.1.1）：工作区列表唯一来源 = DSH WorkspaceRegistry 实体。
+   * 返回 null 表示当前环境无 workspaceRegistry（非 DSH Web/未注入），列表应为空而非用 scope_key 反推。
+   */
+  private dshWorkspaceList(): { path: string; name: string }[] | null {
+    try {
+      const reg = (this.ctx as unknown as { get?: (n: string) => unknown }).get?.('workspaceRegistry') as { list?: () => unknown[] } | undefined
+      if (!reg || typeof reg.list !== 'function') return null
+      let raw: unknown[]
+      try { raw = reg.list() } catch { return [] }
+      if (!Array.isArray(raw)) return []
+      const seen = new Set<string>()
+      const out: { path: string; name: string }[] = []
+      for (const w of raw) {
+        const ent = w as { path?: unknown; title?: unknown } | null
+        if (!ent || typeof ent.path !== 'string' || !ent.path) continue
+        const p = normalizeWorkspaceKey(ent.path)
+        if (!p || seen.has(p)) continue
+        seen.add(p)
+        const title = typeof ent.title === 'string' && ent.title.trim() ? ent.title.trim() : undefined
+        out.push({ path: p, name: title ?? p.split('/').filter(Boolean).pop() ?? p })
+      }
+      return out
+    } catch { return null }
+  }
+
   /** T48 (SPEC §2.2~2.5): aggregate user+project profile from active memories. */
   getProfile(): Profile & {
     paragraph: string; noiseSamples: { id: number; text: string; at: number }[]
@@ -635,10 +661,15 @@ export class MemoryRemote extends TypertRemoteService {
       list.push(r)
       byWs.set(key, list)
     }
+    // #215：工作区列表/投影只来自 DSH WorkspaceRegistry；scope_key 仅用于归属记忆
+    const wsList = this.dshWorkspaceList()
+    const workspaceKeys = wsList ? new Set(wsList.map((w) => w.path)) : null
+    const wsNameByKey = new Map((wsList ?? []).map((w) => [w.path, w.name]))
     const projects = [...byWs.entries()]
+      .filter(([scopeKey]) => !workspaceKeys || workspaceKeys.has(scopeKey))
       .sort((a, b) => Math.max(...b[1].map((x) => x.updated_at)) - Math.max(...a[1].map((x) => x.updated_at)))
       .map(([scopeKey, list]) => {
-        const name = scopeKey.split('/').filter(Boolean).pop() ?? scopeKey
+        const name = wsNameByKey.get(scopeKey) ?? scopeKey.split('/').filter(Boolean).pop() ?? scopeKey
         const anchored = list.filter((r) => r.anchor_file).length
         // #77：项目槽位复用 projectDescSource（tech_stack 多值聚合 / known_pit 取 lesson 概括），
         // 不再用「取第一条后 slice(0,40)」的降级实现；展示用中文槽位名。
@@ -660,58 +691,32 @@ export class MemoryRemote extends TypertRemoteService {
     const noiseSamples = this.store.db
       .prepare('SELECT id, text, at FROM noise_samples ORDER BY at DESC LIMIT 20')
       .all() as { id: number; text: string; at: number }[]
-    // T63 空态改进（用户反馈）：当前工作区是真实数据（最近会话的 header.cwd）——
-    // 项目记忆为 0 时，空态展示真实的工作区信息而非示例假数据。
+    // #215：工作区列表唯一来源 = DSH WorkspaceRegistry 实体（与 DSH Web 一致）。
+    // scope_key 只用于归属记忆；session 的临时 cwd、目录扫描都不得新增工作区。
+    let sessionList: { header?: { cwd?: string }; id?: string }[] = []
+    try {
+      sessionList = (this.sessions as unknown as { list?: () => { header?: { cwd?: string }; id?: string }[] })?.list?.() ?? []
+    } catch { /* fail-open */ }
+    let latestCwd: string | undefined
+    for (let i = sessionList.length - 1; i >= 0; i--) {
+      const cwd = sessionList[i]?.header?.cwd
+      if (cwd) { latestCwd = cwd; break }
+    }
     let currentWorkspace: { path: string; name: string } | null = null
-    try {
-      const list = (this.sessions as unknown as { list?: () => { header?: { cwd?: string }; id?: string }[] })?.list?.() ?? []
-      for (let i = list.length - 1; i >= 0; i--) {
-        const cwd = list[i].header?.cwd
-        if (cwd) {
-          currentWorkspace = { path: cwd, name: cwd.split('/').filter(Boolean).pop() ?? cwd }
-          break
-        }
-      }
-    } catch { /* fail-open */ }
-    // #205：工作区全集 = 记忆项目 ∪ sessions header cwd；无记忆也列出（UI 显示「暂无记忆」）
-    const workspaces: { path: string; name: string; memories: number; latestAt: number }[] = []
-    const seenWorkspace = new Set<string>()
-    for (const [key, list] of byWs) {
-      const p = normalizeWorkspaceKey(key) ?? key
-      seenWorkspace.add(p)
-      workspaces.push({
-        path: p, name: p.split('/').filter(Boolean).pop() ?? p, memories: list.length,
-        latestAt: list.reduce((n, r) => Math.max(n, r.updated_at), 0),
-      })
+    if (wsList && latestCwd) {
+      const p = normalizeWorkspaceKey(latestCwd)
+      const hit = wsList.find((w) => w.path === p)
+      if (hit) currentWorkspace = { path: hit.path, name: hit.name }
     }
-    try {
-      const list = (this.sessions as unknown as { list?: () => { header?: { cwd?: string }; id?: string }[] })?.list?.() ?? []
-      for (const s of list) {
-        const cwd = s.header?.cwd
-        if (!cwd) continue
-        const p = normalizeWorkspaceKey(cwd)
-        if (!p || seenWorkspace.has(p)) continue
-        seenWorkspace.add(p)
-        workspaces.push({ path: p, name: p.split('/').filter(Boolean).pop() ?? p, memories: 0, latestAt: 0 })
-      }
-    } catch { /* fail-open */ }
-    // #205：~/.dsh/workspace 下的全部工作区也列入（无记忆时 UI 显示「暂无记忆」）
-    try {
-      const wsRoot = join(homedir(), '.dsh', 'workspace')
-      for (const e of readdirSync(wsRoot, { withFileTypes: true })) {
-        if (!e.isDirectory()) continue
-        const p = join(wsRoot, e.name)
-        const key = normalizeWorkspaceKey(p)
-        if (!key || seenWorkspace.has(key)) continue
-        seenWorkspace.add(key)
-        workspaces.push({ path: key, name: e.name, memories: 0, latestAt: 0 })
-      }
-    } catch { /* fail-open */ }
-    if (currentWorkspace && !seenWorkspace.has(currentWorkspace.path)) {
-      workspaces.push({ path: currentWorkspace.path, name: currentWorkspace.name, memories: 0, latestAt: 0 })
-    }
-    workspaces.sort((a, b) => b.memories - a.memories || b.latestAt - a.latestAt || a.path.localeCompare(b.path))
-
+    const workspaces: { path: string; name: string; memories: number; latestAt: number }[] = wsList
+      ? wsList.map((w) => {
+          const list = byWs.get(w.path) ?? []
+          return {
+            path: w.path, name: w.name, memories: list.length,
+            latestAt: list.reduce((n, r) => Math.max(n, r.updated_at), 0),
+          }
+        })
+      : []
     // T72（DSH-18 §2.4）: 描述段——缓存指纹一致用 LLM 结果，否则模板（首屏不阻塞 LLM）。
     const userSlots = this.applySlotOverrides(profile.user)
     const labels: ProfileLabel[] = userSlots.map((p) => ({

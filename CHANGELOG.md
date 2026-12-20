@@ -4,6 +4,17 @@
 
 ---
 
+## v0.16.12 (2026-12-20) — #215 工作区列表唯一来源（DSH Workspace 实体）
+
+- **根因**：`getProfile` 用记忆 `scope_key`（project/cwd/repo）+ sessions cwd + `~/.dsh/workspace/*` 反推工作区，临时 cwd 成为伪工作区（40 vs DSH 8）；`normalizeWorkspaceKey` 仅裁剪尾斜杠。
+- **修复**：工作区列表只来自 DSH `WorkspaceRegistry.list()`（path/title，保持 DSH 顺序，空工作区保留 memories=0）；scope_key 仅用于归属记忆/计数（不匹配的临时目录/未归类不产生工作区与项目卡）；`projects` 在 registry 可用时只保留 Workspace 内项目。
+- **路径归一化**：绝对路径 → 去尾斜杠 → 去 `.`/`..` → realpath 解析符号链接；`/ws`、`/ws/`、symlink 合并。
+- **currentWorkspace**：最新会话 cwd 必须匹配某 Workspace 才返回，否则 null（临时 cwd 不成工作区）。
+- **无 registry 回退**：`workspaces=[]`、`currentWorkspace=null`，不再反推；`projects` 旧口径仅兼容 API。
+- **测试**：新增 `test/workspace-list.mjs`（总数/无临时/路径合并/空态/稳定/currentWorkspace/无 registry）；`profile-recalc` fake registry；全量 test:all 通过。
+
+---
+
 ## v0.16.11 (2026-12-14) — #213 补充：三写入方法统一自动创建 + 只读失败返回 UI
 
 - **统一自动创建**：`setLlmRoute`/`setLlmConsolidate`/`setExtractMode` 在 profile patch 无 dsh-memory 条目时都会用 `createDshMemoryEntryPatchText` 创建覆盖条目（重述当前生效 config + 本次字段）；不再 `return ok:false` 让用户「检查插件安装」。

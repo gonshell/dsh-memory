@@ -5,6 +5,8 @@
  * 候选池（profile-items.ts）对「6 槽位/项目槽位」必须使用同一口径，避免
  * 「UI 显示的候选」与「归纳/注入用的候选」是两批数据。
  */
+import { realpathSync } from 'node:fs'
+import { resolve } from 'node:path'
 import type { MemoryRow } from './store.ts'
 import type { ProfileLabel } from './profile-llm.ts'
 import { renderProjectParagraph } from './profile.ts'
@@ -19,8 +21,14 @@ export function normalizeWorkspaceKey(path: string | undefined | null): string |
   if (!path) return undefined
   const p = String(path).trim()
   if (!p) return undefined
-  const trimmed = p.replace(/\/+$/, '')
-  return trimmed || '/'
+  let q = p.replace(/\/+$/, '') || '/'
+  // #215：绝对路径 → 去尾斜杠 → 词法归一 → 解析符号链接（同一目录多种写法合并）
+  if (q.startsWith('/')) {
+    try { q = resolve(q) } catch { /* keep trimmed */ }
+    try { q = realpathSync(q) } catch { /* 不存在/无权限：保留词法归一结果 */ }
+    q = q.replace(/\/+$/, '') || '/'
+  }
+  return q
 }
 
 /** 判断单行是否属于指定项目（同 scope_key 的 project/cwd/repo）。 */
