@@ -215,6 +215,7 @@ textarea.edit{width:100%;min-height:64px;font:inherit;font-size:13px;padding:9px
         <div id="projList"></div>
         <!-- AI 模型设置（认知最下方，折叠） -->
         <div id="llmSetting"></div>
+        <div id="ctxCard"></div>
       </div>
       <p class="note">画像由记忆自动聚合（6 个固定槽位）。「待确定」表示只有单条证据或有矛盾，点击可确认。</p>
     </div>
@@ -813,17 +814,29 @@ function buildDescFallback(slots){
 
 /* 规格 §2.14.1：画像项渲染（分组 + other 组 + 8 项上限 + 就地展开） */
 const PROFILE_LIMIT = 8;
-let profileExpanded = false;
+let profileOpenGroups = new Set();      // §2.17 分组默认折叠
+
+/* §2.15 用户画像 4 类 */
+const USER_GROUPS = { tone:'沟通风格', deliverable:'交付要求', workflow:'协作规则', tooling:'工具偏好' };
+/* §2.15 项目画像 5 类 */
+const PROJECT_GROUPS = { build:'搭建与测试', standard:'编码标准', arch:'架构决策', convention:'约定与集成', pitfall:'已知陷阱' };
+/* 旧 6 槽位 → 新 group 兼容映射（§2.15.3） */
+const SLOT_GROUP_MAP = { lang:'tone', style:'tone', avoid:'tone', pkg_mgr:'tooling', test_fw:'tooling', formatter:'tooling', other:'deliverable' };
+
+function groupOf(it, scope){
+  const g = it.group || it.k || 'tone';
+  if(scope==='project') return PROJECT_GROUPS[g] ? g : (g==='tech_stack'?'arch': g==='known_pit'?'pitfall' : 'arch');
+  return SLOT_GROUP_MAP[g] || (USER_GROUPS[g] ? g : 'deliverable');
+}
+
 function renderProfileItems(items, scope){
   if(!items || !items.length) return '<div class="note">还没有足够的画像（记忆满 3 条后开始归纳）</div>';
-  // 排序：手改项优先 → strong → 证据数
-  const ranked=[...items].sort((a,b)=>{
-    const ca=(a.source==='manual'?2:0)+(a.confidence==='strong'?1:0);
-    const cb=(b.source==='manual'?2:0)+(b.confidence==='strong'?1:0);
-    if(ca!==cb) return cb-ca;
-    return (b.evidence?.length||0)-(a.evidence?.length||0);
-  });
-
+  const groups = scope==='project' ? PROJECT_GROUPS : USER_GROUPS;
+  const byG = {};
+  for(const it of items){
+    const g = groupOf(it, scope);
+    (byG[g]=byG[g]||[]).push(it);
+  }
   const row = (it) => {
     const manual = it.source==='manual';
     const weak = it.confidence==='weak';
@@ -838,16 +851,17 @@ function renderProfileItems(items, scope){
       ${weak&&!manual?`<button class="btn ghost" onclick="ignoreProfileItem('${esc(it.topic||'')}')">忽略</button>`:''}
     </div>`;
   };
-
-  const shown = profileExpanded ? ranked : ranked.slice(0, PROFILE_LIMIT);
-  const hidden = ranked.length - shown.length;
-  let html = shown.map(row).join('');
-  if(hidden>0 || profileExpanded){
-    html += `<div style="padding:6px 0 2px"><button class="btn ghost" onclick="toggleProfileExpand()">${
-      profileExpanded ? '收起' : `还有 ${hidden} 项 ▸`}</button></div>`;
+  let html='';
+  for(const [g,label] of Object.entries(groups)){
+    const list = byG[g];
+    if(!list || !list.length) continue;          // 空组不显示
+    const open = profileOpenGroups.has(g);
+    html += `<div class="pgroup" style="cursor:pointer" onclick="toggleProfileGroup('${g}')">${open?'▾':'▸'} ${label}（${list.length} 项）</div>`;
+    if(open) html += list.map(row).join('');
   }
   return html;
 }
+function toggleProfileGroup(g){ profileOpenGroups.has(g)?profileOpenGroups.delete(g):profileOpenGroups.add(g); renderCog(); }
 function editProfileItem(topic){ toast('编辑「'+topic+'」：修改后立即生效，参与注入'); }
 function toggleProfileExpand(){ profileExpanded = !profileExpanded; renderCog(); }
 function ignoreProfileItem(k){
@@ -880,6 +894,39 @@ function getUserProfileItems(){
   return merged;
 }
 
+/* §2.16 会话级上下文 */
+const CONTEXT = { focus:'正在排查 FTS 查询语法报错；在对比 SQLite FTS5 与全文索引方案', progress:'已修 #213（配置自动创建）；下一步修 #217（描述段长度校验）', updated:'21:30', editing:false };
+function renderContext(){
+  const host=document.getElementById('ctxCard');
+  if(!host) return;
+  if(!CONTEXT.focus && !CONTEXT.progress){ host.innerHTML=''; return; }
+  if(CONTEXT.editing){
+    host.innerHTML=`<div class="card"><div class="card-h">当前上下文（仅当前会话）<span class="meta">${CONTEXT.updated}</span></div>
+      <div class="card-b">
+        <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px"><span class="sk" style="width:44px">关注</span>
+          <input id="ctxFocus" type="text" value="${esc(CONTEXT.focus)}" style="flex:1;font-size:12.5px;padding:4px 7px"></div>
+        <div style="display:flex;gap:6px;align-items:center"><span class="sk" style="width:44px">进展</span>
+          <input id="ctxProg" type="text" value="${esc(CONTEXT.progress)}" style="flex:1;font-size:12.5px;padding:4px 7px"></div>
+        <div class="acts"><button class="btn primary sm" onclick="saveContext()">保存</button>
+          <button class="btn sm" onclick="cancelContext()">取消</button></div>
+      </div></div>`;
+    return;
+  }
+  host.innerHTML=`<div class="card"><div class="card-h">当前上下文（仅当前会话）<span class="meta">${CONTEXT.updated}</span></div>
+    <div class="card-b">
+      <div class="slotrow"><span class="sk" style="width:44px">关注</span><span class="sv" style="font-weight:400">${esc(CONTEXT.focus)}</span></div>
+      <div class="slotrow"><span class="sk" style="width:44px">进展</span><span class="sv" style="font-weight:400">${esc(CONTEXT.progress)}</span></div>
+      <div class="acts"><button class="btn ghost" onclick="editContext()">编辑</button></div>
+    </div></div>`;
+}
+function editContext(){ CONTEXT.editing=true; renderContext(); }
+function cancelContext(){ CONTEXT.editing=false; renderContext(); }
+function saveContext(){
+  const f=document.getElementById('ctxFocus'), p=document.getElementById('ctxProg');
+  CONTEXT.focus=f?f.value:CONTEXT.focus; CONTEXT.progress=p?p.value:CONTEXT.progress;
+  CONTEXT.editing=false; renderContext(); toast('已保存当前上下文（新会话自动重置）');
+}
+
 function renderCog(){
   const slots=buildUserProfile();
   const strong=slots.filter(s=>s.confidence==='strong').length;
@@ -902,6 +949,7 @@ function renderCog(){
   // ===== 项目画像（多项目，依次向下排列）=====
   renderProjects();
   renderLlmSetting();
+  renderContext();
 }
 
 /* 规格 §3：项目 = DSH Workspace；多项目按最近使用倒序 */

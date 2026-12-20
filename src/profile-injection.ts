@@ -3,17 +3,21 @@
  *
  * 约束：
  * - 只用同步 DB 读 + 纯函数（agent/pre-step 钩子禁止 LLM/阻塞 IO，规则 4）；
- * - 用户画像 ≤ userProfileBudgetChars、项目画像 ≤ projectProfileBudgetChars（默认 120/120）；
+ * - 用户/项目画像 ≤ 256 字（#217）、当前上下文 ≤ 120 字（T103），画像合计 ≤ 632；索引 1200 不变；
  * - 项目画像只取「当前工作区那一个」scope_key（AC3），无数据不注入；
- * - 文本按「；」整句截断（T94），绝不残句；
+ * - 内层 Markdown 列表（#212）+ 4/5 类 ### 分组（T102）；按条/整行截断，绝不切半句；
  * - 注入外层由 wrapUntrustedProfile 做 untrusted 包装（规则 5 / AC6）。
  */
 import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import type { MemoryStore } from './store.ts'
-import { aggregateProfile, applySlotOverrides, renderItemsParagraph, renderProfileParagraph, renderProjectParagraph } from './profile.ts'
+import { aggregateProfile, applySlotOverrides, renderItemsParagraph, renderProfileParagraph } from './profile.ts'
 import { computeProjectProfile, normalizeWorkspaceKey, profileMemorySnippets, projectRowsForKey } from './profile-source.ts'
-import { selectProfileItemInput, profileItemsDigest, fallbackItemsFromSlots, mergeManualOverrides, rankAndCapProfileItems, sanitizeProfileItems, type ProfileItem } from './profile-items.ts'
+import {
+  selectProfileItemInput, profileItemsDigest, fallbackItemsFromSlots, mergeManualOverrides,
+  rankAndCapProfileItems, sanitizeProfileItems, normalizeItemGroup, groupLabel,
+  USER_GROUP_ORDER, PROJECT_GROUP_ORDER, defaultTopic, type ProfileItem,
+} from './profile-items.ts'
 export { normalizeWorkspaceKey } from './profile-source.ts'
 import {
   profileDigest, profileDescCacheValid, validateProfileParagraph, type ProfileLabel,
@@ -29,8 +33,14 @@ export const PROFILE_WRAPPER_HEADER =
   '<profile>\n'
 export const PROFILE_WRAPPER_FOOTER = '\n</profile>'
 
+/** #217 / T103（DSH-18 §2.16.6）：预算——user 256 + project 256 + context 120 = 632；索引 1200 → 总 1832。 */
+export const PROFILE_USER_MAX_CHARS = 256
+export const PROFILE_PROJECT_MAX_CHARS = 256
+export const CONTEXT_BUDGET_CHARS = 120
+export const PROFILE_TOTAL_BUDGET_CHARS = PROFILE_USER_MAX_CHARS + PROFILE_PROJECT_MAX_CHARS + CONTEXT_BUDGET_CHARS
+
 export interface InjectedProfileBlock {
-  /** #212：Markdown 内层文本（## 标题 + - topic：value；兼容旧 text 字段） */
+  /** Markdown 内层文本（## 标题 + ### 分组 + - topic：value） */
   text: string
   markdown: string
   items: ProfileItem[]
@@ -42,45 +52,72 @@ export interface InjectedProfileBlock {
 export interface BuiltProfileInjection {
   user?: InjectedProfileBlock
   project?: InjectedProfileBlock & { name: string }
-  /** 内容字符数（用户+项目，不含标题/wrapper；#212：合计 ≤600） */
+  /** T103：当前上下文（会话级，第三个 ## 小节） */
+  context?: InjectedProfileBlock
+  /** 内容字符数（用户+项目+上下文，不含 ## 标题/wrapper） */
   contentChars: number
-  /** 变化指纹（用户 Markdown + 项目 Markdown + scope；AC7） */
+  /** 变化指纹（用户/项目/上下文 Markdown + scope；AC7） */
   digest: string
 }
 
-/** #212：单轮画像内容总预算（user+project 合计 600；索引 1200 不变，总 1800）。 */
-export const PROFILE_TOTAL_BUDGET_CHARS = 600
-
 function itemLine(it: ProfileItem): string {
-  return `- ${it.topic}：${it.value}${it.confidence === 'weak' ? '（待确认）' : ''}`
-}
-
-/** 转义后的整行（预算按转义后长度计，保证不超）。 */
-function escapedItemLine(it: ProfileItem): string {
   return `- ${escapeUnsafeText(it.topic)}：${escapeUnsafeText(it.value)}${it.confidence === 'weak' ? '（待确认）' : ''}`
 }
 
-/** #212：按条预算——整条保留/整条移除，绝不切半句。 */
-function selectItemsForBudget(items: ProfileItem[], budget: number): { items: ProfileItem[]; bodyChars: number } {
+function headingLine(group: string): string {
+  return `### ${escapeUnsafeText(groupLabel(group))}`
+}
+
+/** 按条/整行预算：整条保留或整条移除，绝不切半句；分组标题计入预算（首次出现该组时）。 */
+function selectGroupedForBudget(items: ProfileItem[], order: readonly string[], budget: number, kind: 'user' | 'project' = 'user'): { items: ProfileItem[]; bodyChars: number } {
   const selected: ProfileItem[] = []
+  const seenGroups = new Set<string>()
   let bodyChars = 0
   for (const it of items) {
-    const len = [...escapedItemLine(it)].length
-    if (bodyChars + len > budget) break
-    selected.push(it); bodyChars += len
+    const g = normalizeItemGroup(it.group, kind)
+    const cost = [...itemLine(it)].length + (seenGroups.has(g) ? 0 : [...headingLine(g)].length + 1)
+    if (bodyChars + cost > budget) break
+    seenGroups.add(g)
+    bodyChars += cost
+    selected.push(it)
   }
   return { items: selected, bodyChars }
+}
+
+/** 分组 Markdown：## 标题 + ### 分组（空组不输出）+ - topic：value；用户/项目顺序由 order 决定。 */
+function groupedMarkdown(title: string, items: ProfileItem[], order: readonly string[], kind: 'user' | 'project' = 'user'): string {
+  const lines = [title]
+  const byGroup = new Map<string, ProfileItem[]>()
+  for (const it of items) {
+    const g = normalizeItemGroup(it.group, kind)
+    const list = byGroup.get(g) ?? []
+    list.push(it); byGroup.set(g, list)
+  }
+  const ordered = [...order, ...[...byGroup.keys()].filter((g) => !(order as readonly string[]).includes(g))]
+  for (const g of ordered) {
+    const list = byGroup.get(g)
+    if (!list?.length) continue
+    lines.push(headingLine(g))
+    for (const it of list) lines.push(itemLine(it))
+  }
+  return lines.join('\n')
 }
 
 function digestText(text: string): string {
   return createHash('sha256').update(text).digest('hex').slice(0, 16)
 }
 
-/** 用户画像注入块（#212：Markdown 列表，按条预算；手改正常入列，weak 行末（待确认））。 */
+function ignoredMatcher(store: MemoryStore): (slotKey: string) => boolean {
+  const igs = store.ignoredSlots()
+  return (k: string) => igs.includes(k) || igs.includes(normalizeItemGroup(k, 'user'))
+}
+
+/** 用户画像注入块（T102：4 类 ### 分组；手改正常入列；weak 行末（待确认））。 */
 export function buildUserProfileText(store: MemoryStore, budgetChars: number): InjectedProfileBlock | null {
   const ignoredIds = new Set(store.ignoredMemoryIds())
   const rows = store.activeMemories().filter((m) => !m.noise && !ignoredIds.has(m.id))
-  const profile = aggregateProfile(rows, (slotKey) => store.ignoredSlots().includes(slotKey))
+  const ignored = ignoredMatcher(store)
+  const profile = aggregateProfile(rows, ignored)
   const slots = applySlotOverrides(profile.user, store.profileOverrides())
   const labels: ProfileLabel[] = slots.map((p) => ({
     slot_key: p.slot_key, name: p.name, value: p.value, evidence: p.evidence.length, confidence: p.confidence,
@@ -92,23 +129,24 @@ export function buildUserProfileText(store: MemoryStore, budgetChars: number): I
   const cachedItems = store.getProfileItemsCache('user', '')
   let base: ProfileItem[]
   if (cachedItems && cachedItems.digest === itemsDigest) {
-    try { base = sanitizeProfileItems(JSON.parse(cachedItems.items_json) as ProfileItem[]) } catch { base = fallbackItemsFromSlots(rows, (k) => store.ignoredSlots().includes(k)) }
+    try { base = sanitizeProfileItems(JSON.parse(cachedItems.items_json) as ProfileItem[], 'user') } catch { base = fallbackItemsFromSlots(rows, ignored) }
   } else {
-    base = fallbackItemsFromSlots(rows, (k) => store.ignoredSlots().includes(k))
+    base = fallbackItemsFromSlots(rows, ignored)
   }
   const ignoredTopicsAll = store.ignoredTopics('user', '')
-  const items = rankAndCapProfileItems(mergeManualOverrides(base, store.profileOverrides()))
-    .filter((it) => !ignoredTopicsAll.some((g) => g.group_key === it.group && (g.topic === '' || g.topic === it.topic)))
-  const selected = selectItemsForBudget(items, budgetChars)
+  const items = rankAndCapProfileItems(mergeManualOverrides(base, store.profileOverrides(), 'user'))
+    .filter((it) => !ignoredTopicsAll.some((g) => normalizeItemGroup(g.group_key, 'user') === it.group && (g.topic === '' || g.topic === it.topic)))
+  const budget = Math.min(Math.max(20, budgetChars || PROFILE_USER_MAX_CHARS), PROFILE_USER_MAX_CHARS)
+  const selected = selectGroupedForBudget(items, USER_GROUP_ORDER, budget, 'user')
   if (!selected.items.length) return null
-  const markdown = `## 用户画像\n${selected.items.map(itemLine).join('\n')}`
+  const markdown = groupedMarkdown('## 用户画像', selected.items, USER_GROUP_ORDER, 'user')
   return {
     text: markdown, markdown, items: selected.items, bodyChars: selected.bodyChars,
     digest: digestText(markdown), labels,
   }
 }
 
-/** 项目画像注入块（#212：Markdown 列表；仅当前工作区，无数据返回 null，AC3）。 */
+/** 项目画像注入块（T102：5 类 ### 分组；仅当前工作区，无数据返回 null，AC3）。 */
 export function buildProjectProfileText(
   store: MemoryStore,
   scopeKey: string | undefined,
@@ -120,7 +158,6 @@ export function buildProjectProfileText(
   if (!rows.length) return null
   const computed = computeProjectProfile(rows, store.profileOverrides())
   const labels = computed.labels
-  const pits = computed.pits
   // #212：项目画像项——优先项目 items 缓存（与 getProfileItems 同 digest），否则 labels/pits 降级
   const covered = labels.map((l) => l.value).filter((v) => v && [...v].length >= 2)
   const inputRows = selectProfileItemInput(rows, undefined, covered)
@@ -128,54 +165,83 @@ export function buildProjectProfileText(
   const cachedItems = store.getProfileItemsCache('project', key)
   let base: ProfileItem[] | null = null
   if (cachedItems && cachedItems.digest === itemsDigest) {
-    try { base = sanitizeProfileItems(JSON.parse(cachedItems.items_json) as ProfileItem[]) } catch { base = null }
+    try { base = sanitizeProfileItems(JSON.parse(cachedItems.items_json) as ProfileItem[], 'project') } catch { base = null }
   }
   if (!base) {
     base = labels.map((l) => ({
-      topic: l.name, value: l.value, group: 'other' as const,
+      topic: l.name, value: l.value,
+      group: normalizeItemGroup(l.name === '技术栈' ? 'tech_stack' : l.name === '已知陷阱' ? 'known_pit' : l.name === '团队约定' ? 'convention' : 'other', 'project'),
       evidence_ids: (computed.labelEvidence[l.name] ?? []).slice(0, Math.max(1, l.evidence)),
       confidence: l.confidence, updated_at: Date.now(), source: 'llm' as const,
     }))
   }
   const ignoredTopics = store.ignoredTopics('project', key)
   const items = rankAndCapProfileItems(base)
-    .filter((it) => !ignoredTopics.some((g) => g.group_key === it.group && (g.topic === '' || g.topic === it.topic)))
-  const selected = selectItemsForBudget(items, budgetChars)
+    .filter((it) => !ignoredTopics.some((g) => normalizeItemGroup(g.group_key, 'project') === it.group && (g.topic === '' || g.topic === it.topic)))
+  const budget = Math.min(Math.max(20, budgetChars || PROFILE_PROJECT_MAX_CHARS), PROFILE_PROJECT_MAX_CHARS)
+  const selected = selectGroupedForBudget(items, PROJECT_GROUP_ORDER, budget, 'project')
   if (!selected.items.length) return null
   const name = basename(key) || key
-  const markdown = `## 项目画像 · ${name}\n${selected.items.map(itemLine).join('\n')}`
+  const markdown = groupedMarkdown(`## 项目画像 · ${escapeUnsafeText(name)}`, selected.items, PROJECT_GROUP_ORDER, 'project')
   return {
     text: markdown, markdown, items: selected.items, bodyChars: selected.bodyChars,
     digest: digestText(markdown), labels, name,
   }
 }
 
-/** 构建本次注入的用户/项目块；无任何可注入内容时返回 null。 */
-export function buildProfileInjection(
-  store: MemoryStore,
-  opts: { cwd?: string; userBudgetChars: number; projectBudgetChars: number },
-): BuiltProfileInjection | null {
-  const user = buildUserProfileText(store, opts.userBudgetChars)
-  // #212：单轮画像总预算 600（user 优先，剩余给 project）；不许任一块超各自配置
-  const remaining = Math.max(0, PROFILE_TOTAL_BUDGET_CHARS - (user?.bodyChars ?? 0))
-  const project = remaining > 0
-    ? buildProjectProfileText(store, opts.cwd, Math.min(opts.projectBudgetChars, remaining))
-    : null
-  if (!user && !project) return null
-  const scopeKey = normalizeWorkspaceKey(opts.cwd) ?? ''
-  const digest = digestText(`${user?.markdown ?? ''}|${project?.markdown ?? ''}|${scopeKey}`)
-  const contentChars = (user?.bodyChars ?? 0) + (project?.bodyChars ?? 0)
-  return { user: user ?? undefined, project: project ?? undefined, contentChars, digest }
+/** T103（DSH-18 §2.16.4）：当前上下文块——<profile> 内第三个 ## 小节；空则不输出；不进画像 digest。 */
+export function buildSessionContextText(store: MemoryStore, sessionId: string | undefined, budgetChars = CONTEXT_BUDGET_CHARS): InjectedProfileBlock | null {
+  const sid = String(sessionId ?? '').trim()
+  if (!sid) return null
+  const row = store.getSessionContext(sid)
+  if (!row) return null
+  const budget = Math.min(Math.max(20, budgetChars || CONTEXT_BUDGET_CHARS), CONTEXT_BUDGET_CHARS)
+  const lines: string[] = []
+  let bodyChars = 0
+  const add = (label: string, value: string) => {
+    if (!value) return
+    const line = `- ${label}：${escapeUnsafeText(value)}`
+    const len = [...line].length
+    if (bodyChars + len > budget) return
+    lines.push(line); bodyChars += len
+  }
+  add('关注', row.focus)
+  add('进展', row.progress)
+  if (!lines.length) return null
+  const markdown = `## 当前上下文\n${lines.join('\n')}`
+  const items: ProfileItem[] = []
+  if (row.focus) items.push({ topic: '关注', value: row.focus, group: 'tone', evidence_ids: [], confidence: 'strong', updated_at: row.updatedAt })
+  if (row.progress) items.push({ topic: '进展', value: row.progress, group: 'tone', evidence_ids: [], confidence: 'strong', updated_at: row.updatedAt })
+  return { text: markdown, markdown, items, bodyChars, digest: digestText(markdown) }
 }
 
-/** #212：外层固定警告 + <profile> + escapeUnsafeText 不变；内层 Markdown 列表。 */
+/** 构建本次注入的用户/项目/上下文块；无任何可注入内容时返回 null。 */
+export function buildProfileInjection(
+  store: MemoryStore,
+  opts: { cwd?: string; userBudgetChars: number; projectBudgetChars: number; sessionId?: string; contextBudgetChars?: number },
+): BuiltProfileInjection | null {
+  const user = buildUserProfileText(store, Math.min(opts.userBudgetChars, PROFILE_USER_MAX_CHARS))
+  // #217/T103：画像合计 632（user 256 + project 256 + context 120）；user 优先、project 次之、context 最后
+  let remaining = Math.max(0, PROFILE_TOTAL_BUDGET_CHARS - (user?.bodyChars ?? 0))
+  const project = remaining > 0
+    ? buildProjectProfileText(store, opts.cwd, Math.min(opts.projectBudgetChars, PROFILE_PROJECT_MAX_CHARS, remaining))
+    : null
+  remaining = Math.max(0, remaining - (project?.bodyChars ?? 0))
+  const context = remaining > 0
+    ? buildSessionContextText(store, opts.sessionId, Math.min(opts.contextBudgetChars ?? CONTEXT_BUDGET_CHARS, remaining))
+    : null
+  if (!user && !project && !context) return null
+  const scopeKey = normalizeWorkspaceKey(opts.cwd) ?? ''
+  const digest = digestText(`${user?.markdown ?? ''}|${project?.markdown ?? ''}|${context?.markdown ?? ''}|${scopeKey}`)
+  const contentChars = (user?.bodyChars ?? 0) + (project?.bodyChars ?? 0) + (context?.bodyChars ?? 0)
+  return { user: user ?? undefined, project: project ?? undefined, context: context ?? undefined, contentChars, digest }
+}
+
+/** #212/T102/T103：外层固定警告 + <profile> 不变；内层 Markdown（## + ### 分组 + - 行）。 */
 export function wrapUntrustedProfile(inj: BuiltProfileInjection): string {
-  const lines: string[] = []
-  if (inj.user?.items.length) {
-    lines.push('', '## 用户画像', ...inj.user.items.map(escapedItemLine))
-  }
-  if (inj.project?.items.length) {
-    lines.push('', `## 项目画像 · ${escapeUnsafeText(inj.project.name)}`, ...inj.project.items.map(escapedItemLine))
-  }
-  return PROFILE_WRAPPER_HEADER + lines.join('\n') + PROFILE_WRAPPER_FOOTER
+  const blocks: string[] = []
+  if (inj.user?.items.length && inj.user.markdown) blocks.push(inj.user.markdown)
+  if (inj.project?.items.length && inj.project.markdown) blocks.push(inj.project.markdown)
+  if (inj.context?.items.length && inj.context.markdown) blocks.push(inj.context.markdown)
+  return PROFILE_WRAPPER_HEADER + (blocks.length ? '\n' + blocks.join('\n\n') + '\n' : '') + PROFILE_WRAPPER_FOOTER
 }

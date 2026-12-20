@@ -4,6 +4,17 @@
 
 ---
 
+## v0.16.14 (2026-12-20) — #217 描述段 256/截断/30s + T102 分组 + T103 上下文 + T104 UI
+
+- **#217**：`userProfileBudgetChars`/`projectProfileBudgetChars` 120→**256**（clamp 20~256）；`llmTimeoutMs` 默认 5000→**30000**；`descLengthBounds` user/project 均 20~256（132/209 字不再被拒）；`truncateProfileParagraph` 超长在 `。！？；` 处截断降级（不切半句、不拒绝），无法安全截断才回退模板。
+- **T102 画像要素分类**：用户 4 类（tone/deliverable/workflow/tooling）、项目 5 类（build/standard/arch/convention/pitfall）；旧槽位/`other` 兼容映射；旧缓存/override/ignore 归一；同组去重（value 包含合并、证据并集、手改优先）、每类 ≤4、总 ≤8；项目 prompt 5 类分类检查；prompt 版本 5；注入 `###` 分组（空组不输出、用户前项目后）。
+- **T103 会话级上下文**：新增 `session_context` 表；`turn/end` 后 LLM `purpose='memory-context'`（150tok/3s/输入 800/输出 ≤120）；注入 `<profile>` 内第三个 `## 当前上下文`（关注/进展，预算 120）；不进画像 digest/memories；session 隔离；失败保留上次；decaySweep TTL 7 天清理；RPC `getSessionContext`/`setSessionContext`（endpoints 44→46）。
+- **T104 UI**：用户 4 类/项目 5 类分组折叠（默认收起、空组不显示）；认知 Tab 底部「当前上下文（仅当前会话）」卡片（关注/进展/更新时间/编辑保存）；移除旧标签行；头部计数与 items 同源。
+- **预算**：user 256 + project 256 + context 120 = 632（索引 1200，总 1832）；#212 的 600 方案按 #217/§2.16.6 回落到 256。
+- **测试**：新增 `test/batch-217-104.mjs`；既有 smoke/profile-injection/profile-inject-markdown/profile-overrides/profile-recalc 按新规格更新；全量 test:all 通过。
+
+---
+
 ## v0.16.13 (2026-12-20) — #216 抽取文本完整性 + 输入边界回归
 
 - **输出完整性校验（第 5 条）**：`memoryTextCompleteness`/`isCompleteMemoryText`——不得以闭括号/分隔标点开头；括号计数配对；不得以的/和/或/及/等/（结尾；必须以。！？结尾（允许尾引号）。失败项**单项丢弃** + `diag extract/drop-incomplete`，不整批失败；结构非法项仍按原契约 fallback。

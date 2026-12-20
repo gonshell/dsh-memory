@@ -30,9 +30,10 @@ export const Config = z.object({
   extractMode: z.union([z.const('llm'), z.const('regex')]).default('llm'),
   /** T93（story #63 AC5）：画像注入时机——first-turn（默认，首轮+digest 变化追加）| off。 */
   profileInjection: z.union([z.const('first-turn'), z.const('off')]).default('first-turn'),
-  /** T93/T94（AC2/AC4/AC5）：画像注入字符预算，默认 120/120（合计 ≤240）。 */
-  userProfileBudgetChars: z.number().default(600),
-  projectProfileBudgetChars: z.number().default(600),
+  /** #217（DSH-18 §2.16.6）：画像注入字符预算，默认 256/256；当前上下文 120。 */
+  userProfileBudgetChars: z.number().default(256),
+  projectProfileBudgetChars: z.number().default(256),
+  contextBudgetChars: z.number().default(120),
   /** T97~T99（story#39 R5.2）：规则提议阈值/LLM 参与开关。 */
   ruleMinEvidence: z.number().default(3),
   ruleMinSessions: z.number().default(2),
@@ -89,15 +90,16 @@ export interface MemoryConfig {
   /** 可选：覆盖默认模型路由（缺省取 agentDefaultModel 当前选择）。 */
   llmProvider?: VolatileLike<string>
   llmModel?: VolatileLike<string>
-  /** LLM 描述段超时（默认 5000ms，SPEC §2.4.2）。 */
+  /** LLM 超时（默认 30000ms；#217 5s→30s，慢模型不再 abort）。 */
   llmTimeoutMs?: number
   /** T86/T88：llm=LLM 抽取（失败降级 regex）；regex=仅规则。 */
   extractMode?: 'llm' | 'regex'
   /** T93（story #63 AC5）：画像注入时机；默认 first-turn。 */
   profileInjection?: 'first-turn' | 'off'
-  /** T93/T94：用户/项目画像注入字符预算（默认 120/120）。 */
+  /** #217：用户/项目画像注入字符预算（默认 256/256）；当前上下文 120。 */
   userProfileBudgetChars?: number
   projectProfileBudgetChars?: number
+  contextBudgetChars?: number
   ruleMinEvidence?: number
   ruleMinSessions?: number
   ruleCooldownDays?: number
@@ -126,9 +128,10 @@ export interface MemoryOptions {
   extractMode: 'llm' | 'regex'
   /** T93：画像注入时机（AC5）。 */
   profileInjection: 'first-turn' | 'off'
-  /** T93/T94：画像注入字符预算（AC2/AC4/AC5）。 */
+  /** #217：画像注入字符预算（256/256）；当前上下文 120。 */
   userProfileBudgetChars: number
   projectProfileBudgetChars: number
+  contextBudgetChars: number
   ruleMinEvidence: number
   ruleMinSessions: number
   ruleCooldownDays: number
@@ -150,22 +153,28 @@ export const DEFAULT_OPTIONS: MemoryOptions = {
   inject: true,
   llmProfile: true,
   llmConsolidate: false,
-  llmTimeoutMs: 5000,
+  llmTimeoutMs: 30000,
   extractMode: 'llm',
   profileInjection: 'first-turn',
-  userProfileBudgetChars: 600,
-  projectProfileBudgetChars: 600,
+  userProfileBudgetChars: 256,
+  projectProfileBudgetChars: 256,
+  contextBudgetChars: 120,
   ruleMinEvidence: 3,
   ruleMinSessions: 2,
   ruleCooldownDays: 7,
   ruleLlm: true,
 }
 
-/** T93/T94：单画像预算 clamp（非法值回退 120；范围 20~120——AC5 要求用户+项目合计 ≤240，单侧不可超过 120）。 */
+/** #217：单画像预算 clamp（默认/上限 256，范围 20~256；非法值回退 256）。 */
 export function clampProfileBudget(v: unknown): number {
-  // #212：画像预算 120→600（每条/合计见 profile-injection 的 600 总预算）
-  const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : 600
-  return Math.min(600, Math.max(20, n))
+  const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : 256
+  return Math.min(256, Math.max(20, n))
+}
+
+/** #217/T103：当前上下文预算 clamp（默认/上限 120，范围 20~120）。 */
+export function clampContextBudget(v: unknown): number {
+  const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : 120
+  return Math.min(120, Math.max(20, n))
 }
 
 export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {
@@ -191,6 +200,7 @@ export function resolveConfig(config: MemoryConfig = {}): MemoryOptions {
     profileInjection: config.profileInjection === 'off' ? 'off' : DEFAULT_OPTIONS.profileInjection,
     userProfileBudgetChars: clampProfileBudget(config.userProfileBudgetChars),
     projectProfileBudgetChars: clampProfileBudget(config.projectProfileBudgetChars),
+    contextBudgetChars: clampContextBudget(config.contextBudgetChars),
     ruleMinEvidence: Math.min(20, Math.max(1, Math.round(Number(config.ruleMinEvidence ?? 3) || 3))),
     ruleMinSessions: Math.min(20, Math.max(1, Math.round(Number(config.ruleMinSessions ?? 2) || 2))),
     ruleCooldownDays: (() => {

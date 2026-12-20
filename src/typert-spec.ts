@@ -201,7 +201,7 @@ export function createMemoryRemoteInfo() {
           // #195：同步画像项视图（缓存 LLM 项 or 6 槽位降级；零 LLM）
           items: z.array(z.object({
             topic: z.string(), value: z.string(),
-            group: z.enum(['lang', 'pkg_mgr', 'test_fw', 'formatter', 'style', 'avoid', 'other']),
+            group: z.enum(['lang', 'pkg_mgr', 'test_fw', 'formatter', 'style', 'avoid', 'other', 'tech_stack', 'known_pit', 'tone', 'deliverable', 'workflow', 'tooling', 'build', 'standard', 'arch', 'convention', 'pitfall']),
             evidence_ids: z.array(z.number()), confidence: z.enum(['strong', 'weak']), updated_at: z.number(), source: z.enum(['llm', 'manual']).optional(),
           })),
           itemsSource: z.enum(['cache', 'regex-fallback', 'none']),
@@ -228,7 +228,7 @@ export function createMemoryRemoteInfo() {
           kind: z.string(), scopeKey: z.string(),
           items: z.array(z.object({
             topic: z.string(), value: z.string(),
-            group: z.enum(['lang', 'pkg_mgr', 'test_fw', 'formatter', 'style', 'avoid', 'other']),
+            group: z.enum(['lang', 'pkg_mgr', 'test_fw', 'formatter', 'style', 'avoid', 'other', 'tech_stack', 'known_pit', 'tone', 'deliverable', 'workflow', 'tooling', 'build', 'standard', 'arch', 'convention', 'pitfall']),
             evidence_ids: z.array(z.number()), confidence: z.enum(['strong', 'weak']), updated_at: z.number(), source: z.enum(['llm', 'manual']).optional(),
           })),
           source: z.enum(['llm', 'cache', 'regex-fallback']), digest: z.string(),
@@ -414,6 +414,24 @@ export function createMemoryRemoteInfo() {
       },
 
 
+      'dsh-memory/getSessionContext': {
+        service: 'memoryRemote', description: 'T103 (DSH-18 §2.16): current session context (focus/progress/updatedAt).',
+        implementation: 'getSessionContext', invocation: { kind: 'direct' }, parameters: [],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#SessionContext', create: () => z.object({
+          sessionId: z.string().nullable(), focus: z.string(), progress: z.string(), updatedAt: z.number().nullable(),
+        }) },
+      },
+      'dsh-memory/setSessionContext': {
+        service: 'memoryRemote', description: 'T104: manually edit current session context (immediate).',
+        implementation: 'setSessionContext', invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json',
+          codec: codec(() => z.object({ sessionId: z.string().optional(), focus: z.string().optional(), progress: z.string().optional() }), 'dsh-memory/types#SetSessionContextInput'),
+          strictCodec: codec(() => z.object({ sessionId: z.string().optional(), focus: z.string().optional(), progress: z.string().optional() }).strict(), 'dsh-memory/types#SetSessionContextInputStrict') }],
+        result: { mode: 'strict', typeSymbol: 'dsh-memory/types#SetSessionContextResult', create: () => z.union([
+          z.object({ ok: z.literal(true), sessionId: z.string(), focus: z.string(), progress: z.string(), updatedAt: z.number() }),
+          z.object({ ok: z.literal(false), error: z.object({ message: z.string() }) }),
+        ]) },
+      },
       'dsh-memory/setMemoryAnchor': {
         service: 'memoryRemote', description: 'T83 (DSH-18 §2.12): edit anchor_file/anchor_topic inline (independent, clearable; optimistic lock + audit anchor_edit + rollback).',
         implementation: 'setMemoryAnchor', invocation: { kind: 'direct' },

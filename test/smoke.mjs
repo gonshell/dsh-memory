@@ -514,7 +514,8 @@ const okPit = { kind: 'project', scopeKey: '/root/dev/dsh-memory', labels: [{ na
 assert.equal(validateProfileParagraph('项目用 SQLite 存记忆；注意 FTS5 对版本号查询会报语法错误。', okPit).ok, true, '项目描述保留已知陷阱')
 assert.equal(validateProfileParagraph('项目用 SQLite 存记忆；团队约定用 pnpm 与 Vitest 管理依赖。', okPit).ok, false, '省略已知陷阱不通过')
 assert.equal(descLengthBounds('user')[0], 20, '用户长度下界 20')
-assert.equal(descLengthBounds('project')[1], 150, '项目长度上界 150')
+assert.equal(descLengthBounds('user')[1], 256, '#217: 用户长度上界 256')
+assert.equal(descLengthBounds('project')[1], 256, '#217: 项目长度上界 256')
 assert.equal(normalizeDesc('  “偏好中文回答；测试用 Vitest。”  '), '偏好中文回答；测试用 Vitest。', 'normalizeDesc 去引号/空白')
 // bug#113：缓存文本也要按当前标签复验（weak 必须带「待确认」）
 const weakInput = { kind: 'user', labels: [{ slot_key: 'pkg_mgr', name: '包管理器', value: 'pnpm', evidence: 2, confidence: 'weak' }] }
@@ -801,7 +802,7 @@ const info = { descriptors: TYPERT.invocations }
 assert.equal(TYPERT.package, 'dsh-memory')
 assert.equal(TYPERT.face, 'host')
 assert.ok(reflectProvides.memoryRemote, 'memoryRemote service provided via reflect.provide')
-assert.equal(info.descriptors.length, 44) // 36 + 规则 6 + recalc + deleteProfileOverride
+assert.equal(info.descriptors.length, 46) // 36 + 规则 6 + recalc + deleteProfileOverride + get/setSessionContext
 // endpoint coverage asserted via allDescriptors above
 const remote = new MemoryRemote(svc.ctx ?? { reflect: { provide: () => () => {} } }, svc.store)
 const listed = remote.listMemories({ page: 1, pageSize: 10 })
@@ -853,6 +854,8 @@ const contractChecks = [
   ['getHitTrend', svcForContract.getHitTrend()],
   ['getRecentSnippets', svcForContract.getRecentSnippets()],
   ['applyConsolidate', svcForContract.applyConsolidate({})],
+  ['getSessionContext', svcForContract.getSessionContext()],
+  ['setSessionContext', svcForContract.setSessionContext({ focus: '关注', progress: '进展' })],
 ]
 for (const [ep, value] of contractChecks) {
   const desc = TYPERT.invocations.find((d) => d.method === ep)
@@ -879,7 +882,8 @@ assert.deepEqual(allDescriptors, [
     'dsh-memory/adoptRuleProposal', 'dsh-memory/getRuleDenylist', 'dsh-memory/getRuleProposals',
     'dsh-memory/rejectRuleProposal', 'dsh-memory/revokeRuleDenylist', 'dsh-memory/rollbackRuleAdopt',
     'dsh-memory/recalcProfile', 'dsh-memory/deleteProfileOverride',
-].sort(), 'all 44 endpoints claimed by Typert descriptors (gateway dispatch)')
+    'dsh-memory/getSessionContext', 'dsh-memory/setSessionContext',
+].sort(), 'all 46 endpoints claimed by Typert descriptors (gateway dispatch)')
 // BUG #76: single source of truth — client routing sets must equal descriptors.
 assert.deepEqual([...GATEWAY_METHODS].sort(), TYPERT.invocations.map(d => d.method).sort(), 'GATEWAY_METHODS === typert descriptors')
 assert.deepEqual([...NO_ARG_METHODS].sort(), TYPERT.invocations.filter(d => d.parameters.length === 0).map(d => d.method).sort(), 'NO_ARG_METHODS === zero-param descriptors')
@@ -1380,7 +1384,8 @@ assert.ok(pv && pv.length === 2, 'T89: 非法项单项丢弃（编造 evidence�
 // topic 实际长度校验（'过短' 是 2 字，合法；用 1 字构造非法项）
 const pv2 = validateProfileItems({ items: [{ topic: '短', value: 'x', group: 'other', evidence_ids: [pInput[0].id], confidence: 'weak' }] }, pIds)
 assert.equal((pv2 ?? []).length, 1, '#210: topic 非法长度回填默认名（不丢项）')
-assert.equal(pv2?.[0]?.topic, '其他', '#210: topic 回填 group 默认名')
+assert.equal(pv2?.[0]?.topic, '其他', '#210/T102: topic 回填旧槽位默认名（other→其他；group 归一化 deliverable）')
+assert.equal(pv2?.[0]?.group, 'deliverable', 'T102: other → deliverable')
 const pvClean = validateProfileItems({ items: [{ topic: '语言偏好', value: '</think:7>中文', group: 'lang', evidence_ids: [pInput[0].id], confidence: 'strong' }] }, pIds)
 assert.equal(pvClean.length, 1, '#188: 标签清洗后画像项保留')
 assert.equal(pvClean[0].value, '中文', '#188: 画像项值剥离 think 标签')
@@ -1391,12 +1396,12 @@ const psCleaned = sanitizeProfileItems([
 assert.equal(psCleaned.length, 2, 'P3-B2: 清洗后 6 槽位空 topic 项与普通项都保留')
 assert.equal(psCleaned[0].value, 'pnpm', 'P3-B2: 缓存项值剥离标签（空 topic 兼容槽位）')
 assert.equal(psCleaned[1].value, '中文', 'P3-B2: 缓存项值去空白并剥离标签')
-assert.equal(pv[1].group, 'other', 'T89: 非法 group 强制归 other')
+assert.equal(pv[1].group, 'deliverable', 'T102: 非法 group 归一化为 deliverable')
 const merged = mergeProfileItems([...pv, { ...pv[0], evidence_ids: [...pv[0].evidence_ids] }])
 assert.equal(merged.length, 2, 'T89: 同 group+topic 合并')
 const conf = computeConfidence(merged, pInput)
 assert.ok(conf.every((c) => c.confidence === 'weak' || c.confidence === 'strong'), 'T89: confidence 由系统计算')
-const many = Array.from({ length: 12 }, (_, i) => ({ topic: `主题${i}`, value: `值${i}`, group: 'other', evidence_ids: [pInput[i % pInput.length].id], confidence: 'weak', updated_at: Date.now() - i }))
+const many = Array.from({ length: 12 }, (_, i) => ({ topic: `主题${i}`, value: `值${i}`, group: ['tone', 'deliverable', 'workflow', 'tooling'][i % 4], evidence_ids: [pInput[i % pInput.length].id], confidence: 'weak', updated_at: Date.now() - i }))
 assert.equal(rankAndCapProfileItems(many).length, 8, 'T49: 上限 8 项截断')
 const fb = fallbackItemsFromSlots(pRows, () => false)
 assert.ok(Array.isArray(fb), 'T49: 降级路径产出结构完整')
@@ -1588,7 +1593,7 @@ const gwIds = [
   svc.store.add({ text: '格式化工具统一用 Biome', kind: 'preference', source_session: 'gw2' }),
 ]
 const gwBefore = await noLlmRemote.getProfileItems({ kind: 'user' })
-const gwItem = gwBefore.items.find((i) => i.group === 'formatter') ?? gwBefore.items[0]
+const gwItem = gwBefore.items.find((i) => i.group === 'tooling' && i.topic === '格式化工具') ?? gwBefore.items[0]
 assert.ok(gwItem, '#189: 构造画像项用于网关形状测试')
 const gwEdit = noLlmRemote.profileEdit({ slotKey: gwItem.group, value: 'gateway-confirmed', topic: gwItem.topic })
 assert.equal(gwEdit.ok, true, '#189: profileEdit 接受网关 input 对象（旧实现 slotKey=[object Object] 被拒）')
@@ -1597,10 +1602,8 @@ const gwFound = gwAfter.items.find((i) => i.group === gwItem.group && i.topic ==
 assert.equal(gwFound?.value, 'gateway-confirmed', '#189: 手改值生效')
 assert.equal(gwFound?.confidence, 'strong', '#189: 手改/确认后 human_edited → strong（不再显示待确认）')
 const gwProf = noLlmRemote.getProfile()
-const gwSlot = gwProf.user.find((s) => s.slot_key === gwItem.group)
-assert.equal(gwSlot?.value, 'gateway-confirmed', '#189: 6 槽位与描述段同步手改值')
-assert.equal(gwSlot?.confidence, 'strong', '#189: 槽位不再弱证据')
-assert.ok(String(gwProf.paragraph).includes('gateway-confirmed') && !String(gwProf.paragraph).includes('gateway-confirmed（待确认）'), '#189: 描述段使用手改值且不再标待确认')
+// T102：画像项 group 改为 4 类（tooling 等），描述段以 items 为准（6 槽位仅兼容别名）
+assert.ok(String(gwProf.paragraph).includes('gateway-confirmed') && !String(gwProf.paragraph).includes('gateway-confirmed（待确认）'), '#189/T102: 描述段使用手改值且不再标待确认')
 const gwIgn = noLlmRemote.profileIgnoreSlot({ slotKey: 'lang' })
 assert.equal(gwIgn.ignored, 'lang', '#189: profileIgnoreSlot 接受网关 input 对象')
 assert.ok(svc.store.ignoredSlots().includes('lang'), '#189: 旧忽略 API 真正生效（写 v2）')

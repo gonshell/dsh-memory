@@ -42,17 +42,20 @@ const seed = (store) => [
   ]))
   const res = await remote.getProfileItems({ kind: 'user' })
   assert.equal(res.source, 'llm', 'topic: LLM 路径')
-  const byGroup = Object.fromEntries(res.items.map((i) => [i.group, i.topic]))
-  assert.equal(byGroup.pkg_mgr, '包管理器', 'topic: pkg_mgr 默认名')
-  assert.equal(byGroup.style, '风格', 'topic: style 默认名')
-  assert.equal(byGroup.avoid, '禁忌项', 'topic: avoid 默认名')
+  // T102：旧槽位 group 归一化到 4 类（pkg_mgr→tooling、style/avoid→tone）
+  assert.equal(res.items.find((i) => i.topic === '包管理器')?.group, 'tooling', 'T102: pkg_mgr → tooling')
+  assert.equal(res.items.find((i) => i.topic === '风格')?.group, 'tone', 'T102: style → tone')
+  assert.equal(res.items.find((i) => i.topic === '禁忌项')?.group, 'tone', 'T102: avoid → tone')
+  assert.equal(res.items.find((i) => i.topic === '包管理器')?.topic, '包管理器', 'topic: pkg_mgr 默认名')
+  assert.equal(res.items.find((i) => i.topic === '风格')?.topic, '风格', 'topic: style 默认名')
+  assert.equal(res.items.find((i) => i.topic === '禁忌项')?.topic, '禁忌项', 'topic: avoid 默认名')
   assert.ok(res.items.every((i) => i.topic.length >= 2), 'topic: 无空 topic')
   const cache = store.getProfileItemsCache('user', '')
   assert.ok(cache && !cache.items_json.includes('"topic":""'), 'topic: 缓存内 topic 非空')
   // fallback 项同样非空
   const fb = M.fallbackItemsFromSlots(store.activeMemories(), () => false)
   assert.ok(fb.length >= 1 && fb.every((i) => i.topic.length >= 2), 'topic: fallback 默认名非空')
-  assert.equal(fb.find((i) => i.group === 'pkg_mgr')?.topic, '包管理器', 'topic: fallback group 默认名')
+  assert.equal(fb.find((i) => i.group === 'tooling')?.topic, '包管理器', 'topic: fallback 归一化 group 默认名')
   store.close()
 }
 
@@ -69,13 +72,13 @@ const seed = (store) => [
   // 旧 override 键 style|（空 topic）应命中默认 topic，并标记 source=manual
   store.setMeta('profile_override:style|', '直接简洁')
   let items = await remote.getProfileItems({ kind: 'user' })
-  const style = items.items.find((i) => i.group === 'style')
+  const style = items.items.find((i) => i.topic === '风格')
   assert.equal(style?.value, '直接简洁', '#210: 手改值进入画像项列表')
   assert.equal(style?.source, 'manual', '#210: 手改项 source=manual')
   // 手改新主题 → 直接新建画像项（不飘在外面）
   store.setMeta('profile_override:style|数学证明排版', '按 已知/假设 → 结论')
   items = await remote.getProfileItems({ kind: 'user' })
-  const custom = items.items.find((i) => i.group === 'style' && i.topic === '数学证明排版')
+  const custom = items.items.find((i) => i.topic === '数学证明排版')
   assert.ok(custom, '#210: 手改新主题自动新建画像项')
   assert.equal(custom?.source, 'manual', '#210: 新建项 source=manual')
   // 注入包含手改自定义项
@@ -84,9 +87,9 @@ const seed = (store) => [
   assert.ok(inj.text.includes('已知/假设'), '#210: 手改值进入注入文本')
   // LLM 重新归纳（force）不得覆盖手改值
   const forced = await remote.getProfileItems({ kind: 'user', force: true })
-  assert.equal(forced.items.find((i) => i.group === 'style' && i.topic === '风格')?.value, '直接简洁', '#210: LLM 重归纳不覆盖手改值')
+  assert.equal(forced.items.find((i) => i.topic === '风格')?.value, '直接简洁', '#210: LLM 重归纳不覆盖手改值')
   // 上限保护：10 LLM + 2 manual，manual 必须全保留
-  const base = Array.from({ length: 10 }, (_, i) => ({ topic: `主题${i}`, value: `v${i}`, group: 'other', evidence_ids: [1], confidence: 'strong', updated_at: 1 }))
+  const base = Array.from({ length: 10 }, (_, i) => ({ topic: `主题${i}`, value: `v${i}`, group: ['tone', 'deliverable', 'workflow', 'tooling'][i % 4], evidence_ids: [1], confidence: 'strong', updated_at: 1 }))
   const manual = [
     { topic: '手改A', value: 'A', group: 'other', evidence_ids: [], confidence: 'strong', updated_at: 2, source: 'manual' },
     { topic: '手改B', value: 'B', group: 'other', evidence_ids: [], confidence: 'strong', updated_at: 2, source: 'manual' },
@@ -154,11 +157,11 @@ const seed = (store) => [
   ])
   const remote = makeRemote(store, llm)
   await remote.getProfileItems({ kind: 'user' })
-  const pkg = (await remote.getProfileItems({ kind: 'user' })).items.find((i) => i.group === 'pkg_mgr')
+  const pkg = (await remote.getProfileItems({ kind: 'user' })).items.find((i) => i.topic === '依赖管理')
   assert.ok(pkg, '#211: 忽略前存在 pkg_mgr 项')
   remote.ignoreProfileItem({ group: pkg.group, topic: pkg.topic })
   const visible = (await remote.getProfileItems({ kind: 'user' })).items
-  assert.ok(!visible.some((i) => i.group === 'pkg_mgr'), '#211: 忽略后可见列表隐藏')
+  assert.ok(!visible.some((i) => i.topic === '依赖管理'), '#211: 忽略后可见列表隐藏')
   const prof = remote.getProfile()
   assert.ok(!prof.paragraph.includes('pnpm'), '#211: 忽略后 getProfile 描述段不含该项')
   const inj = M.buildUserProfileText(store, 120)
@@ -192,7 +195,7 @@ const seed = (store) => [
   }
   parse('getProfile', remote.getProfile())
   parse('deleteProfileOverride', remote.deleteProfileOverride({ group: 'style', topic: '' }))
-  assert.equal(info.descriptors.length, 44, '契约: endpoints 44')
+  assert.equal(info.descriptors.length, 46, '契约: endpoints 46')
   store.close()
 }
 

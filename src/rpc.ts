@@ -65,7 +65,7 @@ import { computeProjectProfile, isProjectRow, normalizeWorkspaceKey, profileMemo
 import {
   selectProfileItemInput, buildProfileItemsInput, profileItemsDigest, validateProfileItems,
   mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots,
-  profileItemsEmptyState, PROFILE_ITEMS_SYSTEM, PROFILE_ITEMS_PROMPT_VERSION, sanitizeProfileItems, selectOtherCandidates, profileItemsTimeoutMs, defaultTopic, mergeManualOverrides, type ProfileItem,
+  profileItemsEmptyState, PROFILE_ITEMS_SYSTEM, PROFILE_ITEMS_PROJECT_SYSTEM, PROFILE_ITEMS_PROMPT_VERSION, sanitizeProfileItems, selectOtherCandidates, profileItemsTimeoutMs, defaultTopic, mergeManualOverrides, normalizeItemGroup, type ProfileItem,
 } from './profile-items.ts'
 import { adoptRuleProposal, generateRuleProposals, listRuleDenylist, rejectRuleProposal, revokeRuleDenylist, rollbackRuleAdopt } from './rule.ts'
 import { generateProfileDesc, profileDigest, profileDescCacheValid, isTemplateLikeProfileText, validateProfileParagraph, type ProfileLabel } from './profile-llm.ts'
@@ -99,7 +99,8 @@ function projectFallbackItems(labels: { name: string; value: string; evidence: n
   return labels.map((l) => ({
     topic: l.name,
     value: l.value,
-    group: 'other' as ProfileItem['group'],
+    // T102：项目 5 类映射（技术栈→arch / 团队约定→convention / 已知陷阱→pitfall）
+    group: normalizeItemGroup(l.name === '技术栈' ? 'tech_stack' : l.name === '已知陷阱' ? 'known_pit' : l.name === '团队约定' ? 'convention' : 'other', 'project') as ProfileItem['group'],
     // #181-2：用项目聚合时记录的真实匹配行 id，不再按「证据数量」启发式取前 N 行
     evidence_ids: (labelEvidence[l.name] ?? []).slice(0, Math.max(1, l.evidence)).filter((id) => rows.some((r) => r.id === id)),
     confidence: l.confidence,
@@ -421,6 +422,38 @@ export class MemoryRemote extends TypertRemoteService {
     }
   }
 
+  /** T103：最新 live 会话 id（用于「当前上下文」卡片未显式传 sessionId 时）。 */
+  private latestSessionId(): string | null {
+    try {
+      const list = (this.sessions as unknown as { list?: () => { id?: string }[] })?.list?.() ?? []
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i]?.id) return String(list[i].id)
+      }
+    } catch { /* fail-open */ }
+    return null
+  }
+
+  /** T103（DSH-18 §2.16）：读取当前会话的上下文（focus/progress/updatedAt）；无则空值。 */
+  getSessionContext(input: { sessionId?: string } = {}) {
+    const sid = String(input.sessionId ?? '').trim() || this.latestSessionId()
+    if (!sid) return { sessionId: null, focus: '', progress: '', updatedAt: null }
+    const row = this.store.getSessionContext(sid)
+    return { sessionId: sid, focus: row?.focus ?? '', progress: row?.progress ?? '', updatedAt: row?.updatedAt ?? null }
+  }
+
+  /** T103/T104：手改当前上下文（保存立即生效；空值即清空该会话上下文）。 */
+  setSessionContext(input: { sessionId?: string; focus?: string; progress?: string } = {}) {
+    const sid = String(input.sessionId ?? '').trim() || this.latestSessionId()
+    if (!sid) return { ok: false as const, error: { message: '当前没有可用会话，无法保存上下文' } }
+    const cut = (v: unknown) => [...String(v ?? '').replace(/\s+/g, ' ').trim()].slice(0, 120).join('')
+    const focus = cut(input.focus)
+    const progress = cut(input.progress)
+    const now = Date.now()
+    this.store.setSessionContext(sid, focus, progress, now)
+    diag('context/manual-saved', { sessionId: sid, chars: focus.length + progress.length })
+    return { ok: true as const, sessionId: sid, focus, progress, updatedAt: now }
+  }
+
   /** T72: 默认模型路由（插件配置优先，否则取宿主 agentDefaultModel 当前选择）。 */
   private resolveLlmRoute(): { provider: string; model: string } | null {
     const opts = this.currentLlm()
@@ -439,7 +472,8 @@ export class MemoryRemote extends TypertRemoteService {
   private userDescSource() {
     const ignoredIds = new Set(this.store.ignoredMemoryIds())
     const rows = this.store.activeMemories().filter((m) => !m.noise && !ignoredIds.has(m.id))
-    const profile = aggregateProfile(rows, (slotKey) => this.store.ignoredSlots().includes(slotKey))
+    const igsUser = this.store.ignoredSlots()
+    const profile = aggregateProfile(rows, (slotKey) => igsUser.includes(slotKey) || igsUser.includes(normalizeItemGroup(slotKey, 'user')))
     const slots = this.applySlotOverrides(profile.user)
     const labels: ProfileLabel[] = slots.map((p) => ({
       slot_key: p.slot_key, name: p.name, value: p.value, evidence: p.evidence.length, confidence: p.confidence,
@@ -450,17 +484,17 @@ export class MemoryRemote extends TypertRemoteService {
     const cached = this.store.getProfileItemsCache('user', '')
     let base: ProfileItem[]
     if (cached && cached.digest === itemsDigest) {
-      try { base = sanitizeProfileItems(JSON.parse(cached.items_json) as ProfileItem[]) } catch { base = fallbackItemsFromSlots(rows, (k) => this.store.ignoredSlots().includes(k)) }
+      try { base = sanitizeProfileItems(JSON.parse(cached.items_json) as ProfileItem[], 'user') } catch { base = fallbackItemsFromSlots(rows, (k) => this.store.ignoredSlots().includes(k)) }
     } else {
       base = fallbackItemsFromSlots(rows, (k) => this.store.ignoredSlots().includes(k))
     }
-    const items = this.filterIgnoredItems(rankAndCapProfileItems(mergeManualOverrides(base, this.store.profileOverrides())), 'user', '')
+    const items = this.filterIgnoredItems(rankAndCapProfileItems(mergeManualOverrides(base, this.store.profileOverrides(), 'user')), 'user', '')
     const memories = profileMemorySnippets(rows)
     const manual = items.some((it) => it.source === 'manual')
     const hasIgnored = this.store.ignoredTopics('user', '').length > 0
     return {
       labels, items, memories,
-      template: (manual || hasIgnored) ? renderItemsParagraph(items, 120) : renderProfileParagraph(slots),
+      template: (manual || hasIgnored) ? renderItemsParagraph(items, 256) : renderProfileParagraph(slots),
       digest: profileDigest({ kind: 'user', labels, items, memories, memoryCount: rows.length }),
       memoryCount: rows.length,
     }
@@ -763,7 +797,8 @@ export class MemoryRemote extends TypertRemoteService {
     const rows = this.store.activeMemories()
       .filter((m) => !m.noise && !m.valid_to && !ignoredIds.has(m.id) && (kind === 'user' || isProjectRow(m, scopeKey)))
     // T95（AC8）：把 L2 候选池送入归纳输入；coveredValues 与 UI 同口径（user=6槽位/项目=项目槽位）
-    const profileForCover = aggregateProfile(rows, (slotKey) => this.store.ignoredSlots().includes(slotKey))
+    const igs0 = this.store.ignoredSlots()
+    const profileForCover = aggregateProfile(rows, (slotKey) => igs0.includes(slotKey) || igs0.includes(normalizeItemGroup(slotKey, 'user')))
     const coveredValues = kind === 'user'
       ? this.applySlotOverrides(profileForCover.user).map((x) => x.value).filter((v) => v && [...v].length >= 2)
       : this.projectDescSource(scopeKey).labels.map((l) => l.value).filter((v) => v && [...v].length >= 2)
@@ -775,7 +810,7 @@ export class MemoryRemote extends TypertRemoteService {
     const oldItems = (() => {
       if (!cached) return null
       try {
-        let it = sanitizeProfileItems(JSON.parse(cached.items_json) as ProfileItem[])
+        let it = sanitizeProfileItems(JSON.parse(cached.items_json) as ProfileItem[], kind)
         it = this.mergeOverridesFor(kind, it)
         return this.filterIgnoredItems(it, kind, scopeKey)
       } catch { return null }
@@ -783,7 +818,7 @@ export class MemoryRemote extends TypertRemoteService {
     if (!force && cached && cached.digest === digest) {
       try {
         let items = JSON.parse(cached.items_json) as ProfileItem[]
-        items = sanitizeProfileItems(items) // #188-P3-2：旧缓存可能含泄漏标签，读时统一清洗
+        items = sanitizeProfileItems(items, kind) // #188-P3-2：旧缓存可能含泄漏标签，读时统一清洗；T102 分组归一化
         // #210：旧缓存 topic 为空时回填并写回，保证 profile_items_cache 不留空 topic
         const cleaned = JSON.stringify(items)
         if (cleaned !== cached.items_json) this.store.setProfileItemsCache(kind, scopeKey, digest, cleaned)
@@ -805,7 +840,8 @@ export class MemoryRemote extends TypertRemoteService {
         if (llm && typeof llm.stream === 'function' && route) {
           const raw = await collectStreamText((llm.stream as (o: unknown) => AsyncIterable<any>).call(llm, {
             provider: route.provider, model: route.model,
-            system: PROFILE_ITEMS_SYSTEM,
+            // T102：项目画像用 5 类分类检查 prompt；用户画像 4 类
+            system: kind === 'project' ? PROFILE_ITEMS_PROJECT_SYSTEM : PROFILE_ITEMS_SYSTEM,
             messages: [{ role: 'user', content: [{ type: 'text', text: buildProfileItemsInput(inputRows) }] }],
             temperature: 0.3, maxTokens: 400, purpose: 'memory-profile-items',
             signal: AbortSignal.timeout(profileItemsTimeoutMs(llmOpts.timeoutMs)),
@@ -814,7 +850,7 @@ export class MemoryRemote extends TypertRemoteService {
           const rawItems = parsed && Array.isArray((parsed as { items?: unknown }).items)
             ? (parsed as { items: unknown[] }).items.length
             : -1
-          const checked = parsed ? validateProfileItems(parsed, inputIds) : null
+          const checked = parsed ? validateProfileItems(parsed, inputIds, kind) : null
           // #209：区分「原始空数组（合法成功）」与「原始非空但全部校验失败（输出非法）」
           if (checked && rawItems === 0) {
             llmAnswered = true
@@ -847,6 +883,8 @@ export class MemoryRemote extends TypertRemoteService {
         const fb = kind === 'project'
           ? rankAndCapProfileItems(projectFallbackItems(this.projectDescSource(scopeKey).labels, rows, this.projectDescSource(scopeKey).labelEvidence))
           : rankAndCapProfileItems(fallbackItemsFromSlots(rows, (k) => this.store.ignoredSlots().includes(k)))
+        // T102：归一化分组（项目 fallback 已是 5 类；用户 fallback 已是 4 类）
+        for (const it of fb) it.group = normalizeItemGroup(it.group, kind)
         items = fb
         source = 'regex-fallback'
       } else {
@@ -905,7 +943,7 @@ export class MemoryRemote extends TypertRemoteService {
     const key = kind === 'project' ? (normalizeWorkspaceKey(scopeKey) ?? '') : ''
     const ignored = this.store.ignoredTopics(scopeType, key)
     if (!ignored.length) return items
-    return items.filter((it) => !ignored.some((g) => g.group_key === it.group && (g.topic === '' || g.topic === it.topic)))
+    return items.filter((it) => !ignored.some((g) => normalizeItemGroup(g.group_key, kind) === it.group && (g.topic === '' || g.topic === it.topic)))
   }
 
   /** #195：同步画像项视图（getProfile 用）——缓存 LLM 项 or 6 槽位降级；零 LLM。 */
@@ -913,7 +951,8 @@ export class MemoryRemote extends TypertRemoteService {
     try {
       const ignoredIds = new Set(this.store.ignoredMemoryIds())
       const rows = this.store.activeMemories().filter((m) => !m.noise && !m.valid_to && !ignoredIds.has(m.id))
-      const ignored = (k: string) => this.store.ignoredSlots().includes(k)
+      const igs = this.store.ignoredSlots()
+      const ignored = (k: string) => igs.includes(k) || igs.includes(normalizeItemGroup(k, 'user'))
       const profileForCover = aggregateProfile(rows, ignored)
       const covered = this.applySlotOverrides(profileForCover.user).map((p) => p.value).filter((v) => v && [...v].length >= 2)
       const inputRows = selectProfileItemInput(rows, undefined, covered)
@@ -922,7 +961,7 @@ export class MemoryRemote extends TypertRemoteService {
       let items: ProfileItem[]
       let source: 'cache' | 'regex-fallback'
       if (cached && cached.digest === digest) {
-        items = sanitizeProfileItems(JSON.parse(cached.items_json) as ProfileItem[])
+        items = sanitizeProfileItems(JSON.parse(cached.items_json) as ProfileItem[], 'user')
         source = 'cache'
       } else {
         items = rankAndCapProfileItems(fallbackItemsFromSlots(rows, ignored))
@@ -960,7 +999,7 @@ export class MemoryRemote extends TypertRemoteService {
   /** #166/#180：应用画像手改 override（group|topic 维度）。 */
   /** #210：手改项合并进画像列表（替换或新建 manual 项），无独立分区；仅用户画像。 */
   private mergeOverrides(items: ProfileItem[]): ProfileItem[] {
-    return mergeManualOverrides(items, this.store.profileOverrides())
+    return mergeManualOverrides(items, this.store.profileOverrides(), 'user')
   }
 
   private mergeOverridesFor(kind: 'user' | 'project', items: ProfileItem[]): ProfileItem[] {

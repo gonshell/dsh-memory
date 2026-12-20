@@ -73,9 +73,24 @@ export interface ProfileDescInput {
   items?: ProfileItem[]
 }
 
-/** 校验长度（提示词目标 40~80/40~100；用户要求校验按 20~120/20~150）。 */
+/** 校验长度（#217：用户/项目预算 256；下限 20）。 */
 export function descLengthBounds(kind: 'user' | 'project'): [number, number] {
-  return kind === 'user' ? [20, 120] : [20, 150]
+  return kind === 'user' ? [20, 256] : [20, 256]
+}
+
+/**
+ * #217：超长描述段截断降级——在句号/分号/叹号/问号处截到上限内，绝不切半句。
+ * 找不到可截断的完整句尾时返回 ''（由调用方决定回退模板）。
+ */
+export function truncateProfileParagraph(raw: string, max: number): string {
+  const text = normalizeDesc(sanitizeLlmText(raw))
+  if ([...text].length <= max) return text
+  const chars = [...text]
+  const head = chars.slice(0, max)
+  for (let i = head.length - 1; i >= 0; i--) {
+    if (/[。！？；]/.test(head[i])) return head.slice(0, i + 1).join('').trim()
+  }
+  return ''
 }
 
 /** 输入文本（标签 + 陷阱），供防编造比对。 */
@@ -237,7 +252,7 @@ export async function generateProfileDesc(opts: {
   if (!opts.input.labels.length && !(opts.input.pits ?? []).length && memoryCount === 0) {
     throw new Error('no profile labels: skip llm')
   }
-  const timeoutMs = opts.timeoutMs ?? 5000
+  const timeoutMs = opts.timeoutMs ?? 30000
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   timer.unref?.()
@@ -253,7 +268,16 @@ export async function generateProfileDesc(opts: {
       purpose: 'memory-profile', signal: controller.signal,
     }
     const raw = await collectStreamText(opts.streamFn(options))
-    const checked = validateProfileParagraph(raw, opts.input)
+    let checked = validateProfileParagraph(raw, opts.input)
+    // #217：超长不拒绝——在句号/分号处截断降级后重新校验（不切半句；仍失败才回退模板）
+    if (!checked.ok && /^length /.test(checked.reason ?? '')) {
+      const max = descLengthBounds(opts.input.kind)[1]
+      const cut = truncateProfileParagraph(raw, max)
+      if (cut) {
+        const again = validateProfileParagraph(cut, opts.input)
+        if (again.ok) checked = again
+      }
+    }
     if (!checked.ok) throw new Error(`invalid profile paragraph: ${checked.reason}`)
     return checked.text
   } finally {

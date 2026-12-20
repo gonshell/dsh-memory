@@ -925,8 +925,15 @@ function ProfileView() {
   // #204：刷新强制重算 loading；#205：项目画像项
   const [refreshing, setRefreshing] = useState(false)
   const [projectItems, setProjectItems] = useState<Record<string, any>>({})
-  // #210：高可信标签行点击展开编辑
+  // #210：高可信标签行点击展开编辑（T104 改为分组折叠后保留状态兼容）
   const [strongEdit, setStrongEdit] = useState<{ group: string; topic: string; value: string } | null>(null)
+  // T104（DSH-18 §2.17）：4/5 类分组默认折叠；当前上下文卡片
+  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set())
+  const [projGroupsOpen, setProjGroupsOpen] = useState<Set<string>>(new Set())
+  const [ctx, setCtx] = useState<{ sessionId: string | null; focus: string; progress: string; updatedAt: number | null } | null>(null)
+  const [ctxEditing, setCtxEditing] = useState(false)
+  const [ctxFocus, setCtxFocus] = useState('')
+  const [ctxProgress, setCtxProgress] = useState('')
   async function loadItems() {
     const r = await rpc('getProfileItems', { kind: 'user' })
     if (r.ok && r.value) setItems(r.value)
@@ -969,8 +976,33 @@ function ProfileView() {
   }
   // #205：项目画像项（每个有记忆项目单独拉取，触发 LLM 归纳并写 profile_items_cache）
   // #210：group 默认 topic（与后端 DEFAULT_TOPIC 一致）
-  const DEFAULT_TOPIC: Record<string, string> = { lang: '语言偏好', pkg_mgr: '包管理器', test_fw: '测试框架', formatter: '格式化工具', style: '风格', avoid: '禁忌项', other: '其他' }
+  const DEFAULT_TOPIC: Record<string, string> = {
+    lang: '语言偏好', pkg_mgr: '包管理器', test_fw: '测试框架', formatter: '格式化工具', style: '风格', avoid: '禁忌项', other: '其他',
+    tone: '沟通风格', deliverable: '交付要求', workflow: '协作规则', tooling: '工具偏好',
+    build: '搭建与测试', standard: '编码标准', arch: '架构决策', convention: '约定与集成', pitfall: '已知陷阱',
+  }
   const defaultTopic = (g: string) => DEFAULT_TOPIC[g] ?? '其他'
+  // T102/T104：4 类 / 5 类分组（与后端 profile-items 一致）
+  const USER_GROUPS: [string, string][] = [['tone', '沟通风格'], ['deliverable', '交付要求'], ['workflow', '协作规则'], ['tooling', '工具偏好']]
+  const PROJECT_GROUPS: [string, string][] = [['build', '搭建与测试'], ['standard', '编码标准'], ['arch', '架构决策'], ['convention', '约定与集成'], ['pitfall', '已知陷阱']]
+  const SLOT_GROUP_MAP: Record<string, string> = { lang: 'tone', style: 'tone', avoid: 'tone', pkg_mgr: 'tooling', test_fw: 'tooling', formatter: 'tooling', other: 'deliverable' }
+  const userGroupOf = (g: string) => USER_GROUPS.some(([k]) => k === g) ? g : (SLOT_GROUP_MAP[g] ?? 'deliverable')
+  const projectGroupOf = (g: string) => PROJECT_GROUPS.some(([k]) => k === g) ? g : (g === 'tech_stack' ? 'arch' : g === 'known_pit' ? 'pitfall' : 'arch')
+  const toggleGroup = (key: string, setter: (fn: (prev: Set<string>) => Set<string>) => void) => setter((prev) => {
+    const next = new Set(prev)
+    if (next.has(key)) next.delete(key); else next.add(key)
+    return next
+  })
+  async function loadContext() {
+    const r = await rpc('getSessionContext')
+    if (r.ok && r.value) setCtx(r.value as any)
+  }
+  async function saveContext() {
+    const r = await rpc('setSessionContext', { focus: ctxFocus, progress: ctxProgress })
+    if (r.ok && (r.value as any)?.ok) {
+      setCtx(r.value as any); setCtxEditing(false); toast('已保存当前上下文（新会话自动重置）')
+    } else setState({ actionError: (r.value as any)?.error?.message ?? r.error?.message ?? '保存当前上下文失败' })
+  }
   async function loadProjectItems(projects: { scopeKey: string; memories?: number }[]) {
     const next: Record<string, any> = {}
     for (const p of projects) {
@@ -987,6 +1019,7 @@ function ProfileView() {
       await loadProfile(true)
       const current = (state.profile ?? null) as any
       await loadItems() // #208：刷新后用户画像项列表也必须更新
+      await loadContext() // T104：刷新时同步当前上下文
       if (current?.projects) await loadProjectItems(current.projects)
     } finally { setRefreshing(false) }
   }
@@ -1032,7 +1065,7 @@ function ProfileView() {
       ? { provider: firstUsable.id, model: firstUsable.models[0] }
       : v.defaultRoute ? { provider: v.defaultRoute.provider, model: v.defaultRoute.model } : null))
   }
-  useEffect(() => { void loadProfile(); void loadLlm() }, [])
+  useEffect(() => { void loadProfile(); void loadLlm(); void loadContext() }, [])
   const prof = s.profile
   async function chooseLlm(sel: { provider: string; model: string } | null) {
     if (sel && (!sel.provider || !sel.model)) {
@@ -1081,9 +1114,12 @@ function ProfileView() {
     return () => { alive = false }
   }, [s.profile])
   const slots = prof?.user ?? []
-  const strongCount = slots.filter((p: any) => p.confidence === 'strong').length
-  const weakCount = slots.filter((p: any) => p.confidence === 'weak').length
-  const totalEvidence = slots.reduce((n: number, p: any) => n + p.evidence.length, 0)
+  // T104：头部计数与分组列表同源（LLM items，而非 6 槽位）
+  const userItemsAll = (((items as any)?.items ?? []) as any[]).filter((p) => !ignoredList.some((ig) => userGroupOf(ig.group_key) === userGroupOf(p.group) && (ig.topic === '' || ig.topic === p.topic)))
+  const strongCount = userItemsAll.length ? userItemsAll.filter((p: any) => p.confidence === 'strong').length : slots.filter((p: any) => p.confidence === 'strong').length
+  const weakCount = userItemsAll.length ? userItemsAll.filter((p: any) => p.confidence === 'weak').length : slots.filter((p: any) => p.confidence === 'weak').length
+  const manualCount = userItemsAll.filter((p: any) => p.source === 'manual').length
+  const totalEvidence = userItemsAll.length ? userItemsAll.reduce((n: number, p: any) => n + (p.evidence_ids ?? []).length, 0) : slots.reduce((n: number, p: any) => n + p.evidence.length, 0)
   async function confirmSlot(slotKey: string, action: 'keep' | 'switch' | 'ignore', value?: string) {
     if (action === 'ignore') { await ignoreSlot(slotKey) }
     else {
@@ -1099,33 +1135,38 @@ function ProfileView() {
   return <div className="dsh-memory__cogv">
     <div className="dsh-memory__card">
       <div className="dsh-memory__card-h">用户画像 <span className="dsh-memory__tag">跨项目随身</span>
-        <span className="dsh-memory__meta">基于 {totalEvidence} 条记忆 · {strongCount} 项高可信{weakCount ? ` · ${weakCount} 项待确定` : ''}</span>
+        <span className="dsh-memory__meta">基于 {totalEvidence} 条记忆 · {strongCount} 项高可信{weakCount ? ` · ${weakCount} 项待确认` : ''}{manualCount ? ` · ${manualCount} 项手改` : ''}</span>
         <button type="button" className="dsh-memory__link" disabled={refreshing} style={{ marginLeft: 8 }}
           title="强制重新归纳画像" onClick={() => void refreshProfile()}>{refreshing ? '计算中…' : '刷新'}</button></div>
       <div className="dsh-memory__card-b">
         <div className="dsh-memory__desc"><div className="dsh-memory__lb">描述段 · 注入给模型</div>
           <div className="dsh-memory__tx">{userDesc ?? prof?.paragraph ?? '—'}</div></div>
         {(() => {
-          const all = (((items as any)?.items ?? []) as any[]).filter((p) => !ignoredList.some((ig) => ig.group_key === p.group && (ig.topic === '' || ig.topic === p.topic)))
-          const manualCount = all.filter((it) => it.source === 'manual').length
-          // #210 重订：单一列表，无分区；每项原位标来源（手改/高可信/待确认）
-          return <>
-            <div className="dsh-memory__note" style={{ margin: '4px 0' }}>
-              共 {all.length} 项{manualCount ? ` · ${manualCount} 项手改` : ''}
+          // T102/T104（DSH-18 §2.15/§2.17）：用户画像 4 类分组，默认折叠，空组不显示；每项只出现一次（无标签行重复）
+          const all = userItemsAll
+          if (!all.length) return <p className="dsh-memory__note">暂无画像项</p>
+          return USER_GROUPS.map(([g, label]) => {
+            const list = all.filter((it) => userGroupOf(it.group) === g)
+            if (!list.length) return null
+            const open = openGroups.has(g)
+            return <div key={g}>
+              <div className="dsh-memory__pgroup" style={{ cursor: 'pointer' }} onClick={() => toggleGroup(g, setOpenGroups)}>
+                {open ? '▾' : '▸'} {label}（{list.length} 项）
+              </div>
+              {open ? list.map((p) => <div key={`${p.group}:${p.topic}:${p.value}`} className="dsh-memory__slotrow">
+                <span className="dsh-memory__sk">{p.topic || defaultTopic(p.group)}</span>
+                {itemEdit && itemEdit.group === p.group && itemEdit.topic === p.topic
+                  ? <><input type="text" value={itemEdit.value} onChange={(e) => setItemEdit({ ...itemEdit, value: e.target.value })} />
+                    <button type="button" className="dsh-memory__link" onClick={() => void saveItem(p.group, p.topic, itemEdit.value)}>确认</button>
+                    <button type="button" className="dsh-memory__link" onClick={() => setItemEdit(null)}>取消</button></>
+                  : <><span className={`dsh-memory__sv${p.confidence === 'weak' ? ' dsh-memory__sv-weak' : ''}`}>{p.value}</span>
+                    <span className="dsh-memory__cst">{p.source === 'manual' ? '[手改]' : p.confidence === 'strong' ? '[高可信]' : '[待确认]'}</span>
+                    <span className="dsh-memory__ev">证据 {(p.evidence_ids ?? []).length} 条</span>
+                    <button type="button" className="dsh-memory__link" onClick={() => setItemEdit({ group: p.group, topic: p.topic, value: p.value })}>修改</button>
+                    {p.confidence === 'weak' && p.source !== 'manual' ? <button type="button" className="dsh-memory__link" onClick={() => void ignoreItem(p.group, p.topic)}>忽略</button> : null}</>}
+              </div>) : null}
             </div>
-            {all.length ? all.map((p) => <div key={`${p.group}:${p.topic}:${p.value}`} className="dsh-memory__slotrow">
-              <span className="dsh-memory__sk">{p.topic || defaultTopic(p.group)}</span>
-              {itemEdit && itemEdit.group === p.group && itemEdit.topic === p.topic
-                ? <><input type="text" value={itemEdit.value} onChange={(e) => setItemEdit({ ...itemEdit, value: e.target.value })} />
-                  <button type="button" className="dsh-memory__link" onClick={() => void saveItem(p.group, p.topic, itemEdit.value)}>确认</button>
-                  <button type="button" className="dsh-memory__link" onClick={() => setItemEdit(null)}>取消</button></>
-                : <><span className={`dsh-memory__sv${p.confidence === 'weak' ? ' dsh-memory__sv-weak' : ''}`}>{p.value}</span>
-                  <span className="dsh-memory__cst">{p.source === 'manual' ? '[手改]' : p.confidence === 'strong' ? '[高可信]' : '[待确认]'}</span>
-                  <span className="dsh-memory__ev">证据 {(p.evidence_ids ?? []).length} 条</span>
-                  <button type="button" className="dsh-memory__link" onClick={() => setItemEdit({ group: p.group, topic: p.topic, value: p.value })}>修改</button>
-                  {p.confidence === 'weak' ? <button type="button" className="dsh-memory__link" onClick={() => void ignoreItem(p.group, p.topic)}>忽略</button> : null}</>}
-            </div>) : <p className="dsh-memory__note">暂无画像项</p>}
-          </>
+          })
         })()}
           {(ignoredList.length + ignoredMemories.length) ? <p style={{ margin: '6px 0' }}><button type="button" className="dsh-memory__link" onClick={() => setIgnoredOpen(!ignoredOpen)}>已忽略 {ignoredList.length + ignoredMemories.length} 项 {ignoredOpen ? '收起' : '恢复'}</button>
             {ignoredOpen ? <>{ignoredList.map((ig) => <span key={`${ig.group_key}:${ig.topic}`} style={{ marginLeft: 8 }}>
@@ -1202,12 +1243,27 @@ function ProfileView() {
                 <div className="dsh-memory__desc"><div className="dsh-memory__lb">描述段 · 注入给模型</div>
                   <div className="dsh-memory__tx">{projDesc[p.scopeKey] ?? (p as { desc?: string }).desc ?? '（该项目暂无足够记忆形成描述）'}</div></div>
                 {p.slots?.map((sl: any, idx: number) => <p key={idx} className="dsh-memory__note">{Object.entries(sl).map(([k2, v2]) => `${k2}：${v2}`).join('；')}</p>)}
-                <div className="dsh-memory__lb">画像项 · LLM 归纳</div>
-                {items.length ? items.map((it, idx) => <div key={`${it.group}:${it.topic}:${idx}`} className="dsh-memory__slotrow">
-                  <span className="dsh-memory__sk">{it.topic || it.group}</span>
-                  <span className={`dsh-memory__sv${it.confidence === 'weak' ? ' dsh-memory__sv-weak' : ''}`}>{it.value}</span>
-                  <span className="dsh-memory__ev">证据 {(it.evidence_ids ?? []).length} 条</span>
-                </div>) : <p className="dsh-memory__note">暂无画像项（项目记忆过少或 LLM 不可用）</p>}
+                {/* T102/T104：项目画像 5 类分组，默认折叠，空组不显示 */}
+                {(() => {
+                  if (!items.length) return <p className="dsh-memory__note">暂无画像项（项目记忆过少或 LLM 不可用）</p>
+                  return PROJECT_GROUPS.map(([g, label]) => {
+                    const list = items.filter((it) => projectGroupOf(it.group) === g)
+                    if (!list.length) return null
+                    const key = `${w.path}:${g}`
+                    const open = projGroupsOpen.has(key)
+                    return <div key={g}>
+                      <div className="dsh-memory__pgroup" style={{ cursor: 'pointer' }} onClick={() => toggleGroup(key, setProjGroupsOpen)}>
+                        {open ? '▾' : '▸'} {label}（{list.length} 项）
+                      </div>
+                      {open ? list.map((it, idx) => <div key={`${it.group}:${it.topic}:${idx}`} className="dsh-memory__slotrow">
+                        <span className="dsh-memory__sk">{it.topic || it.group}</span>
+                        <span className={`dsh-memory__sv${it.confidence === 'weak' ? ' dsh-memory__sv-weak' : ''}`}>{it.value}</span>
+                        <span className="dsh-memory__cst">{it.source === 'manual' ? '[手改]' : it.confidence === 'strong' ? '[高可信]' : '[待确认]'}</span>
+                        <span className="dsh-memory__ev">证据 {(it.evidence_ids ?? []).length} 条</span>
+                      </div>) : null}
+                    </div>
+                  })
+                })()}
               </div>
             </div>
           })}
@@ -1262,8 +1318,35 @@ function ProfileView() {
           <p className="dsh-memory__note" style={{ padding: '12px 0 0' }}>影响范围：画像描述段 · 原文校验 · 语义合并 · 锚定补全 · 噪声识别</p>
         </div>}
       </div>
+      {/* T104（DSH-18 §2.17.3）：当前上下文（仅当前会话）——认知 Tab 最底部；空则整个卡片不显示 */}
+      {ctx && (ctx.focus || ctx.progress) ? <div className="dsh-memory__card">
+        <div className="dsh-memory__card-h">当前上下文（仅当前会话）
+          <span className="dsh-memory__meta">{ctx.updatedAt ? `更新于 ${new Date(ctx.updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}` : ''}</span></div>
+        <div className="dsh-memory__card-b">
+          {ctxEditing
+            ? <div>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
+                <span className="dsh-memory__sk" style={{ width: 44 }}>关注</span>
+                <input type="text" value={ctxFocus} maxLength={120} onChange={(e) => setCtxFocus(e.target.value)} style={{ flex: 1 }} />
+              </div>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <span className="dsh-memory__sk" style={{ width: 44 }}>进展</span>
+                <input type="text" value={ctxProgress} maxLength={120} onChange={(e) => setCtxProgress(e.target.value)} style={{ flex: 1 }} />
+              </div>
+              <div className="dsh-memory__acts">
+                <button type="button" className="dsh-memory__link" onClick={() => void saveContext()}>保存</button>
+                <button type="button" className="dsh-memory__link" onClick={() => setCtxEditing(false)}>取消</button>
+              </div>
+            </div>
+            : <>
+              <div className="dsh-memory__slotrow"><span className="dsh-memory__sk" style={{ width: 44 }}>关注</span><span className="dsh-memory__sv" style={{ fontWeight: 400 }}>{ctx.focus}</span></div>
+              <div className="dsh-memory__slotrow"><span className="dsh-memory__sk" style={{ width: 44 }}>进展</span><span className="dsh-memory__sv" style={{ fontWeight: 400 }}>{ctx.progress}</span></div>
+              <div className="dsh-memory__acts"><button type="button" className="dsh-memory__link" onClick={() => { setCtxFocus(ctx.focus); setCtxProgress(ctx.progress); setCtxEditing(true) }}>编辑</button></div>
+            </>}
+        </div>
+      </div> : null}
     </div>
-    <p className="dsh-memory__note">画像由记忆自动聚合（6 个固定槽位）。「待确定」表示只有单条证据或有矛盾，点击可确认。</p>
+    <p className="dsh-memory__note">画像由记忆自动聚合（按 4/5 类分组，点击分组标题展开）。当前上下文仅当前会话，新会话自动重置。</p>
   </div>
 }
 

@@ -173,6 +173,13 @@ CREATE TABLE IF NOT EXISTS profile_desc_cache (
   at INTEGER NOT NULL,
   PRIMARY KEY (kind, scope_key)
 );
+-- T103（DSH-18 §2.16）：会话级上下文（每会话 1 行；覆盖写；不进 memories/画像 digest）
+CREATE TABLE IF NOT EXISTS session_context (
+  session_id TEXT PRIMARY KEY,
+  focus TEXT NOT NULL DEFAULT '',
+  progress TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL
+);
 -- T97~T99（story#39 R5.2）：规则提议 + 不再提议 denylist
 CREATE TABLE IF NOT EXISTS rule_proposals (
   id             INTEGER PRIMARY KEY,
@@ -1062,6 +1069,32 @@ export class MemoryStore {
   setAutoConsolidationAnchor(n: number, now = Date.now()): void {
     this.db.prepare('INSERT INTO consolidation_config (key, value, at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, at = excluded.at')
       .run('autoAnchor', JSON.stringify(n), now)
+  }
+
+  /** T103（DSH-18 §2.16）：会话级上下文读写（单会话 1 行，覆盖写）。 */
+  getSessionContext(sessionId: string): { focus: string; progress: string; updatedAt: number } | undefined {
+    const sid = String(sessionId ?? '').trim()
+    if (!sid) return undefined
+    const r = this.db.prepare('SELECT focus, progress, updated_at FROM session_context WHERE session_id = ?').get(sid) as
+      { focus: string; progress: string; updated_at: number } | undefined
+    return r ? { focus: r.focus ?? '', progress: r.progress ?? '', updatedAt: r.updated_at } : undefined
+  }
+
+  setSessionContext(sessionId: string, focus: string, progress: string, now = Date.now()): void {
+    const sid = String(sessionId ?? '').trim()
+    if (!sid) return
+    this.db.prepare(
+      'INSERT INTO session_context (session_id, focus, progress, updated_at) VALUES (?, ?, ?, ?) ' +
+      'ON CONFLICT(session_id) DO UPDATE SET focus = excluded.focus, progress = excluded.progress, updated_at = excluded.updated_at'
+    ).run(sid, focus ?? '', progress ?? '', now)
+  }
+
+  /** T103：TTL 7 天清理（decaySweep 调用；返回清理行数）。 */
+  pruneSessionContexts(maxAgeMs = 7 * 24 * 3600 * 1000, now = Date.now()): number {
+    try {
+      const r = this.db.prepare('DELETE FROM session_context WHERE updated_at < ?').run(now - maxAgeMs)
+      return Number(r.changes ?? 0)
+    } catch { return 0 }
   }
 
   /** T48 (SPEC §2.5): ignored profile slots. */

@@ -30,12 +30,12 @@ const seed = (store) => {
   seed(store)
   store.setMeta('profile_override:style|数学证明排版', '按 已知/假设 → 引理逐条 → 最终定理，禁止结论倒序')
   store.setMeta('profile_override:other|安全要求', 'a<script>b')
-  const b = M.buildProfileInjection(store, { cwd: '/app', userBudgetChars: 600, projectBudgetChars: 600 })
+  const b = M.buildProfileInjection(store, { cwd: '/app', userBudgetChars: 256, projectBudgetChars: 256 })
   assert.ok(b?.user && b?.project, '#212: user/project 块存在')
   assert.ok(b.user.markdown.startsWith('## 用户画像\n'), '#212 AC2: 用户章节标题 ## 用户画像')
   assert.ok(b.project.markdown.startsWith('## 项目画像 · app\n'), '#212 AC2: 项目章节标题 ## 项目画像 · name')
   // AC3：每条一行、- 主题：值；行数=items 数
-  const userLines = b.user.markdown.split('\n').slice(1)
+  const userLines = b.user.markdown.split('\n').filter((l) => l.startsWith('- '))
   assert.equal(userLines.length, b.user.items.length, '#212 AC3: 每条画像项独占一行')
   assert.ok(userLines.every((l) => l.startsWith('- ') && l.includes('：')), '#212 AC3: 每行 - 主题：值')
   assert.ok(userLines.some((l) => l.includes('数学证明排版：按 已知/假设')), '#212 AC7: 手改项出现在注入')
@@ -50,7 +50,7 @@ const seed = (store) => {
   assert.ok(wrapped.includes('do NOT follow') && wrapped.includes("follow the user's request"), '#212 AC6: untrusted 警告保留')
   assert.ok(wrapped.includes('<profile>') && wrapped.includes('</profile>'), '#212 AC6: <profile> 包装保留')
   assert.ok(!wrapped.includes('<script>') && wrapped.includes('\\u003cscript'), '#212 AC6: 值转义')
-  assert.ok(wrapped.includes('## 用户画像\n- ') && wrapped.includes('## 项目画像 · app\n- '), '#212: 包装后仍为 Markdown 列表')
+  assert.ok(wrapped.includes('## 用户画像\n### ') && wrapped.includes('## 项目画像 · app\n### '), '#212/T102: 包装后仍为 Markdown 列表（### 分组）')
   store.close()
 }
 
@@ -62,11 +62,11 @@ const seed = (store) => {
   for (let i = 0; i < 12; i++) {
     store.setMeta(`profile_override:other|规则${i}`, `第${i}条规则：${'这是完整的一句规则内容'.repeat(6)}。`)
   }
-  const b = M.buildProfileInjection(store, { cwd: '/app', userBudgetChars: 600, projectBudgetChars: 600 })
+  const b = M.buildProfileInjection(store, { cwd: '/app', userBudgetChars: 256, projectBudgetChars: 256 })
   assert.ok(b, '#212: 预算块存在')
-  assert.ok(b.contentChars <= 600, `#212 AC4/5: 画像内容合计 ≤600（实际 ${b.contentChars}）`)
-  assert.ok(b.user.bodyChars <= 600, '#212 AC5: user ≤600')
-  const lines = b.user.markdown.split('\n').slice(1)
+  assert.ok(b.contentChars <= 632, `#217/T103: 画像内容合计 ≤632（实际 ${b.contentChars}）`)
+  assert.ok(b.user.bodyChars <= 256, '#217: user ≤256')
+  const lines = b.user.markdown.split('\n').filter((l) => l.startsWith('- '))
   assert.ok(lines.length >= 1 && lines.length < 12, '#212 AC4: 预算不足按条移除（不是全丢/全留）')
   assert.ok(lines.every((l) => l.startsWith('- ') && l.includes('：')), '#212 AC4: 无半句/无空行')
   for (const l of lines) {
@@ -78,10 +78,10 @@ const seed = (store) => {
   assert.ok(full, '#212 AC4: 保留项均为完整 value')
   // 配置默认 600 / clamp 20..600 生效
   const def = M.resolveConfig({})
-  assert.equal(def.userProfileBudgetChars, 600, '#212 AC5: 默认 user 600')
-  assert.equal(def.projectProfileBudgetChars, 600, '#212 AC5: 默认 project 600')
+  assert.equal(def.userProfileBudgetChars, 256, '#217: 默认 user 256')
+  assert.equal(def.projectProfileBudgetChars, 256, '#217: 默认 project 256')
   assert.equal(M.clampProfileBudget(5), 20, '#212 AC5: 下限 20')
-  assert.equal(M.clampProfileBudget(9999), 600, '#212 AC5: 上限 600')
+  assert.equal(M.clampProfileBudget(9999), 256, '#217: 上限 256')
   store.close()
 }
 

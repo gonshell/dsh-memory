@@ -143,6 +143,8 @@ export function registerFirstTurnInjection(
           cwd: payload.agent.workingDirectory,
           userBudgetChars: options.userProfileBudgetChars,
           projectBudgetChars: options.projectProfileBudgetChars,
+          sessionId: sid,
+          contextBudgetChars: options.contextBudgetChars,
         })
         if (built) {
           const shouldInject = firstTurnFirstStep
@@ -159,9 +161,11 @@ export function registerFirstTurnInjection(
               turn: payload.turn, step: payload.step, session: sid,
               userChars: built.user?.bodyChars ?? 0,
               projectChars: built.project?.bodyChars ?? 0,
+              contextChars: built.context?.bodyChars ?? 0,
               totalChars: built.contentChars, digest: built.digest,
-              // #212：diag user/project 字段=Markdown 列表（含 "- 主题："）
+              // #212：diag user/project 字段=Markdown 列表（含 "- 主题："）；T103 加 context
               user: built.user?.markdown ?? null, project: built.project?.markdown ?? null,
+              context: built.context?.markdown ?? null,
             })
           }
         }

@@ -218,6 +218,8 @@ export class MemoryService {
         if (this.store.archive(row.id, now)) archived++
       }
     }
+    // T103：会话级上下文 TTL 7 天清理（不阻塞）
+    try { this.store.pruneSessionContexts(7 * 24 * 3600 * 1000, now) } catch { /* fail-open */ }
     return archived
   }
 

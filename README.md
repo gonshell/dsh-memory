@@ -45,12 +45,13 @@ Add to the `dsh-memory` entry in `~/.dsh/profiles/web/cordis.patch.yml`:
     enabled: true
     llmProfile: true          # LLM-written profile descriptions (template fallback)
     llmConsolidate: false     # opt-in LLM for consolidation (default off)
-    llmTimeoutMs: 5000
+    llmTimeoutMs: 30000        # #217: 5s→30s
     topK: 4
     injectBudgetChars: 4000
     profileInjection: first-turn   # first-turn | off
-    userProfileBudgetChars: 600    # 20~600（用户+项目合计 ≤600）
-    projectProfileBudgetChars: 600
+    userProfileBudgetChars: 256    # 20~256（#217）
+    projectProfileBudgetChars: 256
+    contextBudgetChars: 120        # T103 当前上下文
     ruleMinEvidence: 3             # 规则提议：证据数下限
     ruleMinSessions: 2             # 规则提议：跨会话数下限
     ruleCooldownDays: 7            # 同 hash 冷却期

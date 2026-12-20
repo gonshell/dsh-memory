@@ -56,6 +56,8 @@ export const ENDPOINTS: EndpointDef[] = [
   { method: 'recalcProfile', noArgs: true }, // #204: force recalc user+projects
   { method: 'deleteProfileOverride', noArgs: false }, // #210: restore manual override
   { method: 'revokeRuleDenylist', noArgs: false },
+  { method: 'getSessionContext', noArgs: true }, // T103: 当前会话上下文（focus/progress）
+  { method: 'setSessionContext', noArgs: false }, // T104: 手改当前上下文
 ]
 
 export const GATEWAY_METHODS = ENDPOINTS.map((e) => e.method)

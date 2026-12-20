@@ -142,9 +142,10 @@ const slot = (slot_key, name, value, confidence = 'strong') => ({
   assert.ok(built.contentChars <= 90, 'AC5: 合计 ≤ 配置预算之和')
   const def = M.resolveConfig({})
   assert.equal(def.profileInjection, 'first-turn', 'AC5: 默认 first-turn')
-  assert.equal(def.userProfileBudgetChars, 600, 'AC5: 默认用户 600')
+  assert.equal(def.userProfileBudgetChars, 256, '#217: 默认用户 256')
   assert.equal(M.clampProfileBudget(5), 20, 'AC5: 预算下限 clamp 20')
-  assert.equal(M.clampProfileBudget(9999), 600, 'AC5: 预算上限 clamp 600（合计 ≤600）')
+  assert.equal(M.clampProfileBudget(9999), 256, '#217: 预算上限 clamp 256')
+  assert.equal(def.contextBudgetChars, 120, 'T103: 默认 context 120')
   const off = harness(seed, { profileInjection: 'off' })
   const offText = fileText(await off.run({ turn: 1, step: 1, cwd: '/app' }))
   assert.ok(!offText.includes('## 用户画像'), 'AC5: profileInjection=off 不注入画像')
@@ -152,7 +153,7 @@ const slot = (slot_key, name, value, confidence = 'strong') => ({
   h.close()
   const dh = harness(seed, { userProfileBudgetChars: 120, projectProfileBudgetChars: 120 })
   const defBuilt = M.buildProfileInjection(dh.store, { cwd: '/app', userBudgetChars: 120, projectBudgetChars: 120 })
-  assert.ok(defBuilt.contentChars <= 600, `AC5: 默认合计 ≤600（${defBuilt.contentChars}）`)
+  assert.ok(defBuilt.contentChars <= 632, `#217/T103: 默认合计 ≤632（${defBuilt.contentChars}）`)
   dh.close()
 }
 
@@ -193,8 +194,8 @@ const slot = (slot_key, name, value, confidence = 'strong') => ({
   for (const o of others) assert.ok(input.some((r) => r.id === o.id), `AC8: 候选 #${o.id} 必进归纳输入（不被 50 条挤掉）`)
   const built = M.buildProfileItemsInput(input)
   for (const o of others) assert.ok(built.includes(`[${o.id}]`), `AC8: 输入文本含候选 #${o.id}`)
-  assert.equal(M.PROFILE_ITEMS_PROMPT_VERSION, 4, 'AC8/T101: prompt 版本 bump（旧缓存失效）')
-  assert.ok(M.PROFILE_ITEMS_SYSTEM.includes('group=other'), 'AC8: prompt 允许自定义 other 主题')
+  assert.equal(M.PROFILE_ITEMS_PROMPT_VERSION, 5, 'T102: prompt 版本 5（4 类/5 类分组）')
+  assert.ok(M.PROFILE_ITEMS_SYSTEM.includes('tone') && M.PROFILE_ITEMS_SYSTEM.includes('tooling'), 'T102: prompt 4 类分组（tone/deliverable/workflow/tooling）')
   const target = others[0]
   const out = M.validateProfileItems({ items: [{ topic: 'API约定', value: '字段使用 camelCase', group: 'other', evidence_ids: [target.id], confidence: 'strong' }] }, new Set(input.map((r) => r.id)))
   // AC8 端到端：fake LLM 返回 group=other/自定义 topic → getProfileItems 保留并展示
@@ -221,9 +222,9 @@ const slot = (slot_key, name, value, confidence = 'strong') => ({
   const remote = new M.MemoryRemote(fakeCtx, h.store, undefined, undefined, () => ({ enabled: true, provider: 'fake-provider', model: 'fake-model', timeoutMs: 5000 }))
   const res = await remote.getProfileItems({ kind: 'user' })
   assert.equal(res.source, 'llm', 'AC8: 走 LLM 归纳路径')
-  assert.ok(res.items.some((it) => it.group === 'other' && it.topic === 'API约定' && it.value.includes('camelCase')), 'AC8: other 自定义 topic 升格为画像项并返回')
+  assert.ok(res.items.some((it) => it.group === 'deliverable' && it.topic === 'API约定' && it.value.includes('camelCase')), 'T102: 旧 group=other 自定义 topic 归一为 deliverable 并返回')
   assert.equal(out?.length, 1, 'AC8: 自定义 topic/group=other 的升格项通过校验')
-  assert.equal(out[0].group, 'other')
+  assert.equal(out[0].group, 'deliverable', 'T102: group=other → deliverable')
   h.close()
 }
 
@@ -245,7 +246,7 @@ const slot = (slot_key, name, value, confidence = 'strong') => ({
 {
   const store = M.openStore(join(root, 'weak-212.db'))
   store.add({ text: '统一使用 pnpm 管理依赖', kind: 'preference', value_score: 0.8, source_session: 's1' })
-  const markdown = M.buildUserProfileText(store, 600)?.markdown ?? ''
+  const markdown = M.buildUserProfileText(store, 256)?.markdown ?? ''
   assert.ok(markdown.includes('（待确认）'), '#212 AC8: weak 项行末（待确认）')
   assert.ok(markdown.split('\n').some((l) => l.startsWith('- ') && l.includes('：') && l.endsWith('（待确认）')), '#212: weak 行完整格式')
   const slots = M.renderProfileParagraph([{ slot_key: 'pkg_mgr', name: '包管理器', value: 'pnpm', evidence: [1], sessionCount: 1, latestAt: 1, confidence: 'weak', conflicts: [] }])

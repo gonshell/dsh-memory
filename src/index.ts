@@ -18,6 +18,7 @@ import { createLlmCaller, resolveConsolidateEnabled, resolveExtractMode } from '
 import { registerHttpRoutes } from './http.ts'
 import { runConsolidation } from './consolidate.ts'
 import { extractTurnMemories, createExtractCaller } from './llm-extract.ts'
+import { extractSessionContext } from './session-context.ts'
 import { noiseGate } from './noise.ts'
 import { resolveMemoryScope } from './scope.ts'
 import { diag } from './diag.ts'
@@ -325,6 +326,24 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
       }
       // R7 (DSH-19 §5)：实时捕获到的会话也要记入 imported_sessions
       try { mem.store.markSessionImported(turn.sessionId) } catch { /* fail-open */ }
+      // T103（DSH-18 §2.16）：turn/end 后提取会话级上下文（3s/150tok；失败保留上次值）
+      try {
+        const contextCaller = options.llmProfile
+          ? createLlmCaller(ctx, {
+              enabled: true,
+              provider: readVolatileString((config as MemoryConfig).llmProvider) ?? options.llmProvider,
+              model: readVolatileString((config as MemoryConfig).llmModel) ?? options.llmModel,
+              timeoutMs: 3000,
+            })
+          : null
+        const ctxValue = await extractSessionContext(turn, contextCaller)
+        if (ctxValue && (ctxValue.focus || ctxValue.progress)) {
+          mem.store.setSessionContext(turn.sessionId, ctxValue.focus, ctxValue.progress)
+          diag('context/updated', { sessionId: turn.sessionId, focusChars: ctxValue.focus.length, progressChars: ctxValue.progress.length })
+        } else if (ctxValue) {
+          diag('context/empty', { sessionId: turn.sessionId })
+        }
+      } catch (err) { diag('context/error', { message: err instanceof Error ? err.message : String(err) }) }
     }
     async function pumpExtract() {
       if (extractBusy) return
@@ -426,12 +445,14 @@ export function apply(ctx: Context, config: MemoryConfig = {}) {
 // Re-export pure helpers for testing (no default export; loader still sees
 // apply/name/inject on the namespace, so inject metadata stays intact).
 export { sanitizeText, blocksToText, registerCapture } from './capture.ts'
+export { SESSION_CONTEXT_SYSTEM, validateSessionContext, shouldExtractSessionContext, buildSessionContextInput, extractSessionContext } from './session-context.ts'
 export { extractCandidates, scoreValue, reconstructabilityReason } from './extract.ts'
 export { noiseGate, looksLikeInstruction, looksLikeStatement, looksLikeQuestion } from './noise.ts'
 export { MemoryService, wrapUntrusted, wrapUntrustedIndex } from './service.ts'
 export {
-  buildProfileInjection, buildUserProfileText, buildProjectProfileText, wrapUntrustedProfile,
-  normalizeWorkspaceKey, PROFILE_WRAPPER_HEADER, PROFILE_WRAPPER_FOOTER,
+  buildProfileInjection, buildUserProfileText, buildProjectProfileText, buildSessionContextText, wrapUntrustedProfile,
+  normalizeWorkspaceKey, PROFILE_WRAPPER_HEADER, PROFILE_WRAPPER_FOOTER, PROFILE_TOTAL_BUDGET_CHARS,
+  PROFILE_USER_MAX_CHARS, PROFILE_PROJECT_MAX_CHARS, CONTEXT_BUDGET_CHARS,
 } from './profile-injection.ts'
 export { extractFileAnchors, deriveTopicAnchor } from './capture.ts'
 export { GATEWAY_METHODS, NO_ARG_METHODS } from './endpoints.ts'
@@ -441,7 +462,7 @@ export { aggregateProfile, applySlotOverrides, joinCompleteSentences, renderProf
 export { computeProjectProfile } from './profile-source.ts'
 export {
   profileDigest, validateProfileParagraph, buildUserInput, buildProjectInput, normalizeDesc,
-  USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, generateProfileDesc, descLengthBounds, profileDescCacheValid, PROFILE_DESC_PROMPT_VERSION, templateSimilarity, isTemplateLikeProfileText, sanitizeLlmText,
+  USER_DESC_SYSTEM, PROJECT_DESC_SYSTEM, generateProfileDesc, descLengthBounds, truncateProfileParagraph, profileDescCacheValid, PROFILE_DESC_PROMPT_VERSION, templateSimilarity, isTemplateLikeProfileText, sanitizeLlmText,
 } from './profile-llm.ts'
 /**
  * bug#97（v0.14.5 审查 A3）：自动整理阈值判定——「自上次自动整理以来新增记忆条数」
@@ -458,7 +479,7 @@ export { firstTurnQuery, registerFirstTurnInjection } from './inject.ts'
 export { MemoryRemote, probeLlm } from './rpc.ts'
 export { resolveConsolidateEnabled, resolveExtractMode, llmRuntimeState } from './llm-call.ts'
 export { decompressZstdFrames } from './history.ts'
-export { selectProfileItemInput, selectOtherCandidates, buildProfileItemsInput, profileItemsDigest, validateProfileItems, mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots, profileItemsEmptyState, sanitizeProfileItems, ITEM_GROUPS, PROFILE_ITEM_LIMIT, PROFILE_ITEMS_SYSTEM, PROFILE_ITEMS_PROMPT_VERSION, profileItemsTimeoutMs, mergeManualOverrides } from './profile-items.ts'
+export { selectProfileItemInput, selectOtherCandidates, buildProfileItemsInput, profileItemsDigest, validateProfileItems, mergeProfileItems, computeConfidence, rankAndCapProfileItems, fallbackItemsFromSlots, profileItemsEmptyState, sanitizeProfileItems, ITEM_GROUPS, PROFILE_ITEM_LIMIT, PROFILE_ITEMS_SYSTEM, PROFILE_ITEMS_PROJECT_SYSTEM, PROFILE_ITEMS_PROMPT_VERSION, profileItemsTimeoutMs, mergeManualOverrides, dedupeProfileItems, normalizeItemGroup, groupLabel, GROUP_LABEL, USER_GROUP_ORDER, PROJECT_GROUP_ORDER, DEFAULT_TOPIC, defaultTopic, defaultTopicFor } from './profile-items.ts'
 export { validateProfileEdit } from './rpc.ts'
 export { EXTRACT_SYSTEM, validateExtraction, shouldExtractWithLlm, buildExtractInput, extractTurnMemories, toCandidates, memoryTextCompleteness, isCompleteMemoryText } from './llm-extract.ts'
 export { createMemoryRemoteInfo } from './typert-spec.ts'

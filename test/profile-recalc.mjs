@@ -196,7 +196,7 @@ const seedProject = (store, scopeKey = '/workspace') => [
   assert.ok(M.PROFILE_ITEMS_SYSTEM.includes('帮我改第3行'), 'T101: 规则 9 反例')
   assert.ok(M.PROFILE_ITEMS_SYSTEM.includes('应尽量填满'), 'T101: 结尾尽量填满')
   assert.ok(!M.PROFILE_ITEMS_SYSTEM.includes('宁缺毋滥'), 'T101: 移除宁缺毋滥')
-  assert.equal(M.PROFILE_ITEMS_PROMPT_VERSION, 4, 'T101: prompt 版本 4（旧缓存失效）')
+  assert.equal(M.PROFILE_ITEMS_PROMPT_VERSION, 5, 'T102: prompt 版本 5（4 类/5 类分组）')
   assert.equal(M.profileItemsTimeoutMs(5000), 6000, '#204 真机: 低配置超时仍保底 6s')
   assert.equal(M.profileItemsTimeoutMs(20000), 20000, '#204 真机: 使用配置 llmTimeoutMs（test host 20s）')
   const client = readFileSync(new URL('../src/client.tsx', import.meta.url), 'utf8')
@@ -229,7 +229,7 @@ const seedProject = (store, scopeKey = '/workspace') => [
   assert.ok(Array.isArray(parsedProf.workspaces) && parsedProf.workspaces.length >= 1, '#206: strict result 保留 workspaces（不被剥离）')
   assert.ok('currentWorkspace' in parsedProf, '#206: strict result 保留 currentWorkspace')
   parse('recalcProfile', recalc)
-  assert.equal(info.descriptors.length, 44, '契约: endpoints 44')
+  assert.equal(info.descriptors.length, 46, '契约: endpoints 46')
   store.close()
 }
 
