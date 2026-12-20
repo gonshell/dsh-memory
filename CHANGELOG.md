@@ -11,7 +11,9 @@
 - **T103 会话级上下文**：新增 `session_context` 表；`turn/end` 后 LLM `purpose='memory-context'`（150tok/3s/输入 800/输出 ≤120）；注入 `<profile>` 内第三个 `## 当前上下文`（关注/进展，预算 120）；不进画像 digest/memories；session 隔离；失败保留上次；decaySweep TTL 7 天清理；RPC `getSessionContext`/`setSessionContext`（endpoints 44→46）。
 - **T104 UI**：用户 4 类/项目 5 类分组折叠（默认收起、空组不显示）；认知 Tab 底部「当前上下文（仅当前会话）」卡片（关注/进展/更新时间/编辑保存）；移除旧标签行；头部计数与 items 同源。
 - **预算**：user 256 + project 256 + context 120 = 632（索引 1200，总 1832）；#212 的 600 方案按 #217/§2.16.6 回落到 256。
-- **测试**：新增 `test/batch-217-104.mjs`；既有 smoke/profile-injection/profile-inject-markdown/profile-overrides/profile-recalc 按新规格更新；全量 test:all 通过。
+- **#218（P1，复审发现，批内修）**：`rankAndCapProfileItems` 透传 `kind`（默认 user）给 `dedupeProfileItems`；项目注入/getProfileItems（cache/LLM/fallback/合并）全部传 `'project'`，项目 5 类分组不再塌缩为 deliverable/arch；补项目 5 组 rank/注入/LLM/缓存/ignore 测试。
+- **#219（P2，复审发现，批内修）**：项目画像项支持修改/忽略/恢复——项目 override 键 `profile_override:project|<scopeKey>|<group>|<topic>`（`store.projectOverrides`，用户 overrides 排除项目键）；`profileEdit`/`profileConfirmSlot` 接受可选 `kind`+`scopeKey`（契约同步）；`mergeOverridesFor('project')` 合并项目手改（不被 LLM 重算覆盖）；UI 项目行加 [修改]/[忽略]/[手改] 与已忽略恢复区；项目 ignored 复用既有 RPC。
+- **测试**：新增 `test/batch-217-104.mjs`（含 #218/#219 项目用例）；既有 smoke/profile-injection/profile-inject-markdown/profile-overrides/profile-recalc 按新规格更新；全量 test:all 通过。
 
 ---
 

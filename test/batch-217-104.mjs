@@ -228,6 +228,74 @@ const fakeStream = (text) => (async function* () { for (const c of chunks(text))
   store.close()
 }
 
+// ── #218：项目画像 5 类分组（rank/dedupe 按 kind）──────────────────────────
+{
+  const pj = (group, topic, value, extra = {}) => ({ group, topic, value, evidence_ids: [1], confidence: 'strong', updated_at: 1, source: 'llm', ...extra })
+  const five = [pj('build', '测试命令', 'pnpm test:all'), pj('standard', '提交规范', 'fix: 前缀 + bug ID'), pj('arch', '技术栈', 'Node 24 ESM'), pj('convention', '部署', 'Docker Compose'), pj('pitfall', 'FTS5', '需先转义')]
+  const ranked = M.rankAndCapProfileItems(five, undefined, undefined, 'project')
+  assert.deepEqual(ranked.map((x) => x.group).sort(), ['arch', 'build', 'convention', 'pitfall', 'standard'], '#218: 项目 5 类分组不被塌缩（rank 按 kind=project 去重）')
+  assert.equal(ranked.length, 5, '#218: 项目 5 项不被单组≤4 误截')
+  assert.equal(M.dedupeProfileItems(five, 'project').length, 5, '#218: 项目跨组不去重')
+  // 项目注入：3 条项目记忆（技术栈/团队约定/已知陷阱）→ 3 个 ### 分组
+  const store = M.openStore(join(root, 'proj218.db'))
+  store.add({ text: '项目技术栈 Node 24 ESM + SQLite + FTS5', kind: 'semantic', scope_type: 'project', scope_key: '/proj', value_score: 0.9 })
+  store.add({ text: '团队约定：部署统一使用 Docker Compose，接口遵循 RESTful 约定', kind: 'semantic', scope_type: 'project', scope_key: '/proj', value_score: 0.9 })
+  store.add({ text: 'FTS5 对版本号查询会报语法错误，需要先转义', kind: 'lesson', scope_type: 'project', scope_key: '/proj', value_score: 0.9 })
+  const b = M.buildProjectProfileText(store, '/proj', 256)
+  assert.ok(b?.markdown.includes('### 架构决策'), '#218: 项目注入含 ### 架构决策')
+  assert.ok(b?.markdown.includes('### 约定与集成'), '#218: 项目注入含 ### 约定与集成（团队约定→convention）')
+  assert.ok(b?.markdown.includes('### 已知陷阱'), '#218: 项目注入含 ### 已知陷阱')
+  // 项目 ignore：pitfall 整组忽略后注入/列表隐藏，restore 恢复
+  const remote = new M.MemoryRemote({ reflect: { provide: () => () => {} }, get: () => undefined }, store)
+  const before = remote.getProfileItems({ kind: 'project', scopeKey: '/proj' })
+  // 无 LLM 时同步返回 fallback（getProfileItems 是 async，await）
+  const itemsBefore = (await before).items
+  assert.ok(itemsBefore.some((i) => i.group === 'pitfall'), '#218: fallback 项目项含 pitfall')
+  assert.ok(itemsBefore.some((i) => i.group === 'arch'), '#218: fallback 项目项含 arch')
+  assert.ok(itemsBefore.some((i) => i.group === 'convention'), '#218: fallback 项目项含 convention')
+  remote.ignoreProfileItem({ kind: 'project', scopeKey: '/proj', group: 'pitfall', topic: '' })
+  const itemsAfter = (await remote.getProfileItems({ kind: 'project', scopeKey: '/proj' })).items
+  assert.ok(!itemsAfter.some((i) => i.group === 'pitfall'), '#218: 项目 ignore pitfall 后隐藏')
+  const ig = remote.getIgnoredProfileItems({ kind: 'project', scopeKey: '/proj' })
+  assert.ok(ig.items.some((x) => x.group_key === 'pitfall'), '#219: 项目 ignored 列表可读（恢复入口）')
+  remote.restoreProfileItem({ kind: 'project', scopeKey: '/proj', group: 'pitfall', topic: '' })
+  assert.ok((await remote.getProfileItems({ kind: 'project', scopeKey: '/proj' })).items.some((i) => i.group === 'pitfall'), '#218: 项目 ignore restore 恢复')
+  // 项目手改：profileEdit(kind=project, scopeKey) 持久化 + 合并；用户 override 不混入
+  const ed = remote.profileEdit({ slotKey: 'arch', topic: '技术栈', value: 'Rust + SQLite', kind: 'project', scopeKey: '/proj' })
+  assert.equal(ed.ok, true, '#219: 项目手改保存成功')
+  const manual = (await remote.getProfileItems({ kind: 'project', scopeKey: '/proj' })).items.find((i) => i.group === 'arch' && i.topic === '技术栈')
+  assert.equal(manual?.value, 'Rust + SQLite', '#219: 项目手改合并进 items')
+  assert.equal(manual?.source, 'manual', '#219: 项目手改标 source=manual')
+  assert.ok(store.projectOverrides('/proj').some((o) => o.group === 'arch' && o.value === 'Rust + SQLite'), '#219: 项目 override 按 scopeKey 存储')
+  assert.ok(!remote.getProfile().overrides.some((o) => o.value === 'Rust + SQLite'), '#219: 项目 override 不进用户 overrides')
+  assert.ok(M.buildProjectProfileText(store, '/proj', 256)?.markdown.includes('Rust + SQLite'), '#219: 项目手改进入项目注入')
+  // 项目 LLM 路径：5 类分组保留 + 缓存读回保留
+  let calls = 0
+  const llm = {
+    listProviders: () => [{ id: 'fake-provider' }],
+    stream: (opts) => {
+      calls++
+      const ids = String(opts.messages?.[0]?.content?.[0]?.text ?? '').match(/\[(\d+)\]/g)?.map((x) => Number(x.slice(1, -1))) ?? []
+      const out = JSON.stringify({ items: five.map((it) => ({ ...it, evidence_ids: [ids[0] ?? 1] })) })
+      return (async function* () { for (const c of chunks(out)) yield c })()
+    },
+  }
+  const ctx = {
+    reflect: { provide: () => () => {} },
+    get: (n) => n === 'llm' ? llm : n === 'agentDefaultModel' ? { currentSelection: () => ({ provider: 'fake-provider', model: 'fake-model' }) } : undefined,
+  }
+  const llmRemote = new M.MemoryRemote(ctx, store, undefined, undefined, () => ({ enabled: true, provider: 'fake-provider', model: 'fake-model', timeoutMs: 5000 }))
+  const llmItems = (await llmRemote.getProfileItems({ kind: 'project', scopeKey: '/proj', force: true })).items
+  assert.deepEqual(llmItems.map((x) => x.group).sort(), ['arch', 'build', 'convention', 'pitfall', 'standard'], '#218: 项目 LLM 结果 5 类分组保留')
+  assert.ok(calls >= 1, '#218: 项目 LLM 被调用')
+  const cachedItems = (await llmRemote.getProfileItems({ kind: 'project', scopeKey: '/proj' })).items
+  assert.deepEqual(cachedItems.map((x) => x.group).sort(), ['arch', 'build', 'convention', 'pitfall', 'standard'], '#218: 项目缓存读回 5 类分组保留')
+  // 项目手改 override 在 LLM 重算后仍保留（merge 在读取时）
+  const afterForce = cachedItems.find((i) => i.group === 'arch' && i.topic === '技术栈')
+  assert.equal(afterForce?.value, 'Rust + SQLite', '#219: 项目手改不被 LLM 重算覆盖')
+  store.close()
+}
+
 // ── T102/T104 UI 静态：4/5 类分组折叠、空组不显示、上下文卡片/编辑 ───────────
 {
   assert.ok(client.includes('USER_GROUPS') && client.includes('PROJECT_GROUPS'), 'T104: UI 4/5 类分组常量')
@@ -240,6 +308,11 @@ const fakeStream = (text) => (async function* () { for (const c of chunks(text))
   assert.ok(client.includes('新会话自动重置'), 'T104: 新会话重置说明')
   assert.ok(!client.includes('dsh-memory__tagrow'), 'T104: 旧标签行已移除（分组展示，不重复）')
   assert.ok(client.includes("it.source === 'manual' ? '[手改]'"), 'T104: 手改标记保留')
+  // #219：项目项修改/忽略/恢复
+  assert.ok(client.includes("saveItem(it.group, it.topic, itemEdit.value, 'project', w.path)"), '#219: 项目项修改保存带 kind=project/scopeKey')
+  assert.ok(client.includes("ignoreItem(it.group, it.topic, 'project', w.path)"), '#219: 项目项忽略带 kind=project/scopeKey')
+  assert.ok(client.includes("restoreItem(ig.group_key, ig.topic, 'project', w.path)"), '#219: 项目已忽略项可恢复')
+  assert.ok(client.includes("projectIgnored[w.path]"), '#219: 项目已忽略区显示')
 }
 
 rmSync(root, { recursive: true, force: true })

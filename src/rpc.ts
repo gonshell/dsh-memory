@@ -590,7 +590,7 @@ export class MemoryRemote extends TypertRemoteService {
   }
 
   /** T51 (SPEC §2.5) + T90/#162：三选一（keep/switch）——只更新画像，不写 memories。 */
-  profileConfirmSlot(input: { slotKey: string; action: 'keep' | 'switch'; value?: string }) {
+  profileConfirmSlot(input: { slotKey: string; action: 'keep' | 'switch'; value?: string; kind?: string; scopeKey?: string }) {
     if (input.action !== 'switch') return { ok: true }
     const slotKey = String(input.slotKey ?? '').trim()
     const value = typeof input.value === 'string' ? input.value.trim() : ''
@@ -598,14 +598,17 @@ export class MemoryRemote extends TypertRemoteService {
     if (invalid) return { ok: false, error: { message: invalid } }
     // #210：topic 空时归一为 group 默认名，保证 override 能定位画像项
     const topic = String((input as { topic?: string }).topic ?? '').trim() || defaultTopic(slotKey)
-    this.store.setMeta(`profile_override:${slotKey}|${topic}`, value)
-    diag('profile/confirm-switch', { slotKey, topic })
+    const kind = input.kind === 'project' ? 'project' : 'user'
+    const scopeKey = kind === 'project' ? (normalizeWorkspaceKey(input.scopeKey) ?? '') : ''
+    if (kind === 'project' && !scopeKey) return { ok: false, error: { message: '项目画像缺少 scopeKey' } }
+    this.store.setMeta(kind === 'project' ? `profile_override:project|${scopeKey}|${slotKey}|${topic}` : `profile_override:${slotKey}|${topic}`, value)
+    diag('profile/confirm-switch', { slotKey, topic, kind, scopeKey })
     return { ok: true }
   }
 
   /** T52 (SPEC §2.6) + T90/#162/#166：修改画像值——写 override（group|topic 维度），不产生 memories 行。 */
   profileEdit(
-    inputOrKey: { slotKey?: string; value?: string; topic?: string } | string,
+    inputOrKey: { slotKey?: string; value?: string; topic?: string; kind?: string; scopeKey?: string } | string,
     value?: string,
     topic?: string,
   ) {
@@ -623,8 +626,12 @@ export class MemoryRemote extends TypertRemoteService {
       diag('profile/edit-invalid', { reason: invalid })
       return { ok: false, error: { message: invalid } }
     }
-    this.store.setMeta(`profile_override:${key}|${tp}`, val)
-    diag('profile/edit', { slotKey: key, topic: tp })
+    // #219：项目画像手改（kind=project + scopeKey）写入项目 override；用户画像保持原键
+    const kind = raw.kind === 'project' ? 'project' : 'user'
+    const scopeKey = kind === 'project' ? (normalizeWorkspaceKey(raw.scopeKey) ?? '') : ''
+    if (kind === 'project' && !scopeKey) return { ok: false, error: { message: '项目画像缺少 scopeKey' } }
+    this.store.setMeta(kind === 'project' ? `profile_override:project|${scopeKey}|${key}|${tp}` : `profile_override:${key}|${tp}`, val)
+    diag('profile/edit', { slotKey: key, topic: tp, kind, scopeKey })
     return { ok: true, slotKey: key, topic: tp, value: val }
   }
 
@@ -811,7 +818,7 @@ export class MemoryRemote extends TypertRemoteService {
       if (!cached) return null
       try {
         let it = sanitizeProfileItems(JSON.parse(cached.items_json) as ProfileItem[], kind)
-        it = this.mergeOverridesFor(kind, it)
+        it = this.mergeOverridesFor(kind, it, scopeKey)
         return this.filterIgnoredItems(it, kind, scopeKey)
       } catch { return null }
     })()
@@ -822,7 +829,7 @@ export class MemoryRemote extends TypertRemoteService {
         // #210：旧缓存 topic 为空时回填并写回，保证 profile_items_cache 不留空 topic
         const cleaned = JSON.stringify(items)
         if (cleaned !== cached.items_json) this.store.setProfileItemsCache(kind, scopeKey, digest, cleaned)
-        items = rankAndCapProfileItems(this.mergeOverridesFor(kind, items)) // #210：合并手改项并保护不被上限截断
+        items = rankAndCapProfileItems(this.mergeOverridesFor(kind, items, scopeKey), undefined, undefined, kind) // #210/#218：按 kind 分组去重 + 合并手改 + 上限保护
         items = this.filterIgnoredItems(items, kind, scopeKey) // #196：服务端也应用 ignored
         diag('profile-items/cache', { kind, scopeKey, count: items.length })
         return { kind, scopeKey, items, source: 'cache' as const, digest, emptyState: profileItemsEmptyState(rows.length, items), promptVersion: PROFILE_ITEMS_PROMPT_VERSION }
@@ -859,7 +866,7 @@ export class MemoryRemote extends TypertRemoteService {
             diag('profile-items/llm', { kind, scopeKey, count: 0, empty: true })
           } else if (checked && checked.length > 0) {
             llmAnswered = true
-            items = rankAndCapProfileItems(computeConfidence(mergeProfileItems(checked), inputRows))
+            items = rankAndCapProfileItems(computeConfidence(mergeProfileItems(checked), inputRows), undefined, undefined, kind)
             source = 'llm'
             diag('profile-items/llm', { kind, scopeKey, count: items.length })
           } else {
@@ -881,8 +888,8 @@ export class MemoryRemote extends TypertRemoteService {
       if (!(force && llmAnswered)) {
         // 降级：用户→6 槽位正则；项目→项目槽位（tech_stack/known_pit）（#172）
         const fb = kind === 'project'
-          ? rankAndCapProfileItems(projectFallbackItems(this.projectDescSource(scopeKey).labels, rows, this.projectDescSource(scopeKey).labelEvidence))
-          : rankAndCapProfileItems(fallbackItemsFromSlots(rows, (k) => this.store.ignoredSlots().includes(k)))
+          ? rankAndCapProfileItems(projectFallbackItems(this.projectDescSource(scopeKey).labels, rows, this.projectDescSource(scopeKey).labelEvidence), undefined, undefined, 'project')
+          : rankAndCapProfileItems(fallbackItemsFromSlots(rows, (k) => this.store.ignoredSlots().includes(k)), undefined, undefined, 'user')
         // T102：归一化分组（项目 fallback 已是 5 类；用户 fallback 已是 4 类）
         for (const it of fb) it.group = normalizeItemGroup(it.group, kind)
         items = fb
@@ -893,7 +900,7 @@ export class MemoryRemote extends TypertRemoteService {
     }
     // #198/#210：缓存**原始 LLM 项**（不含手改合并）；读取时再合并 override，保证手改永不被 LLM 覆盖
     const baseCache = (items ?? []).map((it) => ({ ...it, source: 'llm' as const }))
-    const merged = rankAndCapProfileItems(this.mergeOverridesFor(kind, baseCache))
+    const merged = rankAndCapProfileItems(this.mergeOverridesFor(kind, baseCache, scopeKey), undefined, undefined, kind)
     const visibleItems = this.filterIgnoredItems(merged, kind, scopeKey)
     // #204：force 失败不写缓存（上面已优先返回旧项）；force 成功/普通路径写回
     if (!force || source === 'llm') this.store.setProfileItemsCache(kind, scopeKey, digest, JSON.stringify(baseCache))
@@ -1002,8 +1009,9 @@ export class MemoryRemote extends TypertRemoteService {
     return mergeManualOverrides(items, this.store.profileOverrides(), 'user')
   }
 
-  private mergeOverridesFor(kind: 'user' | 'project', items: ProfileItem[]): ProfileItem[] {
-    return kind === 'user' ? this.mergeOverrides(items) : items
+  /** #219：项目画像手改也参与合并（按 scopeKey 隔离）；用户走全局 override。 */
+  private mergeOverridesFor(kind: 'user' | 'project', items: ProfileItem[], scopeKey = ''): ProfileItem[] {
+    return kind === 'user' ? this.mergeOverrides(items) : mergeManualOverrides(items, this.store.projectOverrides(scopeKey), 'project')
   }
 
   /** #210：恢复/删除手改 override（清除 meta，回到 LLM 归纳原值）。 */

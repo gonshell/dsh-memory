@@ -75,3 +75,17 @@ owner: AI-开发者
 
 ## 七、批次
 v0.16.14 单批：一次聚焦审查 + 一次测试；仅部署 dsh-harness-test，proxy 等用户明确指示。
+
+## 复审修复：#218（P1）+ #219（P2）
+
+### #218 项目 5 类分组塌缩
+- 根因：`rankAndCapProfileItems` 内部 `dedupeProfileItems(items)` 未传 kind（默认 user），项目组 build/standard/arch/convention/pitfall 被按 user 归一为 deliverable；随后项目 fallback 又把 deliverable 归一为 arch。
+- 修复：`rankAndCapProfileItems(items, limit, budgetChars, kind='user')` 透传 kind 给 `dedupeProfileItems`；所有项目调用点传 `'project'`：`profile-injection.buildProjectProfileText`、`rpc.getProfileItems`（cache 读/LLM/fallback/合并后）。项目 fallback 保留 arch/convention/pitfall。
+- 测试：`batch-217-104` 增项目 5 类 rank/dedupe、项目注入 3 个 ### 分组（架构决策/约定与集成/已知陷阱）、fallback 3 组、LLM 5 类、缓存读回 5 类、项目 ignore pitfall 隐藏/恢复。
+
+### #219 项目项缺少修改/忽略/恢复
+- 存储：`meta` 新增项目 override 键 `profile_override:project|<scopeKey>|<group>|<topic>`；`store.projectOverrides(scopeKey)` 读取；`profileOverrides()` 排除项目键（用户 overrides 不混入）。
+- RPC：`profileEdit`/`profileConfirmSlot` 接受可选 `kind`（user|project）+ `scopeKey`；project 必须带 scopeKey；写入项目键。`mergeOverridesFor('project', items, scopeKey)` 用项目 overrides 合并（手改不被 LLM 重算覆盖）。项目 ignored/restore 复用既有 `ignoreProfileItem`/`restoreProfileItem`/`getIgnoredProfileItems`（已支持 kind/scopeKey）。
+- 契约：profileEdit/profileConfirmSlot input codec/strictCodec 增加可选 kind/scopeKey。
+- UI：项目分组行加 [手改]/[高可信]/[待确认] + 证据 + [修改]（行内输入保存/取消）+ weak 非手改 [忽略]；项目卡底部「已忽略 N 项 [恢复]」按工作区展开/恢复；`loadProjectItems` 同时拉取项目 ignored；修改/忽略/恢复后刷新项目 items/ignored。
+- 测试：batch 增项目手改持久化/合并/注入/不被重算覆盖/用户 overrides 不混入、项目 ignored 读/恢复、UI 静态（saveItem/ignoreItem/restoreItem 带 kind=project+scopeKey、projectIgnored）。

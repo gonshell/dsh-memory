@@ -30,7 +30,7 @@ export function groupLabel(group: string): string { return GROUP_LABEL[group] ??
 /** #210（DSH-18 §2.14.6）：画像项 topic 不得为空；LLM/fallback 未给出时按 group 回填。 */
 export const DEFAULT_TOPIC: Record<string, string> = {
   lang: '语言偏好', pkg_mgr: '包管理器', test_fw: '测试框架', formatter: '格式化工具',
-  style: '风格', avoid: '禁忌项', other: '其他',
+  style: '风格', avoid: '禁忌项', other: '其他', tech_stack: '技术栈', known_pit: '已知陷阱',
   tone: '沟通风格', deliverable: '交付要求', workflow: '协作规则', tooling: '工具偏好',
   build: '搭建与测试', standard: '编码标准', arch: '架构决策', convention: '约定与集成', pitfall: '已知陷阱',
 }
@@ -344,9 +344,9 @@ export function computeConfidence(items: ProfileItem[], rows: MemoryRow[]): Prof
 }
 
 /** 排序 + 上限 8 + 预算 600：confidence → evidence → 新鲜度；超预算先压 value 再减条数。 */
-export function rankAndCapProfileItems(items: ProfileItem[], limit = PROFILE_ITEM_LIMIT, budgetChars = PROFILE_BUDGET_CHARS): ProfileItem[] {
-  // T102（§2.15.5）：同组内去重；每类 ≤4 项（手改不截断）；总 ≤8
-  const deduped = dedupeProfileItems(items)
+export function rankAndCapProfileItems(items: ProfileItem[], limit = PROFILE_ITEM_LIMIT, budgetChars = PROFILE_BUDGET_CHARS, kind: 'user' | 'project' = 'user'): ProfileItem[] {
+  // T102（§2.15.5）：同组内去重（按 kind 归一化分组）；每类 ≤4 项（手改不截断）；总 ≤8
+  const deduped = dedupeProfileItems(items, kind)
   const manual = deduped.filter((it) => it.source === 'manual')
   const sortedLlm = deduped.filter((it) => it.source !== 'manual').sort((a, b) =>
     (a.confidence === 'strong' ? 0 : 1) - (b.confidence === 'strong' ? 0 : 1)

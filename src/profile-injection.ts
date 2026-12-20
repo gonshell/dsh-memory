@@ -134,7 +134,7 @@ export function buildUserProfileText(store: MemoryStore, budgetChars: number): I
     base = fallbackItemsFromSlots(rows, ignored)
   }
   const ignoredTopicsAll = store.ignoredTopics('user', '')
-  const items = rankAndCapProfileItems(mergeManualOverrides(base, store.profileOverrides(), 'user'))
+  const items = rankAndCapProfileItems(mergeManualOverrides(base, store.profileOverrides(), 'user'), undefined, undefined, 'user')
     .filter((it) => !ignoredTopicsAll.some((g) => normalizeItemGroup(g.group_key, 'user') === it.group && (g.topic === '' || g.topic === it.topic)))
   const budget = Math.min(Math.max(20, budgetChars || PROFILE_USER_MAX_CHARS), PROFILE_USER_MAX_CHARS)
   const selected = selectGroupedForBudget(items, USER_GROUP_ORDER, budget, 'user')
@@ -176,10 +176,10 @@ export function buildProjectProfileText(
     }))
   }
   const ignoredTopics = store.ignoredTopics('project', key)
-  const items = rankAndCapProfileItems(base)
+  const projectItems = rankAndCapProfileItems(mergeManualOverrides(base, store.projectOverrides(key), 'project'), undefined, undefined, 'project')
     .filter((it) => !ignoredTopics.some((g) => normalizeItemGroup(g.group_key, 'project') === it.group && (g.topic === '' || g.topic === it.topic)))
   const budget = Math.min(Math.max(20, budgetChars || PROFILE_PROJECT_MAX_CHARS), PROFILE_PROJECT_MAX_CHARS)
-  const selected = selectGroupedForBudget(items, PROJECT_GROUP_ORDER, budget, 'project')
+  const selected = selectGroupedForBudget(projectItems, PROJECT_GROUP_ORDER, budget, 'project')
   if (!selected.items.length) return null
   const name = basename(key) || key
   const markdown = groupedMarkdown(`## 项目画像 · ${escapeUnsafeText(name)}`, selected.items, PROJECT_GROUP_ORDER, 'project')

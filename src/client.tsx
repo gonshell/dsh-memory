@@ -913,7 +913,7 @@ function ProfileView() {
   const [projOpen, setProjOpen] = useState(false) // #77: 最近 2 个项目默认展开，>2 可展开全部
   // T89/T90：LLM 归纳的画像项（分组展示）
   const [items, setItems] = useState<any | null>(null)
-  const [itemEdit, setItemEdit] = useState<{ group: string; topic: string; value: string } | null>(null)
+  const [itemEdit, setItemEdit] = useState<{ kind: 'user' | 'project'; scopeKey?: string; group: string; topic: string; value: string } | null>(null)
   const [itemsExpanded, setItemsExpanded] = useState(false)
   const [ignoredOpen, setIgnoredOpen] = useState(false)
   const [ignoredList, setIgnoredList] = useState<{ group_key: string; topic: string }[]>([])
@@ -925,6 +925,9 @@ function ProfileView() {
   // #204：刷新强制重算 loading；#205：项目画像项
   const [refreshing, setRefreshing] = useState(false)
   const [projectItems, setProjectItems] = useState<Record<string, any>>({})
+  // #219：项目画像已忽略项（按 scopeKey）+ 折叠状态
+  const [projectIgnored, setProjectIgnored] = useState<Record<string, { group_key: string; topic: string }[]>>({})
+  const [projIgnoredOpen, setProjIgnoredOpen] = useState<Set<string>>(new Set())
   // #210：高可信标签行点击展开编辑（T104 改为分组折叠后保留状态兼容）
   const [strongEdit, setStrongEdit] = useState<{ group: string; topic: string; value: string } | null>(null)
   // T104（DSH-18 §2.17）：4/5 类分组默认折叠；当前上下文卡片
@@ -945,18 +948,32 @@ function ProfileView() {
       setIgnoredMemories((r.value as any).memories ?? []) // #196
     }
   }
-  async function saveItem(group: string, topic: string, value: string) {
-    const r = await rpc('profileEdit', { slotKey: group, value, topic })
-    if (r.ok && (r.value as any)?.ok) { setItemEdit(null); await loadItems(); await loadProfile(); toast('画像项已更新') }
-    else setState({ actionError: (r.value as any)?.error?.message ?? r.error?.message ?? '保存画像项失败' })
+  // #219：用户/项目画像统一修改/忽略/恢复（项目带 kind=project + scopeKey）
+  async function saveItem(group: string, topic: string, value: string, kind: 'user' | 'project' = 'user', scopeKey = '') {
+    const r = await rpc('profileEdit', { slotKey: group, value, topic, kind, scopeKey })
+    if (r.ok && (r.value as any)?.ok) {
+      setItemEdit(null)
+      if (kind === 'project') {
+        const cur = (state.profile ?? null) as any
+        if (cur?.projects) await loadProjectItems(cur.projects)
+        await loadProfile()
+      } else { await loadItems(); await loadProfile() }
+      toast('画像项已更新')
+    } else setState({ actionError: (r.value as any)?.error?.message ?? r.error?.message ?? '保存画像项失败' })
   }
-  async function ignoreItem(group: string, topic: string) {
-    await rpc('ignoreProfileItem', { group, topic })
-    await loadItems(); await loadIgnored()
+  async function ignoreItem(group: string, topic: string, kind: 'user' | 'project' = 'user', scopeKey = '') {
+    await rpc('ignoreProfileItem', { group, topic, kind, scopeKey })
+    if (kind === 'project') {
+      const cur = (state.profile ?? null) as any
+      if (cur?.projects) await loadProjectItems(cur.projects)
+    } else { await loadItems(); await loadIgnored() }
   }
-  async function restoreItem(group: string, topic: string) {
-    await rpc('restoreProfileItem', { group, topic })
-    await loadItems(); await loadIgnored()
+  async function restoreItem(group: string, topic: string, kind: 'user' | 'project' = 'user', scopeKey = '') {
+    await rpc('restoreProfileItem', { group, topic, kind, scopeKey })
+    if (kind === 'project') {
+      const cur = (state.profile ?? null) as any
+      if (cur?.projects) await loadProjectItems(cur.projects)
+    } else { await loadItems(); await loadIgnored() }
   }
   // #196：按 memoryId 忽略/恢复「其他重要认知」候选
   async function ignoreCandidate(memoryId: number) {
@@ -1005,12 +1022,16 @@ function ProfileView() {
   }
   async function loadProjectItems(projects: { scopeKey: string; memories?: number }[]) {
     const next: Record<string, any> = {}
+    const nextIgnored: Record<string, { group_key: string; topic: string }[]> = {}
     for (const p of projects) {
       if (!p.scopeKey || !(p.memories ?? 0)) continue
       const r = await rpc('getProfileItems', { kind: 'project', scopeKey: p.scopeKey })
       if (r.ok && r.value) next[p.scopeKey] = r.value
+      const ig = await rpc('getIgnoredProfileItems', { kind: 'project', scopeKey: p.scopeKey })
+      nextIgnored[p.scopeKey] = ig.ok && ig.value ? (((ig.value as any).items ?? []) as { group_key: string; topic: string }[]) : []
     }
     setProjectItems(next)
+    setProjectIgnored(nextIgnored)
   }
   async function refreshProfile() {
     if (refreshing) return
@@ -1155,14 +1176,14 @@ function ProfileView() {
               </div>
               {open ? list.map((p) => <div key={`${p.group}:${p.topic}:${p.value}`} className="dsh-memory__slotrow">
                 <span className="dsh-memory__sk">{p.topic || defaultTopic(p.group)}</span>
-                {itemEdit && itemEdit.group === p.group && itemEdit.topic === p.topic
+                {itemEdit && itemEdit.kind !== 'project' && itemEdit.group === p.group && itemEdit.topic === p.topic
                   ? <><input type="text" value={itemEdit.value} onChange={(e) => setItemEdit({ ...itemEdit, value: e.target.value })} />
                     <button type="button" className="dsh-memory__link" onClick={() => void saveItem(p.group, p.topic, itemEdit.value)}>确认</button>
                     <button type="button" className="dsh-memory__link" onClick={() => setItemEdit(null)}>取消</button></>
                   : <><span className={`dsh-memory__sv${p.confidence === 'weak' ? ' dsh-memory__sv-weak' : ''}`}>{p.value}</span>
                     <span className="dsh-memory__cst">{p.source === 'manual' ? '[手改]' : p.confidence === 'strong' ? '[高可信]' : '[待确认]'}</span>
                     <span className="dsh-memory__ev">证据 {(p.evidence_ids ?? []).length} 条</span>
-                    <button type="button" className="dsh-memory__link" onClick={() => setItemEdit({ group: p.group, topic: p.topic, value: p.value })}>修改</button>
+                    <button type="button" className="dsh-memory__link" onClick={() => setItemEdit({ kind: 'user', group: p.group, topic: p.topic, value: p.value })}>修改</button>
                     {p.confidence === 'weak' && p.source !== 'manual' ? <button type="button" className="dsh-memory__link" onClick={() => void ignoreItem(p.group, p.topic)}>忽略</button> : null}</>}
               </div>) : null}
             </div>
@@ -1257,13 +1278,24 @@ function ProfileView() {
                       </div>
                       {open ? list.map((it, idx) => <div key={`${it.group}:${it.topic}:${idx}`} className="dsh-memory__slotrow">
                         <span className="dsh-memory__sk">{it.topic || it.group}</span>
-                        <span className={`dsh-memory__sv${it.confidence === 'weak' ? ' dsh-memory__sv-weak' : ''}`}>{it.value}</span>
-                        <span className="dsh-memory__cst">{it.source === 'manual' ? '[手改]' : it.confidence === 'strong' ? '[高可信]' : '[待确认]'}</span>
-                        <span className="dsh-memory__ev">证据 {(it.evidence_ids ?? []).length} 条</span>
+                        {itemEdit && itemEdit.kind === 'project' && itemEdit.scopeKey === w.path && itemEdit.group === it.group && itemEdit.topic === it.topic
+                          ? <><input type="text" value={itemEdit.value} onChange={(e) => setItemEdit({ ...itemEdit, value: e.target.value })} />
+                            <button type="button" className="dsh-memory__link" onClick={() => void saveItem(it.group, it.topic, itemEdit.value, 'project', w.path)}>确认</button>
+                            <button type="button" className="dsh-memory__link" onClick={() => setItemEdit(null)}>取消</button></>
+                          : <><span className={`dsh-memory__sv${it.confidence === 'weak' ? ' dsh-memory__sv-weak' : ''}`}>{it.value}</span>
+                            <span className="dsh-memory__cst">{it.source === 'manual' ? '[手改]' : it.confidence === 'strong' ? '[高可信]' : '[待确认]'}</span>
+                            <span className="dsh-memory__ev">证据 {(it.evidence_ids ?? []).length} 条</span>
+                            <button type="button" className="dsh-memory__link" onClick={() => setItemEdit({ kind: 'project', scopeKey: w.path, group: it.group, topic: it.topic, value: it.value })}>修改</button>
+                            {it.confidence === 'weak' && it.source !== 'manual' ? <button type="button" className="dsh-memory__link" onClick={() => void ignoreItem(it.group, it.topic, 'project', w.path)}>忽略</button> : null}</>}
                       </div>) : null}
                     </div>
                   })
                 })()}
+                {(projectIgnored[w.path]?.length ?? 0) ? <p style={{ margin: '6px 0' }}>
+                  <button type="button" className="dsh-memory__link" onClick={() => toggleGroup(w.path, setProjIgnoredOpen)}>已忽略 {projectIgnored[w.path].length} 项 {projIgnoredOpen.has(w.path) ? '收起' : '恢复'}</button>
+                  {projIgnoredOpen.has(w.path) ? projectIgnored[w.path].map((ig) => <span key={`${ig.group_key}:${ig.topic}`} style={{ marginLeft: 8 }}>
+                    <button type="button" className="dsh-memory__link" onClick={() => void restoreItem(ig.group_key, ig.topic, 'project', w.path)}>恢复 {ig.topic || ig.group_key}</button></span>) : null}
+                </p> : null}
               </div>
             </div>
           })}

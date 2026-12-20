@@ -1148,8 +1148,22 @@ export class MemoryStore {
   profileOverrides(): { group: string; topic: string; value: string; at: number }[] {
     const rows = this.db.prepare("SELECT key, value, at FROM meta WHERE key LIKE 'profile_override:%' ORDER BY at DESC")
       .all() as { key: string; value: string; at: number }[]
-    return rows.map(({ key, value, at }) => {
+    return rows.filter(({ key }) => !key.startsWith('profile_override:project|')).map(({ key, value, at }) => {
       const rest = key.slice('profile_override:'.length)
+      const i = rest.indexOf('|')
+      let parsed: unknown = value
+      try { parsed = JSON.parse(value) } catch { /* 兼容非 JSON 旧值 */ }
+      return { group: i >= 0 ? rest.slice(0, i) : rest, topic: i >= 0 ? rest.slice(i + 1) : '', value: typeof parsed === 'string' ? parsed : '', at }
+    }).filter((o) => o.group && o.value)
+  }
+
+  /** #219：项目画像手改 override（key 形如 profile_override:project|<scopeKey>|<group>|<topic>）。 */
+  projectOverrides(scopeKey: string): { group: string; topic: string; value: string; at: number }[] {
+    const prefix = `profile_override:project|${scopeKey}|`
+    const rows = this.db.prepare("SELECT key, value, at FROM meta WHERE key LIKE 'profile_override:project|%' ORDER BY at DESC")
+      .all() as { key: string; value: string; at: number }[]
+    return rows.filter(({ key }) => key.startsWith(prefix)).map(({ key, value, at }) => {
+      const rest = key.slice(prefix.length)
       const i = rest.indexOf('|')
       let parsed: unknown = value
       try { parsed = JSON.parse(value) } catch { /* 兼容非 JSON 旧值 */ }
