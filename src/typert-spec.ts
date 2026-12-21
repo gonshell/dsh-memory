@@ -233,6 +233,7 @@ export function createMemoryRemoteInfo() {
           })),
           source: z.enum(['llm', 'cache', 'regex-fallback']), digest: z.string(),
           emptyState: z.string().nullable(), promptVersion: z.number(),
+          ignored: z.array(z.object({ group_key: z.string(), topic: z.string() })).optional(),
         }) },
       },
       'dsh-memory/recalcProfile': {

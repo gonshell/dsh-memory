@@ -164,10 +164,12 @@ async function loadProfile(force = false) {
     } else toast(`已重算（${rv.count ?? 0} 项）`)
   }
   const [prof, cfg] = await Promise.all([rpc('getProfile'), rpc('getConsolidationConfig')])
+  const profile = prof.ok ? prof.value : null
   setState({
-    profile: prof.ok ? prof.value : null,
+    profile,
     consolidCfg: cfg.ok ? cfg.value : null,
   })
+  return profile
 }
 async function ignoreSlot(slotKey: string) {
   const r = await rpc('profileIgnoreSlot', { slotKey })
@@ -957,7 +959,8 @@ function ProfileView() {
         const cur = (state.profile ?? null) as any
         if (cur?.projects) await loadProjectItems(cur.projects)
         await loadProfile()
-      } else { await loadItems(); await loadProfile() }
+        await loadProjectDescs([{ scopeKey }])
+      } else { await loadItems(); await loadProfile(); await loadUserDesc() }
       toast('画像项已更新')
     } else setState({ actionError: (r.value as any)?.error?.message ?? r.error?.message ?? '保存画像项失败' })
   }
@@ -966,23 +969,25 @@ function ProfileView() {
     if (kind === 'project') {
       const cur = (state.profile ?? null) as any
       if (cur?.projects) await loadProjectItems(cur.projects)
-    } else { await loadItems(); await loadIgnored() }
+      await loadProjectDescs([{ scopeKey }])
+    } else { await loadItems(); await loadIgnored(); await loadUserDesc() }
   }
   async function restoreItem(group: string, topic: string, kind: 'user' | 'project' = 'user', scopeKey = '') {
     await rpc('restoreProfileItem', { group, topic, kind, scopeKey })
     if (kind === 'project') {
       const cur = (state.profile ?? null) as any
       if (cur?.projects) await loadProjectItems(cur.projects)
-    } else { await loadItems(); await loadIgnored() }
+      await loadProjectDescs([{ scopeKey }])
+    } else { await loadItems(); await loadIgnored(); await loadUserDesc() }
   }
   // #196：按 memoryId 忽略/恢复「其他重要认知」候选
   async function ignoreCandidate(memoryId: number) {
     await rpc('ignoreProfileItem', { memoryId })
-    await loadItems(); await loadProfile(); await loadIgnored()
+    await loadItems(); await loadProfile(); await loadIgnored(); await loadUserDesc()
   }
   async function restoreMemory(id: number) {
     await rpc('restoreProfileItem', { memoryId: id })
-    await loadItems(); await loadProfile(); await loadIgnored()
+    await loadItems(); await loadProfile(); await loadIgnored(); await loadUserDesc()
   }
   // T97~T100：规则提议加载/采纳/忽略/不再提议/回滚（写文件前必须用户确认）
   async function loadRules() {
@@ -1026,9 +1031,11 @@ function ProfileView() {
     for (const p of projects) {
       if (!p.scopeKey || !(p.memories ?? 0)) continue
       const r = await rpc('getProfileItems', { kind: 'project', scopeKey: p.scopeKey })
-      if (r.ok && r.value) next[p.scopeKey] = r.value
-      const ig = await rpc('getIgnoredProfileItems', { kind: 'project', scopeKey: p.scopeKey })
-      nextIgnored[p.scopeKey] = ig.ok && ig.value ? (((ig.value as any).items ?? []) as { group_key: string; topic: string }[]) : []
+      if (r.ok && r.value) {
+        next[p.scopeKey] = r.value
+        // #220：ignored 随 getProfileItems 返回（省 1 次 RPC）
+        nextIgnored[p.scopeKey] = (((r.value as any).ignored ?? []) as { group_key: string; topic: string }[])
+      }
     }
     setProjectItems(next)
     setProjectIgnored(nextIgnored)
@@ -1041,7 +1048,7 @@ function ProfileView() {
       const current = (state.profile ?? null) as any
       await loadItems() // #208：刷新后用户画像项列表也必须更新
       await loadContext() // T104：刷新时同步当前上下文
-      if (current?.projects) await loadProjectItems(current.projects)
+      if (current?.projects) await Promise.all([loadProjectItems(current.projects), loadAllDescriptions(current)])
     } finally { setRefreshing(false) }
   }
 
@@ -1063,9 +1070,35 @@ function ProfileView() {
     if (r.ok) { toast('已回滚该规则采纳'); await loadRules(); await loadProfile() }
     else setState({ actionError: '回滚失败' })
   }
-  useEffect(() => { void loadItems(); void loadIgnored() }, [])
+  // #220：认知 Tab 打开只初始化一次（合并原 4 个 useEffect；不再因 profile 对象变化重复拉取/生成）
   const workspacePath = (s.profile as any)?.currentWorkspace?.path as string | undefined
   useEffect(() => { void loadRules() }, [workspacePath])
+  async function loadUserDesc() {
+    const u = await rpc('generateProfileParagraph', { kind: 'user' })
+    if (u.ok && u.value) setUserDesc(String((u.value as { paragraph?: string }).paragraph ?? ''))
+  }
+  async function loadProjectDescs(projects: { scopeKey: string }[]) {
+    await Promise.all(projects.map(async (proj) => {
+      const r = await rpc('generateProfileParagraph', { kind: 'project', scopeKey: proj.scopeKey })
+      if (r.ok && r.value) setProjDesc((prev) => ({ ...prev, [proj.scopeKey]: String((r.value as { paragraph?: string }).paragraph ?? '') }))
+    }))
+  }
+  async function loadAllDescriptions(prof: any) {
+    await Promise.all([loadUserDesc(), loadProjectDescs((prof?.projects ?? []) as { scopeKey: string }[])])
+  }
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      const prof = await loadProfile()
+      if (!alive) return
+      await Promise.all([loadItems(), loadIgnored(), loadLlm(), loadContext()])
+      if (!alive || !prof) return
+      const projects = ((prof as any).projects ?? []) as { scopeKey: string; memories?: number }[]
+      // #220：项目 items + 描述并行走，不再因 s.profile 变化重复触发；每个项目 1 次 RPC（ignored 随 getProfileItems 返回）
+      await Promise.all([loadProjectItems(projects), loadAllDescriptions(prof)])
+    })()
+    return () => { alive = false }
+  }, [])
   const [llm, setLlm] = useState<any | null>(null)
   const [llmOpen, setLlmOpen] = useState(false)
   const [llmManual, setLlmManual] = useState<{ provider: string; model: string } | null>(null)
@@ -1086,7 +1119,6 @@ function ProfileView() {
       ? { provider: firstUsable.id, model: firstUsable.models[0] }
       : v.defaultRoute ? { provider: v.defaultRoute.provider, model: v.defaultRoute.model } : null))
   }
-  useEffect(() => { void loadProfile(); void loadLlm(); void loadContext() }, [])
   const prof = s.profile
   async function chooseLlm(sel: { provider: string; model: string } | null) {
     if (sel && (!sel.provider || !sel.model)) {
@@ -1119,21 +1151,6 @@ function ProfileView() {
       setLlmError(detail ? (detail.startsWith('保存失败：') ? detail : `保存失败：${detail}`) : '保存失败：宿主未提供 settings 或写入被拒绝') // 成功 load 会清空，故失败错误最后写
     }
   }
-  useEffect(() => {
-    let alive = true
-    const current = s.profile
-    if (!current) return
-    void (async () => {
-      void loadProjectItems((current.projects ?? []) as { scopeKey: string; memories?: number }[])
-      const u = await rpc('generateProfileParagraph', { kind: 'user' })
-      if (alive && u.ok && u.value) setUserDesc(String((u.value as { paragraph?: string }).paragraph ?? ''))
-      for (const proj of (current.projects ?? []) as { scopeKey: string }[]) {
-        const r = await rpc('generateProfileParagraph', { kind: 'project', scopeKey: proj.scopeKey })
-        if (alive && r.ok && r.value) setProjDesc((prev) => ({ ...prev, [proj.scopeKey]: String((r.value as { paragraph?: string }).paragraph ?? '') }))
-      }
-    })()
-    return () => { alive = false }
-  }, [s.profile])
   const slots = prof?.user ?? []
   // T104：头部计数与分组列表同源（LLM items，而非 6 槽位）
   const userItemsAll = (((items as any)?.items ?? []) as any[]).filter((p) => !ignoredList.some((ig) => userGroupOf(ig.group_key) === userGroupOf(p.group) && (ig.topic === '' || ig.topic === p.topic)))
@@ -1778,7 +1795,7 @@ function MemoryPanel() {
     </div> : null}
     <nav className="dsh-memory__tabs" role="tablist" aria-label="一级视图">
       <button type="button" role="tab" aria-selected={s.view === 'profile'} data-active={s.view === 'profile'}
-        className="dsh-memory__tab" onClick={() => { setState({ view: 'profile', error: null }); void loadProfile() }}>
+        className="dsh-memory__tab" onClick={() => { setState({ view: 'profile', error: null }) }}>
         认知</button>
       <button type="button" role="tab" aria-selected={s.view === 'library'} data-active={s.view === 'library'}
         className="dsh-memory__tab" onClick={() => { setState({ view: 'library', error: null }); void loadList() }}>记忆库</button>

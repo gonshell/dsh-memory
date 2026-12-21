@@ -48,7 +48,8 @@ const makeRemote = (store, defaultRoute) => new M.MemoryRemote(fakeCtx(defaultRo
   assert.ok(src.includes('保存失败：'), '#213补: UI 保存失败文案为「保存失败：<原因>」')
   assert.ok(!src.includes('宿主未返回可用 provider/model 列表'), '#213: 误导性错误文案已移除')
   // #214：AI 模型错误局部渲染；load/choose 不再写全局 actionError，成功后清空
-  const llmBlock = src.slice(src.indexOf('async function loadLlm'), src.indexOf('useEffect(() => {\n    let alive'))
+  const llmStart = src.indexOf('async function loadLlm')
+  const llmBlock = src.slice(llmStart, src.indexOf('  const slots = prof?.user ?? []', llmStart))
   assert.ok(llmBlock.length > 1000, '#214: 定位 loadLlm/chooseLlm 代码块')
   assert.ok(llmBlock.includes('setLlmError'), '#214: LLM 单元使用局部错误状态')
   assert.ok(!llmBlock.includes('actionError'), '#214: loadLlm/chooseLlm 不写全局 actionError')

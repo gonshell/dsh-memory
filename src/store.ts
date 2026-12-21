@@ -153,6 +153,7 @@ CREATE TABLE IF NOT EXISTS profile_items_cache (
   digest TEXT NOT NULL,
   items_json TEXT NOT NULL,
   at INTEGER NOT NULL,
+  rev TEXT,
   PRIMARY KEY (kind, scope_key)
 );
 -- T90：忽略粒度迁移为 (scope_type, scope_key, group_key, topic)
@@ -171,6 +172,7 @@ CREATE TABLE IF NOT EXISTS profile_desc_cache (
   digest TEXT NOT NULL,
   text TEXT NOT NULL,
   at INTEGER NOT NULL,
+  rev TEXT,
   PRIMARY KEY (kind, scope_key)
 );
 -- T103（DSH-18 §2.16）：会话级上下文（每会话 1 行；覆盖写；不进 memories/画像 digest）
@@ -233,6 +235,21 @@ CREATE INDEX IF NOT EXISTS idx_audit_memory ON audit_log(memory_id);
 CREATE INDEX IF NOT EXISTS idx_injections_memory ON injections(memory_id);
 CREATE INDEX IF NOT EXISTS idx_memories_state ON memories(state);
 CREATE INDEX IF NOT EXISTS idx_memories_scope ON memories(scope_type, scope_key);
+-- #220：画像数据版本号（触发器维护；缓存命中时据此跳过全量扫描/正则聚合）
+CREATE TABLE IF NOT EXISTS data_rev (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  profile_rev INTEGER NOT NULL DEFAULT 0,
+  memories_rev INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO data_rev (id, profile_rev, memories_rev) VALUES (1, 0, 0);
+CREATE TRIGGER IF NOT EXISTS trg_dr_mem_ai AFTER INSERT ON memories BEGIN UPDATE data_rev SET profile_rev = profile_rev + 1, memories_rev = memories_rev + 1 WHERE id = 1; END;
+CREATE TRIGGER IF NOT EXISTS trg_dr_mem_au AFTER UPDATE ON memories BEGIN UPDATE data_rev SET profile_rev = profile_rev + 1, memories_rev = memories_rev + 1 WHERE id = 1; END;
+CREATE TRIGGER IF NOT EXISTS trg_dr_mem_ad AFTER DELETE ON memories BEGIN UPDATE data_rev SET profile_rev = profile_rev + 1, memories_rev = memories_rev + 1 WHERE id = 1; END;
+CREATE TRIGGER IF NOT EXISTS trg_dr_ign_ai AFTER INSERT ON profile_ignored_v2 BEGIN UPDATE data_rev SET profile_rev = profile_rev + 1 WHERE id = 1; END;
+CREATE TRIGGER IF NOT EXISTS trg_dr_ign_ad AFTER DELETE ON profile_ignored_v2 BEGIN UPDATE data_rev SET profile_rev = profile_rev + 1 WHERE id = 1; END;
+CREATE TRIGGER IF NOT EXISTS trg_dr_meta_ai AFTER INSERT ON meta WHEN NEW.key LIKE 'profile_override:%' OR NEW.key LIKE 'profile_ignored_memory:%' BEGIN UPDATE data_rev SET profile_rev = profile_rev + 1 WHERE id = 1; END;
+CREATE TRIGGER IF NOT EXISTS trg_dr_meta_au AFTER UPDATE ON meta WHEN NEW.key LIKE 'profile_override:%' OR OLD.key LIKE 'profile_override:%' OR NEW.key LIKE 'profile_ignored_memory:%' OR OLD.key LIKE 'profile_ignored_memory:%' BEGIN UPDATE data_rev SET profile_rev = profile_rev + 1 WHERE id = 1; END;
+CREATE TRIGGER IF NOT EXISTS trg_dr_meta_ad AFTER DELETE ON meta WHEN OLD.key LIKE 'profile_override:%' OR OLD.key LIKE 'profile_ignored_memory:%' BEGIN UPDATE data_rev SET profile_rev = profile_rev + 1 WHERE id = 1; END;
 `
 
 /** Resolve the database path: $DSH_HOME/memory/memory.db, default ~/.dsh. */
@@ -263,6 +280,13 @@ export function openStore(path: string = defaultDbPath()): MemoryStore {
   db.exec('PRAGMA journal_mode = WAL;')
   db.exec('PRAGMA busy_timeout = 5000;')
   db.exec(SCHEMA)
+  // #220：老库补 rev 列（缓存版本号）；无 rev 的旧缓存视为 miss 一次后写入
+  try {
+    const picCols = db.prepare('PRAGMA table_info(profile_items_cache)').all() as { name: string }[]
+    if (!picCols.some((c) => c.name === 'rev')) db.exec('ALTER TABLE profile_items_cache ADD COLUMN rev TEXT')
+    const pdcCols = db.prepare('PRAGMA table_info(profile_desc_cache)').all() as { name: string }[]
+    if (!pdcCols.some((c) => c.name === 'rev')) db.exec('ALTER TABLE profile_desc_cache ADD COLUMN rev TEXT')
+  } catch { /* best-effort */ }
   // Migration: older DBs lack hit_sessions (T7 cross-session promotion).
   const cols = db.prepare('PRAGMA table_info(memories)').all() as { name: string }[]
   if (!cols.some((c) => c.name === 'hit_sessions')) {
@@ -708,6 +732,14 @@ export class MemoryStore {
   }
 
   /** All active memories (used by decay sweep). */
+  /** #220：仅计数（缓存命中空态用，避免拉全量行）。 */
+  countActive(): number {
+    try {
+      const r = this.db.prepare("SELECT COUNT(*) n FROM memories WHERE state = 'active' AND valid_to IS NULL AND noise = 0").get() as { n?: number } | undefined
+      return Number(r?.n ?? 0)
+    } catch { return 0 }
+  }
+
   activeMemories(): MemoryRow[] {
     // T47 (SPEC §4.4 约束②): noise memories never enter recall candidates.
     return this.db.prepare("SELECT * FROM memories WHERE state = 'active' AND valid_to IS NULL AND noise = 0").all() as unknown as MemoryRow[]
@@ -1044,16 +1076,25 @@ export class MemoryStore {
   }
 
   /** T72（DSH-18 §2.4）: 画像描述段缓存（kind='user'|'project'，project 按 scope_key 分域）。 */
-  getProfileDesc(kind: string, scopeKey = ''): { digest: string; text: string; at: number } | undefined {
-    return this.db.prepare('SELECT digest, text, at FROM profile_desc_cache WHERE kind = ? AND scope_key = ?')
-      .get(kind, scopeKey) as { digest: string; text: string; at: number } | undefined
+  getProfileDesc(kind: string, scopeKey = ''): { digest: string; text: string; at: number; rev?: string | null } | undefined {
+    return this.db.prepare('SELECT digest, text, at, rev FROM profile_desc_cache WHERE kind = ? AND scope_key = ?')
+      .get(kind, scopeKey) as { digest: string; text: string; at: number; rev?: string | null } | undefined
   }
 
-  setProfileDesc(kind: string, scopeKey: string, digest: string, text: string, now = Date.now()): void {
+  setProfileDesc(kind: string, scopeKey: string, digest: string, text: string, now = Date.now(), rev?: string): void {
     this.db.prepare(
-      'INSERT INTO profile_desc_cache (kind, scope_key, digest, text, at) VALUES (?, ?, ?, ?, ?) ' +
-      'ON CONFLICT(kind, scope_key) DO UPDATE SET digest = excluded.digest, text = excluded.text, at = excluded.at'
-    ).run(kind, scopeKey, digest, text, now)
+      'INSERT INTO profile_desc_cache (kind, scope_key, digest, text, at, rev) VALUES (?, ?, ?, ?, ?, ?) ' +
+      'ON CONFLICT(kind, scope_key) DO UPDATE SET digest = excluded.digest, text = excluded.text, at = excluded.at, rev = excluded.rev'
+    ).run(kind, scopeKey, digest, text, now, rev ?? null)
+  }
+
+  /** #220：画像数据版本（触发器维护；profile_rev 含 memories/ignored/override，memories_rev 仅 memories）。 */
+  profileRevision(): { profile: number; memories: number } {
+    try {
+      const r = this.db.prepare('SELECT profile_rev, memories_rev FROM data_rev WHERE id = 1').get() as
+        { profile_rev?: number; memories_rev?: number } | undefined
+      return { profile: Number(r?.profile_rev ?? 0), memories: Number(r?.memories_rev ?? 0) }
+    } catch { return { profile: 0, memories: 0 } }
   }
 
   /** bug#97: 上次自动整理时的记忆总数（持久化；自动整理按「新增条数」而非 turn 次数触发）。 */
@@ -1099,16 +1140,16 @@ export class MemoryStore {
 
   /** T48 (SPEC §2.5): ignored profile slots. */
   /** T89：画像项缓存（kind='user'|'project'，project 按 scope_key 分域）。 */
-  getProfileItemsCache(kind: string, scopeKey = ''): { digest: string; items_json: string; at: number } | undefined {
-    return this.db.prepare('SELECT digest, items_json, at FROM profile_items_cache WHERE kind = ? AND scope_key = ?')
-      .get(kind, scopeKey) as { digest: string; items_json: string; at: number } | undefined
+  getProfileItemsCache(kind: string, scopeKey = ''): { digest: string; items_json: string; at: number; rev?: string | null } | undefined {
+    return this.db.prepare('SELECT digest, items_json, at, rev FROM profile_items_cache WHERE kind = ? AND scope_key = ?')
+      .get(kind, scopeKey) as { digest: string; items_json: string; at: number; rev?: string | null } | undefined
   }
 
-  setProfileItemsCache(kind: string, scopeKey: string, digest: string, itemsJson: string, now = Date.now()): void {
+  setProfileItemsCache(kind: string, scopeKey: string, digest: string, itemsJson: string, now = Date.now(), rev?: string): void {
     this.db.prepare(
-      'INSERT INTO profile_items_cache (kind, scope_key, digest, items_json, at) VALUES (?, ?, ?, ?, ?) ' +
-      'ON CONFLICT(kind, scope_key) DO UPDATE SET digest = excluded.digest, items_json = excluded.items_json, at = excluded.at'
-    ).run(kind, scopeKey, digest, itemsJson, now)
+      'INSERT INTO profile_items_cache (kind, scope_key, digest, items_json, at, rev) VALUES (?, ?, ?, ?, ?, ?) ' +
+      'ON CONFLICT(kind, scope_key) DO UPDATE SET digest = excluded.digest, items_json = excluded.items_json, at = excluded.at, rev = excluded.rev'
+    ).run(kind, scopeKey, digest, itemsJson, now, rev ?? null)
   }
 
   /** #198：画像是缓存了「原始项」而非「过滤后项」；ignore/restore 时删除受影响缓存，避免污染后 restore 不回来。 */
