@@ -474,6 +474,18 @@ export class MemoryRemote extends TypertRemoteService {
     return `${rev}:${kind === 'items' ? PROFILE_ITEMS_PROMPT_VERSION : PROFILE_DESC_PROMPT_VERSION}`
   }
 
+  /**
+   * #221：描述段缓存版本键——用户描述输入=画像项（含 LLM items），因此必须把用户 items 缓存状态
+   * （at/digest/rev）纳入；否则 LLM items 变化（profile_rev 不变）会返回旧描述。
+   * 项目描述输入=labels/pits/memories，不依赖 items 缓存，沿用 profileRevKey('desc')。
+   */
+  private descRevKey(kind: 'user' | 'project', scopeKey = ''): string {
+    const base = this.profileRevKey('desc')
+    if (kind !== 'user') return base
+    const i = this.store.getProfileItemsCache('user', '')
+    return `${base}|${i?.at ?? 0}~${i?.digest ?? ''}~${i?.rev ?? ''}`
+  }
+
   /** #220：一次数据版本内共享的画像快照（全量扫描/正则聚合只做一次；后续 RPC 命中复用）。 */
   private profileSnap?: {
     rev: string
@@ -862,7 +874,8 @@ export class MemoryRemote extends TypertRemoteService {
     // 未命中：一次数据版本内复用快照（rows/aggregate/byWs/items/other），不再每次全量扫描+正则聚合
     const snap = this.getSnap()
     const { rows, profile, profileSlots: userSlots, byWs, overrides } = snap
-    const descRev = this.profileRevKey('desc')
+    const descRevProject = this.profileRevKey('desc')
+    const descRevUser = this.descRevKey('user')
     const projectEntries = [...byWs.entries()]
       .sort((a, b) => Math.max(...b[1].map((x) => x.updated_at)) - Math.max(...a[1].map((x) => x.updated_at)))
       .map(([scopeKey, list]) => {
@@ -876,7 +889,7 @@ export class MemoryRemote extends TypertRemoteService {
         // T72（DSH-18 §2.4）: 项目描述段——rev 命中直接复用缓存；否则 digest 校验 + 模板兜底。
         const descCache = this.store.getProfileDesc('project', scopeKey)
         let desc: string
-        if (descCache && descCache.rev === descRev) {
+        if (descCache && descCache.rev === descRevProject) {
           desc = descCache.text
         } else {
           const descInput = { kind: 'project' as const, scopeKey, labels: descSource.labels, pits: descSource.pits, memories: descSource.memories, memoryCount: descSource.memoryCount }
@@ -884,8 +897,8 @@ export class MemoryRemote extends TypertRemoteService {
             ? validateProfileParagraph(descCache.text, descInput)
             : null
           desc = descChecked && descChecked.ok ? descChecked.text : descSource.template
-          if (descChecked && descChecked.ok && descCache && descCache.rev !== descRev) {
-            try { this.store.setProfileDesc('project', scopeKey, descCache.digest, descChecked.text, descCache.at, descRev) } catch { /* best-effort */ }
+          if (descChecked && descChecked.ok && descCache && descCache.rev !== descRevProject) {
+            try { this.store.setProfileDesc('project', scopeKey, descCache.digest, descChecked.text, descCache.at, descRevProject) } catch { /* best-effort */ }
           }
         }
         return { scopeKey, name, slots: [slots], memories: list.length, anchoredFiles: anchored, desc, latestAt }
@@ -901,7 +914,7 @@ export class MemoryRemote extends TypertRemoteService {
     }))
     const userCache = this.store.getProfileDesc('user')
     let paragraph: string
-    if (userCache && userCache.rev === descRev) {
+    if (userCache && userCache.rev === descRevUser) {
       paragraph = userCache.text
     } else {
       const descSrc = this.userDescSource()
@@ -910,8 +923,8 @@ export class MemoryRemote extends TypertRemoteService {
         ? validateProfileParagraph(userCache.text, userInput)
         : null
       paragraph = userChecked && userChecked.ok ? userChecked.text : descSrc.template
-      if (userChecked && userChecked.ok && userCache && userCache.rev !== descRev) {
-        try { this.store.setProfileDesc('user', '', userCache.digest, userChecked.text, userCache.at, descRev) } catch { /* best-effort */ }
+      if (userChecked && userChecked.ok && userCache && userCache.rev !== descRevUser) {
+        try { this.store.setProfileDesc('user', '', userCache.digest, userChecked.text, userCache.at, descRevUser) } catch { /* best-effort */ }
       }
     }
     // #142B/T95：其他重要认知（L2 候选池）——快照内计算一次并缓存
@@ -1232,8 +1245,8 @@ export class MemoryRemote extends TypertRemoteService {
     const scopeKey = kind === 'project' ? String(input.scopeKey ?? '') : ''
     const force = !!input.force
     const cached = this.store.getProfileDesc(kind, scopeKey)
-    const revKey = this.profileRevKey('desc')
-    // #220 快速路径：数据版本 + prompt 版本未变 → 直接返回缓存描述（不扫描/不聚合/不哈希/不校验输入）
+    const revKey = this.descRevKey(kind, scopeKey)
+    // #220/#221 快速路径：数据版本 + prompt 版本 +（用户）items 缓存状态未变 → 直接返回缓存描述（不扫描/不聚合/不哈希/不校验输入）
     if (!force && cached && cached.rev === revKey) {
       diag('profile-llm/cache', { kind, scopeKey, at: cached.at, fast: true })
       return { paragraph: cached.text, source: 'cache' as const }

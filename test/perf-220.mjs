@@ -132,6 +132,71 @@ const chunks = (text) => [
   store.close()
 }
 
+// ── #221：同一 profile_rev 下 LLM items 变化（force 重算）→ 描述不得返回旧缓存 ──
+{
+  const store = M.openStore(join(root, 'items-desc.db'))
+  store.add({ text: '回答要直接简洁，先给结论', kind: 'preference', value_score: 0.9, source_session: 's1' })
+  store.add({ text: '回答要详细完整，补充依据', kind: 'preference', value_score: 0.9, source_session: 's2' })
+  let itemValue = '回答直接简洁'
+  const D1 = '回答风格直接简洁，先给出结论再展开说明；不要长篇排查和反复试探。'
+  const D2 = '回答风格详细完整，逐步推导并补充依据；不要遗漏关键步骤和结论。'
+  const llm = {
+    listProviders: () => [{ id: 'fake-provider' }],
+    stream: (opts) => {
+      if (opts.purpose === 'memory-profile') {
+        const text = itemValue === '回答直接简洁' ? D1 : D2
+        return (async function* () { for (const c of chunks(text)) yield c })()
+      }
+      const ids = String(opts.messages?.[0]?.content?.[0]?.text ?? '').match(/\[(\d+)\]/g)?.map((x) => Number(x.slice(1, -1))) ?? []
+      const out = JSON.stringify({ items: [{ topic: '回答风格', value: itemValue, group: 'tone', evidence_ids: [ids[0] ?? 1], confidence: 'strong' }] })
+      return (async function* () { for (const c of chunks(out)) yield c })()
+    },
+  }
+  const c = () => ({
+    reflect: { provide: () => () => {} },
+    get: (name) => name === 'llm' ? llm : name === 'agentDefaultModel' ? { currentSelection: () => ({ provider: 'fake-provider', model: 'fake-model' }) } : undefined,
+  })
+  const opts = () => ({ enabled: true, provider: 'fake-provider', model: 'fake-model', timeoutMs: 5000 })
+  const remote = new M.MemoryRemote(c(), store, undefined, undefined, opts)
+  // 1) items A + 描述 D1
+  const itemsA = await remote.getProfileItems({ kind: 'user' })
+  assert.equal(itemsA.items[0]?.value, '回答直接简洁', '#221: 预热 items A')
+  const descA = await remote.generateProfileParagraph({ kind: 'user' })
+  assert.equal(descA.source, 'llm', '#221: 预热描述走 LLM')
+  assert.equal(descA.paragraph, D1, '#221: 描述 D1')
+  const profA = remote.getProfile()
+  assert.equal(profA.items[0]?.value, '回答直接简洁', '#221: getProfile items A')
+  assert.equal(profA.paragraph, D1, '#221: getProfile 描述 D1')
+  const revBefore = store.profileRevision().profile
+  // 2) LLM items 变成 B（force 重算；profile_rev 不变，因为只写 items 缓存）
+  itemValue = '回答详细完整'
+  const itemsB = await remote.getProfileItems({ kind: 'user', force: true })
+  assert.equal(itemsB.source, 'llm', '#221: force 重算走 LLM')
+  assert.equal(itemsB.items[0]?.value, '回答详细完整', '#221: items B')
+  assert.equal(store.profileRevision().profile, revBefore, '#221: 写 items 缓存不 bump profile_rev（同版本）')
+  // 3) 不 force 也必须在同一版本内识别 items 变化 → 描述重算 D2（不能返回 D1）
+  const descB = await remote.generateProfileParagraph({ kind: 'user' })
+  assert.equal(descB.source, 'llm', '#221: items 变化后描述快路径失效并重算')
+  assert.equal(descB.paragraph, D2, '#221: 新描述 D2（不是旧 D1）')
+  const profB = remote.getProfile()
+  assert.equal(profB.items[0]?.value, '回答详细完整', '#221: getProfile items B')
+  assert.equal(profB.paragraph, D2, '#221: getProfile items B + 描述 D2（不串旧描述）')
+  // 4) 新实例（同 DB）同样返回 B + D2
+  const fresh = new M.MemoryRemote(c(), store, undefined, undefined, opts)
+  assert.equal(fresh.getProfile().paragraph, D2, '#221: 新实例 getProfile 描述 D2')
+  assert.equal((await fresh.generateProfileParagraph({ kind: 'user' })).paragraph, D2, '#221: 新实例 generateProfileParagraph D2')
+  // 5) 之后缓存命中仍零扫描（性能不退化）
+  let scans = 0
+  const orig = store.activeMemories.bind(store)
+  store.activeMemories = () => { scans++; return orig() }
+  assert.equal((await fresh.generateProfileParagraph({ kind: 'user' })).source, 'cache', '#221: 稳定后描述缓存命中')
+  assert.equal(fresh.getProfile().paragraph, D2, '#221: 稳定后 getProfile 缓存命中')
+  assert.equal((await fresh.getProfileItems({ kind: 'user' })).source, 'cache', '#221: 稳定后 items 缓存命中')
+  assert.equal(scans, 0, '#221: 稳定后仍 0 次全量扫描')
+  store.activeMemories = orig
+  store.close()
+}
+
 // ── 客户端：单次打开只初始化一次；不再按 s.profile 重复拉取/生成 ──────────────
 {
   assert.ok(!client.includes("useEffect(() => { void loadProfile(); void loadLlm(); void loadContext() }, [])"), '#220: 旧三合一 mount effect 已合并')

@@ -58,3 +58,13 @@ owner: AI-开发者
 
 ## 批次
 v0.16.15 单批：TDD→双 tsc/build/test:all/preflight→一次聚焦审查→build#56→testtask#32；仅部署测试机，proxy 等用户指示。
+
+## 复审修复：#221（P1）items 变化后描述返回旧缓存
+
+- 根因：用户描述输入=画像项（LLM items），但 `profileRevKey('desc')` 只含 `profile_rev:PROFILE_DESC_PROMPT_VERSION`；`getProfileItems(force)` 写 items 缓存不 bump profile_rev → `generateProfileParagraph`/`getProfile` 的 desc 快路径仍命中旧 desc rev，返回「新 items + 旧描述」。
+- 修复：新增 `descRevKey(kind, scopeKey)`：
+  - user：`${profile_rev}:${DESC_PROMPT_VERSION}|${itemsCache.at}~${itemsCache.digest}~${itemsCache.rev}`（纳入用户 items 缓存状态）；
+  - project：输入 labels/pits/memories，不依赖 items 缓存，沿用 `profileRevKey('desc')`。
+  - `generateProfileParagraph` 按 `descRevKey(kind)` 判定快路径/写缓存；`getProfile` 分别用 `descRevProject`/`descRevUser` 判定与写 rev。
+- 失效链：LLM/force 写 items 缓存（at 变）→ user desc rev 变 → desc 快路径失效 → 重算描述并写新 D2；`profileViewKey` 已含 user items/desc 缓存状态 → 视图失效。稳定后仍走缓存（零扫描）。
+- 测试（perf-220 新增 #221 块）：items A + D1 → LLM items B（force，profile_rev 不变）→ 非 force `generateProfileParagraph` 返回 D2（source=llm）→ getProfile = B+D2 → 新 MemoryRemote 实例同样 B+D2 → 稳定后 items/desc/getProfile 全 cache、0 次 activeMemories 扫描。

@@ -10,7 +10,8 @@
 - **缓存命中快路径**：`getProfileItems`（rev+prompt 版本命中 → 直接返回缓存项，不扫描/不聚合/不排序/不 sha256；响应增可选 `ignored`）；`generateProfileParagraph`（rev 命中直接返回缓存文本）；`getProfile` 增持久化 `profile_view_cache`（rev+缓存状态命中直接返回 user/projects/paragraph/items/other/overrides）。非快路径用进程内画像快照（rows/aggregate/byWs/userView/projectDesc/projectItemsInput 按版本记忆；项目只算一次）。
 - **客户端去重**：`ProfileView` mount 合并为一次 init（loadProfile 一次 → 并行 items/ignored/llm/context → 并行 projectItems+描述）；删除 `[s.profile]` 重复效应与 Tab 点击重复 loadProfile；项目 ignored 随 `getProfileItems` 返回（省 1 RPC/项目）；修改/忽略/恢复/刷新后显式刷新描述。
 - **崩溃/失效**：记忆/忽略/override/项目 override 变化 bump profile_rev；LLM 写缓存使视图键变化；items 写回清 userView 防旧 fallback 残留。
-- **测试**：新增 `test/perf-220.mjs`（版本触发、缓存命中 0 次 activeMemories 扫描、30 轮 <1s、失效重算、客户端单次 init、strict 契约）；全量 test:all 通过。
+- **#221（P1，复审发现，批内修）**：用户描述段 rev 键纳入 user items 缓存状态（`descRevKey`：profile_rev+desc prompt 版本+items at/digest/rev）；LLM/force 重算 items 后描述快路径失效并重算（不再返回「新 items + 旧描述」），`getProfile` 分别用 project/user desc rev；补 items A→force B→描述 D2 回归（含新实例/零扫描不退化）。
+- **测试**：新增 `test/perf-220.mjs`（版本触发、缓存命中 0 次 activeMemories 扫描、30 轮 <1s、失效重算、#221 items 变化描述重算、客户端单次 init、strict 契约）；全量 test:all 通过。
 
 ---
 
