@@ -33,3 +33,13 @@ owner: AI-开发者
 
 ## 批次
 v0.16.16 单批：TDD→双 tsc/build/test:all/preflight→一次聚焦审查→build#57→testtask#33；仅部署测试机；proxy 等用户指示。
+
+## 复审修复：#223（P2）peers 标准 semver 覆盖预发布
+
+- 根因：标准 semver（pnpm/npm peers 默认无 `includePrerelease`）下，`0.3.0-rc.5`/`0.4.0-alpha.2` 不满足 `>=0.2.2-rc.1 <0.5.0`，`4.2.2-alpha.4` 不满足 `>=4.1.0`（只有 DSH evaluator 用 includePrerelease 才通过）；`test/compat-222` 把 includePrerelease 套到 peers，掩盖问题。
+- 修复（package.json）：
+  - `engines.dsh`: `>=0.2.2-rc.1 <0.5.0-0`（DSH evaluator includePrerelease：0.2.2-rc.1/0.3.0-rc.5/0.4.0-alpha.2 通过；**0.5.0-rc.1/0.5.0 拒绝**）。
+  - dsh-* peers：`>=0.2.2-rc.1 <0.5.0-0 || >=0.3.0-rc.5 <0.5.0-0 || >=0.4.0-alpha.2 <0.5.0-0`（标准 semver 0.2.2-rc.1/0.3.0-rc.5/0.4.0-alpha.2/0.3.0/0.4.0 通过，0.5.0/0.5.0-rc.1 拒绝）。
+  - cordis peer：`>=4.1.0 <5.0.0-0 || >=4.2.2-alpha.4 <5.0.0-0`（标准 semver 4.1.0/4.2.1/4.2.2-alpha.4/4.2.2 通过，4.0.0/5.x 拒绝）。
+- 测试：`compat-222` 的 `satisfies` 区分两种语义——`engines.dsh` 用 `includePrerelease:true`，peers/cordis 用标准 semver（预发布需同 tuple 的 prerelease 比较器）；新增 0.5.0-rc.1 拒绝、正式版通过、cordis 5.x 拒绝断言。真实 semver 7.8 复核结果一致；真实 app-boot `evaluatePluginCompatibility`：0.2.2-rc.1/0.3.0-rc.5/0.4.0-alpha.2 COMPATIBLE，0.5.0-rc.1/0.5.0 拒绝。
+- README/TECH 兼容措辞修正（不再声称 pnpm 不报旧范围；明确 peers 显式覆盖已知预发布）。

@@ -8,6 +8,7 @@
 
 - **可安装范围**：`package.json` 新增 `engines.dsh: ">=0.2.2-rc.1 <0.5.0"`；`@deepseek-ai/dsh-llm`/`dsh-session`/`dsh-system-prompt`/`dsh-tools`/`dsh-typert-protocol` peers 从精确 `0.2.2-rc.1`（含 `^0.2.2-rc.1`）放宽为 `>=0.2.2-rc.1 <0.5.0`；`@deepseek-ai/cordis` peer `~4.1.0` → `>=4.1.0`（兼容 4.2.x）。0.2.2-rc.1 仍可安装。
 - **cordis 4.2**：静态核对源码不使用已移除的 `ctx.root`；运行时逻辑/清单其它字段不变。
+- **#223（P2，复审发现，批内修）**：peers 标准 semver（pnpm 默认无 includePrerelease）下原范围不满足 0.3.0-rc.5/0.4.0-alpha.2/4.2.2-alpha.4 → 改为显式覆盖预发布：dsh-* `>=0.2.2-rc.1 <0.5.0-0 || >=0.3.0-rc.5 <0.5.0-0 || >=0.4.0-alpha.2 <0.5.0-0`；cordis `>=4.1.0 <5.0.0-0 || >=4.2.2-alpha.4 <5.0.0-0`；`engines.dsh` 改 `>=0.2.2-rc.1 <0.5.0-0`（拒绝 0.5.0-rc.1）。compat 测试按标准 semver 校验 peers、按 includePrerelease 校验 engines。
 - **验证**：新增 `test/compat-222.mjs`（范围断言 + 0.2.2-rc.1/0.3.0-rc.5/0.4.0-alpha.2 通过、范围外拒绝、cordis 4.1/4.2 通过、清单字段保留、无 ctx.root）；用本机真实 `@deepseek-ai/dsh-app-boot.evaluatePluginCompatibility` 实测 0.3.0-rc.5/0.4.0-alpha.2/0.2.2-rc.1 均 COMPATIBLE；0.2.2-rc.1 测试机安装复验。0.3.0-rc.5 实装需用户环境确认（本机无该版本/无网络）。
 
 ---

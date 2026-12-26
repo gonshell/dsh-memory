@@ -2,7 +2,7 @@
 
 A standalone [Cordis](https://github.com/cordiverse/cordis) plugin for **DeepSeek Harness (DSH)**: short/mid/long-term memory with a forgetting curve, LLM-backed consolidation, profile aggregation, anchor navigation, and one-click import of historical sessions.
 
-> Compatible with DSH `>=0.2.2-rc.1 <0.5.0` (verified manifest on 0.2.2-rc.1, 0.3.0-rc.5, 0.4.0-alpha.2; Node.js >= 24.9). The plugin lives in the DSH `web` profile and ships a Node half (`dist/index.mjs`) plus a browser half (`dist/client.js`).
+> Compatible with DSH `>=0.2.2-rc.1 <0.5.0-0` (manifest verified via DSH compatibility on 0.2.2-rc.1 / 0.3.0-rc.5 / 0.4.0-alpha.2; peers explicitly cover these prereleases; Node.js >= 24.9). The plugin lives in the DSH `web` profile and ships a Node half (`dist/index.mjs`) plus a browser half (`dist/client.js`).
 
 ## Features
 
@@ -86,7 +86,7 @@ release/    build ledger and release notes
 
 - **Latest release:** [v0.14.35](https://github.com/gonshell/dsh-memory/releases) — `release#2` (build v0.14.35)
 - **Versioning:** `MAJOR.MINOR.PATCH`; every shipped version is tagged `vX.Y.Z` and recorded in [`release/BUILDS.md`](release/BUILDS.md)
-- **Compatibility:** DSH `>=0.2.2-rc.1 <0.5.0` via `engines.dsh` (Node.js `>=24.9`, tested with v24.12), Cordis `>=4.1.0` (peer packages from DSH)
+- **Compatibility:** DSH `>=0.2.2-rc.1 <0.5.0-0` via `engines.dsh` (peers also explicitly list 0.3.0-rc.5 / 0.4.0-alpha.2; Node.js `>=24.9`, tested with v24.12), Cordis `>=4.1.0 <5.0.0-0 || >=4.2.2-alpha.4 <5.0.0-0`
 - **Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
 - **Issues:** https://github.com/gonshell/dsh-memory/issues
 

@@ -34,40 +34,75 @@ const cmp = (a, b) => {
   for (const k of ['major', 'minor', 'patch']) if (x[k] !== y[k]) return x[k] - y[k]
   return cmpPre(x.pre, y.pre)
 }
-// includePrerelease: 允许 prerelease 版本参与比较（与 DSH 的 semver.satisfies(..., {includePrerelease:true}) 同口径）
-const satisfies = (version, range) => {
-  const clauses = String(range).trim().split(/\s+/)
-  return clauses.every((c) => {
-    if (c.startsWith('>=')) return cmp(version, c.slice(2)) >= 0
-    if (c.startsWith('<')) return cmp(version, c.slice(1)) < 0
-    if (c.startsWith('>')) return cmp(version, c.slice(1)) > 0
-    throw new Error(`unsupported clause ${c}`)
+const cmpOp = (version, clause) => {
+  if (clause.startsWith('>=')) return cmp(version, clause.slice(2)) >= 0
+  if (clause.startsWith('<=')) return cmp(version, clause.slice(2)) <= 0
+  if (clause.startsWith('<')) return cmp(version, clause.slice(1)) < 0
+  if (clause.startsWith('>')) return cmp(version, clause.slice(1)) > 0
+  throw new Error(`unsupported clause ${clause}`)
+}
+const isPre = (v) => parse(v).pre.length > 0
+const tuple = (v) => { const p = parse(v); return `${p.major}.${p.minor}.${p.patch}` }
+/**
+ * semver 语义：
+ * - includePrerelease=false（pnpm/npm peers 默认）：预发布版本只有在同一 OR 子句里存在
+ *   同 major.minor.patch 且带 prerelease 的比较器时才可能满足（否则 false）；
+ * - includePrerelease=true（DSH app-boot engines.dsh）：预发布版本正常参与比较。
+ */
+const satisfies = (version, range, { includePrerelease = false } = {}) => {
+  const clauses = String(range).trim().split('||').map((c) => c.trim())
+  return clauses.some((clause) => {
+    const ops = clause.split(/\s+/).filter(Boolean)
+    if (!ops.every((c) => cmpOp(version, c))) return false
+    if (includePrerelease || !isPre(version)) return true
+    return ops.some((c) => {
+      const bound = c.replace(/^(>=|<=|>|<)/, '').trim()
+      return isPre(bound) && tuple(bound) === tuple(version)
+    })
   })
 }
 
 // 1) 清单字段：不再精确钉 0.2.2-rc.1；加 engines.dsh；cordis 放宽
-assert.equal(pkg.engines?.dsh, '>=0.2.2-rc.1 <0.5.0', '#222: engines.dsh 覆盖 0.2.2-rc.1~0.4.x')
+assert.equal(pkg.engines?.dsh, '>=0.2.2-rc.1 <0.5.0-0', '#222/#223: engines.dsh 覆盖 0.2.2-rc.1~0.4.x 且排除 0.5.0 预发布')
 for (const name of ['@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-session', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-typert-protocol']) {
   const r = pkg.peerDependencies?.[name]
   assert.ok(r, `#222: peer ${name} 存在`)
   assert.notEqual(r, '0.2.2-rc.1', `#222: peer ${name} 不再精确钉 0.2.2-rc.1`)
   assert.ok(!/^\^?0\.2\.2/.test(r), `#222: peer ${name} 不限于 0.2.x（旧 ^0.2.2-rc.1 会排除 0.3+）`)
 }
-assert.equal(pkg.peerDependencies['@deepseek-ai/cordis'], '>=4.1.0', '#222: cordis peer 放宽到 >=4.1.0')
+assert.equal(pkg.peerDependencies['@deepseek-ai/cordis'], '>=4.1.0 <5.0.0-0 || >=4.2.2-alpha.4 <5.0.0-0', '#222/#223: cordis peer 覆盖 4.1/4.2（含 4.2.2-alpha.4）且拒绝 5.x')
 // 兼容判定：有 engines.dsh 时只看它（与 dsh-app-boot unmetRequirements 一致）
 for (const v of ['0.2.2-rc.1', '0.3.0-rc.5', '0.4.0-alpha.2']) {
-  assert.equal(satisfies(v, pkg.engines.dsh), true, `#222: engines.dsh 允许 ${v}`)
-  for (const name of Object.keys(pkg.peerDependencies).filter((n) => n.startsWith('@deepseek-ai/dsh'))) {
-    assert.equal(satisfies(v, pkg.peerDependencies[name]), true, `#222: peer ${name} 允许 ${v}`)
+  // DSH evaluator 使用 includePrerelease:true
+  assert.equal(satisfies(v, pkg.engines.dsh, { includePrerelease: true }), true, `#222: engines.dsh 允许 ${v}`)
+  // pnpm/npm peers 默认标准 semver：预发布需显式覆盖
+  const peerNames = Object.keys(pkg.peerDependencies).filter((n) => n.startsWith('@deepseek-ai/dsh'))
+  assert.ok(peerNames.length >= 5, '#222: 5 个 dsh-* peers 存在')
+  for (const name of peerNames) {
+    assert.equal(satisfies(v, pkg.peerDependencies[name]), true, `#223: peer ${name} 标准 semver 允许 ${v}`)
+    assert.ok(pkg.peerDependencies[name].includes('<0.5.0-0'), `#223: peer ${name} 上界排除 0.5.0 预发布`)
   }
 }
-for (const v of ['0.2.1', '0.2.2-rc.0', '0.5.0']) {
-  assert.equal(satisfies(v, pkg.engines.dsh), false, `#222: engines.dsh 拒绝范围外 ${v}`)
+for (const v of ['0.2.1', '0.2.2-rc.0', '0.5.0', '0.5.0-rc.1']) {
+  assert.equal(satisfies(v, pkg.engines.dsh, { includePrerelease: true }), false, `#223: engines.dsh 拒绝范围外 ${v}`)
+  for (const name of Object.keys(pkg.peerDependencies).filter((n) => n.startsWith('@deepseek-ai/dsh'))) {
+    assert.equal(satisfies(v, pkg.peerDependencies[name]), false, `#223: peer ${name} 拒绝范围外 ${v}`)
+  }
 }
-// cordis 4.1/4.2（含 0.4.0-alpha.2 的 4.2.2-alpha.4）都在 >=4.1.0 内
-for (const v of ['4.1.0', '4.2.1', '4.2.2-alpha.4']) {
-  assert.equal(satisfies(v, pkg.peerDependencies['@deepseek-ai/cordis']), true, `#222: cordis peer 允许 ${v}`)
+for (const v of ['0.3.0', '0.4.0', '0.4.9']) {
+  for (const name of Object.keys(pkg.peerDependencies).filter((n) => n.startsWith('@deepseek-ai/dsh'))) {
+    assert.equal(satisfies(v, pkg.peerDependencies[name]), true, `#223: peer ${name} 允许正式版 ${v}`)
+  }
 }
+// cordis 4.1/4.2（含 0.4.0-alpha.2 的 4.2.2-alpha.4）标准 semver 下满足；5.x 拒绝
+for (const v of ['4.1.0', '4.2.1', '4.2.2-alpha.4', '4.2.2', '4.9.9']) {
+  assert.equal(satisfies(v, pkg.peerDependencies['@deepseek-ai/cordis']), true, `#223: cordis peer 标准 semver 允许 ${v}`)
+}
+for (const v of ['4.0.0', '5.0.0', '5.0.0-rc.1']) {
+  assert.equal(satisfies(v, pkg.peerDependencies['@deepseek-ai/cordis']), false, `#223: cordis peer 拒绝范围外 ${v}`)
+}
+assert.ok(pkg.peerDependencies['@deepseek-ai/cordis'].includes('4.2.2-alpha.4'), '#223: cordis peer 显式覆盖 4.2.2-alpha.4')
+assert.ok(pkg.peerDependencies['@deepseek-ai/cordis'].includes('<5.0.0-0'), '#223: cordis peer 上界 <5.0.0-0')
 // 2) 清单其余字段（bundle patch / client / exports）保持
 assert.equal(pkg.dsh?.bundle?.patch, './cordis.patch.yml', '#222: dsh.bundle.patch 保留')
 assert.equal(pkg.dsh?.client?.platform, 'web', '#222: dsh.client.platform 保留')
@@ -85,4 +120,4 @@ for (const f of files) {
 }
 assert.deepEqual(bad, [], '#222: 源码不使用 ctx.root（cordis 4.2 移除）')
 
-console.log('compat-222: PASS（#222 engines.dsh/peers 放宽/0.2.2~0.4.x 兼容/cordis>=4.1/静态 cordis 4.2 检查）')
+console.log('compat-222: PASS（#222/#223 engines.dsh + peers 标准 semver 覆盖预发布/0.2.2~0.4.x/cordis 4.1~4.2 含 4.2.2-alpha.4/拒绝 0.5.0-rc.1）')
