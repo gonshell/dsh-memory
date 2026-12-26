@@ -4,6 +4,14 @@
 
 ---
 
+## v0.16.16 (2026-12-27) — #222 新版 dsh 安装兼容（peers 放宽 + engines.dsh + cordis >=4.1.0）
+
+- **可安装范围**：`package.json` 新增 `engines.dsh: ">=0.2.2-rc.1 <0.5.0"`；`@deepseek-ai/dsh-llm`/`dsh-session`/`dsh-system-prompt`/`dsh-tools`/`dsh-typert-protocol` peers 从精确 `0.2.2-rc.1`（含 `^0.2.2-rc.1`）放宽为 `>=0.2.2-rc.1 <0.5.0`；`@deepseek-ai/cordis` peer `~4.1.0` → `>=4.1.0`（兼容 4.2.x）。0.2.2-rc.1 仍可安装。
+- **cordis 4.2**：静态核对源码不使用已移除的 `ctx.root`；运行时逻辑/清单其它字段不变。
+- **验证**：新增 `test/compat-222.mjs`（范围断言 + 0.2.2-rc.1/0.3.0-rc.5/0.4.0-alpha.2 通过、范围外拒绝、cordis 4.1/4.2 通过、清单字段保留、无 ctx.root）；用本机真实 `@deepseek-ai/dsh-app-boot.evaluatePluginCompatibility` 实测 0.3.0-rc.5/0.4.0-alpha.2/0.2.2-rc.1 均 COMPATIBLE；0.2.2-rc.1 测试机安装复验。0.3.0-rc.5 实装需用户环境确认（本机无该版本/无网络）。
+
+---
+
 ## v0.16.15 (2026-12-21) — #220 认知 Tab 打开性能：缓存命中零扫描 + 单次初始化
 
 - **数据版本**：新增 `data_rev` 表 + 触发器（memories 增删改、profile_ignored_v2、profile_override/profile_ignored_memory meta 才 bump；写缓存不 bump）；`profile_items_cache`/`profile_desc_cache` 增 `rev` 列（老库自动 ALTER）。
